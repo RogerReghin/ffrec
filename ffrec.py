@@ -58,6 +58,7 @@ DEFAULTS = {
     "zoom_mode": ZOOM_CAMERA,   # falls back to digital when the camera has no zoom control
     "zoom_digital": 1.0,
     "zoom_hw": -1,
+    "portal_token": "",  # lets the Wayland screen-sharing permission be remembered
     "image": "{}",      # JSON: image controls the user changed (brightness, ...) -> value
     "autofocus": True,  # camera auto-focus on/off
     "focus": -1,        # manual focus (raw camera units), used when auto-focus is off
@@ -503,6 +504,212 @@ def pick_preview_mode(modes, res, fps):
     return best[1], min(best[2], key=lambda f: abs(f - 30))
 
 
+# ----------------------------------------------------------------- screen capture
+def session_type():
+    """'wayland', 'x11' or 'unknown', from the environment of the desktop session."""
+    t = (os.environ.get("XDG_SESSION_TYPE") or "").lower()
+    if t in ("wayland", "x11"):
+        return t
+    if os.environ.get("WAYLAND_DISPLAY"):
+        return "wayland"
+    if os.environ.get("DISPLAY"):
+        return "x11"
+    return "unknown"
+
+
+def xrandr_monitors():
+    """[(name, w, h, x, y)] of the connected monitors, from `xrandr --listmonitors`."""
+    try:
+        out = subprocess.run(["xrandr", "--listmonitors"], capture_output=True, text=True,
+                             timeout=5).stdout
+    except Exception:
+        return []
+    mons = []
+    for line in out.splitlines():
+        m = re.search(r"(\d+)/\d+x(\d+)/\d+\+(-?\d+)\+(-?\d+)\s+(\S+)\s*$", line)
+        if m:
+            w, h, x, y, name = m.groups()
+            mons.append((name, int(w), int(h), int(x), int(y)))
+    return mons
+
+
+def list_screens(session, fallback_size):
+    """[(label, 'screen:...')] sources for recording the desktop.
+    'screen:x11:WxH+X+Y' is grabbed by ffmpeg's x11grab; 'screen:wayland' goes through the
+    PipeWire screen-sharing portal (the only way to capture a real Wayland desktop)."""
+    out = []
+    if session == "wayland":
+        out.append(("Screen (Wayland, PipeWire)", "screen:wayland"))
+        tag = " (XWayland, may be black)"
+    else:
+        tag = " (X11)"
+    if not os.environ.get("DISPLAY"):
+        return out
+    mons = xrandr_monitors()
+    if not mons:
+        w, h = fallback_size
+        out.append((f"Screen{tag}", f"screen:x11:{w}x{h}+0+0"))
+        return out
+    x0 = min(m[3] for m in mons)
+    y0 = min(m[4] for m in mons)
+    w = max(m[3] + m[1] for m in mons) - x0
+    h = max(m[4] + m[2] for m in mons) - y0
+    out.append((f"Screen: {'all displays' if len(mons) > 1 else mons[0][0]}{tag}",
+                f"screen:x11:{w}x{h}+{x0}+{y0}"))
+    if len(mons) > 1:
+        for name, mw, mh, mx, my in mons:
+            out.append((f"Screen: {name} {mw}x{mh}{tag}", f"screen:x11:{mw}x{mh}+{mx}+{my}"))
+    return out
+
+
+def screen_sizes(w, h):
+    """Output sizes offered for a screen of w x h: the real size and smaller ones of the same shape."""
+    sizes = [f"{w - w % 2}x{h - h % 2}"]
+    for ow in (2560, 1920, 1600, 1280, 1024, 854):
+        if ow < w:
+            oh = int(round(ow * h / w))
+            oh -= oh % 2
+            sizes.append(f"{ow}x{oh}")
+    return list(dict.fromkeys(sizes))
+
+
+class ScreenPortal:
+    """A screen-sharing session with xdg-desktop-portal (how a Wayland desktop is captured).
+    start() shows the system's 'choose what to share' dialog (only the first time, afterwards the
+    permission is remembered through a restore token) and returns what is needed to read the
+    PipeWire stream. Blocking: run it in a thread."""
+    BUS = "org.freedesktop.portal.Desktop"
+    PATH = "/org/freedesktop/portal/desktop"
+    CAST = "org.freedesktop.portal.ScreenCast"
+    _n = 0
+
+    def __init__(self):
+        self.conn = None
+        self.session = None
+        self.ctx = None
+
+    def _prop(self, name):
+        GLib = self._GLib
+        try:
+            r = self.conn.call_sync(self.BUS, self.PATH, "org.freedesktop.DBus.Properties", "Get",
+                                    GLib.Variant("(ss)", (self.CAST, name)), GLib.VariantType("(v)"),
+                                    self._Gio.DBusCallFlags.NONE, 5000, None)
+            return r.unpack()[0]
+        except Exception:
+            return None
+
+    def _request(self, method, build, timeout):
+        """Call a portal method that answers through a Request/Response signal."""
+        GLib, Gio = self._GLib, self._Gio
+        ScreenPortal._n += 1
+        token = f"ffrec{os.getpid()}x{ScreenPortal._n}"
+        sender = self.conn.get_unique_name()[1:].replace(".", "_")
+        req = f"/org/freedesktop/portal/desktop/request/{sender}/{token}"
+        got = {}
+
+        def on_response(_c, _s, _p, _i, _sig, params, *_a):
+            got["r"] = params.unpack()
+        sid = self.conn.signal_subscribe(self.BUS, "org.freedesktop.portal.Request", "Response",
+                                         req, None, Gio.DBusSignalFlags.NONE, on_response)
+        try:
+            self.conn.call_sync(self.BUS, self.PATH, self.CAST, method, build(token),
+                                GLib.VariantType("(o)"), Gio.DBusCallFlags.NONE, 10000, None)
+            end = time.time() + timeout
+            while "r" not in got and time.time() < end:
+                self.ctx.iteration(False)
+                time.sleep(0.02)
+        finally:
+            self.conn.signal_unsubscribe(sid)
+        if "r" not in got:
+            raise RuntimeError("Timed out waiting for the screen-sharing dialog.")
+        code, results = got["r"]
+        if code == 1:
+            raise RuntimeError("Screen sharing was cancelled.")
+        if code != 0:
+            raise RuntimeError("The desktop portal refused screen sharing.")
+        return results
+
+    def start(self, restore_token="", timeout=180):
+        try:
+            import gi
+            gi.require_version("Gio", "2.0")
+            from gi.repository import Gio, GLib
+        except Exception:
+            raise RuntimeError("Python's GObject bindings are missing. Install them with: "
+                               "sudo apt install python3-gi")
+        self._Gio, self._GLib = Gio, GLib
+        self.ctx = GLib.MainContext.new()
+        self.ctx.push_thread_default()
+        try:
+            try:
+                self.conn = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+                version = self._prop("version") or 1
+                modes = self._prop("AvailableCursorModes") or 0
+            except Exception as e:
+                raise RuntimeError(f"Cannot reach the desktop portal ({e}). Is xdg-desktop-portal "
+                                   "(and xdg-desktop-portal-gnome) installed and running?")
+            V = GLib.Variant
+            res = self._request("CreateSession", lambda t: V("(a{sv})", ({
+                "handle_token": V("s", t), "session_handle_token": V("s", t + "s")},)), 30)
+            self.session = str(res["session_handle"])
+
+            def select(t):
+                o = {"handle_token": V("s", t), "types": V("u", 3), "multiple": V("b", False)}
+                if modes & 2:
+                    o["cursor_mode"] = V("u", 2)      # draw the pointer into the picture
+                elif modes & 1:
+                    o["cursor_mode"] = V("u", 1)
+                if version >= 4:
+                    o["persist_mode"] = V("u", 2)     # remember the choice until revoked
+                    if restore_token:
+                        o["restore_token"] = V("s", restore_token)
+                return V("(oa{sv})", (self.session, o))
+            self._request("SelectSources", select, 30)
+            res = self._request("Start", lambda t: V("(osa{sv})", (
+                self.session, "", {"handle_token": V("s", t)})), timeout)
+            streams = res.get("streams") or []
+            if not streams:
+                raise RuntimeError("Nothing was selected for sharing.")
+            node, props = streams[0]
+            size = props.get("size") if isinstance(props, dict) else None
+            r, fds = self.conn.call_with_unix_fd_list_sync(
+                self.BUS, self.PATH, self.CAST, "OpenPipeWireRemote",
+                V("(oa{sv})", (self.session, {})), GLib.VariantType("(h)"),
+                Gio.DBusCallFlags.NONE, 10000, None, None)
+            fd = fds.get(r.unpack()[0])
+            w, h = (int(size[0]), int(size[1])) if size else (0, 0)
+            return {"fd": fd, "node": int(node), "w": w, "h": h,
+                    "token": res.get("restore_token", "") or ""}
+        except Exception:
+            self.close()
+            raise
+        finally:
+            self.ctx.pop_thread_default()
+
+    def close(self):
+        """End the sharing session (the 'screen is being shared' indicator goes away)."""
+        sess, self.session = self.session, None
+        if sess and self.conn:
+            try:
+                self.conn.call_sync(self.BUS, sess, "org.freedesktop.portal.Session", "Close",
+                                    None, None, self._Gio.DBusCallFlags.NONE, 3000, None)
+            except Exception:
+                pass
+
+
+def feeder_cmd(feed, fps):
+    """GStreamer pipeline that reads the shared screen from PipeWire and writes raw BGRx frames
+    of a fixed size and rate to stdout, for ffmpeg to read from a pipe."""
+    cmd = ["gst-launch-1.0", "-q", "pipewiresrc", f"fd={feed['fd']}", f"path={feed['node']}",
+           "do-timestamp=true"]
+    if feed.get("keepalive"):
+        cmd.append("keepalive-time=200")  # resend the last picture while the screen is static
+    cmd += ["!", "videoconvert", "!", "videoscale", "!", "videorate", "!",
+            f"video/x-raw,format=BGRx,width={feed['w']},height={feed['h']},framerate={fps}/1",
+            "!", "fdsink", "fd=1"]
+    return cmd
+
+
 class FrameReader(threading.Thread):
     """Reads raw RGB frames from ffmpeg's stdout and keeps only the newest one.
     It always drains the pipe: if nobody read it, ffmpeg would block and stall a recording."""
@@ -761,6 +968,12 @@ class App(tk.Tk):
         self.lines = queue.Queue()
         self.modes = dict(DEFAULT_MODES)
         # zoom state
+        self.session = session_type()  # 'wayland' or 'x11': decides how the screen is captured
+        self.feed = None               # a granted Wayland screen-sharing stream, until it is used
+        self.last_screen = None        # (w, h) of the last shared Wayland screen
+        self._feed_job = None          # a screen-sharing request waiting for the user
+        self._feed_go = None
+        self._feed_fps = 30
         self.img_win = None    # the "Image adjustments" window, when open
         self.hw_af = None      # name of the camera control that switches auto-focus, if any
         self.hw_focus = None   # (min, max, step, default) of manual focus, if any
@@ -824,6 +1037,7 @@ class App(tk.Tk):
             "zoom_mode": tk.StringVar(value=cfg["zoom_mode"]),
             "zoom_digital": tk.DoubleVar(value=cfg["zoom_digital"]),
             "zoom_hw": tk.IntVar(value=cfg["zoom_hw"]),
+            "portal_token": tk.StringVar(value=cfg["portal_token"]),
             "image": tk.StringVar(value=cfg["image"]),
             "autofocus": tk.BooleanVar(value=cfg["autofocus"]),
             "focus": tk.IntVar(value=cfg["focus"]),
@@ -847,6 +1061,9 @@ class App(tk.Tk):
         self._detect_modes()
         self._detect_zoom()
         self._refresh_state()
+        self._log(f"Desktop session: {self.session}." + (
+            " Wayland screens are captured through PipeWire (a permission dialog appears the "
+            "first time)." if self.session == "wayland" else ""))
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(200, self._poll)
         self.after(100, self._tick_preview)
@@ -1122,7 +1339,51 @@ class App(tk.Tk):
         if d:
             self.v["folder"].set(d)
 
+    def src_kind(self):
+        """'camera', 'x11' (ffmpeg x11grab) or 'wayland' (PipeWire portal) for the chosen source."""
+        p = self.cam_path()
+        if p.startswith("screen:wayland"):
+            return "wayland"
+        if p.startswith("screen:x11:"):
+            return "x11"
+        return "camera"
+
+    def screen_geom(self):
+        """(w, h, x, y) of the screen area being captured."""
+        p = self.cam_path()
+        if p.startswith("screen:x11:"):
+            m = re.match(r"(\d+)x(\d+)\+(-?\d+)\+(-?\d+)", p[len("screen:x11:"):])
+            if m:
+                return tuple(int(g) for g in m.groups())
+        if self.feed and self.feed.get("w"):
+            return (self.feed["w"], self.feed["h"], 0, 0)
+        if self.last_screen:
+            return (self.last_screen[0], self.last_screen[1], 0, 0)
+        return (self.winfo_screenwidth(), self.winfo_screenheight(), 0, 0)
+
+    def screen_out(self):
+        """Even (w, h) of the recorded picture: the chosen width, with the screen's own shape."""
+        cw, ch, _x, _y = self.screen_geom()
+        wh = res_wh(self.v["res"].get()) or (cw, ch)
+        ow = wh[0] - wh[0] % 2
+        oh = int(round(ow * ch / cw))
+        return ow, oh - oh % 2
+
+    def _preview_dims(self):
+        if self.src_kind() == "camera":
+            return preview_size(self.v["res"].get())
+        return preview_size("%dx%d" % self.screen_out())
+
     def _detect_modes(self):
+        if self.src_kind() != "camera":
+            cw, ch, _x, _y = self.screen_geom()
+            self.modes = {r: [30, 60, 25, 15, 10, 5] for r in screen_sizes(cw, ch)}
+            self._log(f"Screen source: {self.v['device'].get()}")
+            self.cb_res["values"] = list(self.modes)
+            if self.v["res"].get() not in self.modes:
+                self.v["res"].set(next(iter(self.modes)))
+            self._update_fps_list()
+            return
         modes = detect_modes(self.cam_path())
         if modes:
             self.modes = modes
@@ -1226,7 +1487,8 @@ class App(tk.Tk):
     # ------------------------------------------- cameras and microphones
     def _scan_devices(self):
         cams = list_cameras()
-        self.cam_map = dict(cams) if cams else {"/dev/video0": "/dev/video0"}
+        screens = list_screens(self.session, (self.winfo_screenwidth(), self.winfo_screenheight()))
+        self.cam_map = dict(cams + screens) or {"/dev/video0": "/dev/video0"}
         self.mic_map = dict(list_microphones())
         self.cam_labels = list(self.cam_map)
         self.mic_labels = list(self.mic_map)
@@ -1592,11 +1854,12 @@ class App(tk.Tk):
 
     def _detect_zoom(self):
         dev = self.cam_path()
-        self.hw_zoom = detect_hw_zoom(dev)
+        scr = self.src_kind() != "camera"  # a screen has no camera controls
+        self.hw_zoom = None if scr else detect_hw_zoom(dev)
         self.hw_pan = {k: (detect_hw_ctrl(dev, c) if self.hw_zoom else None)
                        for k, c in self.HW_PAN_CTRL.items()}
-        self.hw_flip = {k: detect_hw_bool(dev, c) for k, c in self.HW_FLIP_CTRL.items()}
-        self.hw_af, self.hw_focus = detect_hw_focus(dev)
+        self.hw_flip = {k: (False if scr else detect_hw_bool(dev, c)) for k, c in self.HW_FLIP_CTRL.items()}
+        self.hw_af, self.hw_focus = (None, None) if scr else detect_hw_focus(dev)
         if self.img_win is not None:  # it belongs to the previous camera
             self._close_image_dialog()
         if self.hw_focus:
@@ -1722,6 +1985,16 @@ class App(tk.Tk):
         self.lbl_zoom_hint.config(text=hint)
         can_check = self._hw_mode() and not (recording or testing or self.zcheck)
         self.btn_zcheck.state(["!disabled"] if can_check else ["disabled"])
+        if self.src_kind() != "camera":
+            self.lbl_pan_note.config(text="")
+            self.lbl_focus_note.config(text="Not available for a screen.")
+            self.lbl_zoom_hint.config(text=("Digital zoom crops the screen picture; use the pan "
+                                            "sliders to choose the area. Fixed once recording starts."
+                                            if not recording else
+                                            "Digital zoom is fixed while recording."))
+            self.btn_image.state(["disabled"])
+        else:
+            self.btn_image.state(["!disabled"])
         self._refresh_state()  # runs at the same moments (start/stop/test), so the audio
                                # controls lock and unlock together with the zoom
 
@@ -1817,6 +2090,8 @@ class App(tk.Tk):
 
     def _send_hw(self, ctrls):
         """Send camera controls one after the other (zoom first) in the background."""
+        if self.src_kind() != "camera":
+            return
         dev = self.cam_path()
 
         def run():
@@ -1968,22 +2243,134 @@ class App(tk.Tk):
         else:
             self._start_preview()
 
+    # ---- Wayland screen sharing: ask the portal, then feed the stream to ffmpeg
+    def _with_feed(self, go):
+        """Run go() now; on Wayland, first get the screen-sharing stream (it may need the user to
+        answer a dialog, so this happens in a thread and go() runs when it is ready)."""
+        if self.src_kind() != "wayland":
+            go()
+            return
+        if self._feed_job:
+            return
+        self._stop_preview()
+        self._feed_go = go
+        self._feed_job = job = {"done": False}
+        for b in (self.btn_start, self.btn_preview, self.btn_test):
+            b.config(state="disabled")
+        self.lbl_status.config(text="Waiting for screen sharing permission…")
+        self._show_placeholder("Choose what to share in the dialog…")
+        threading.Thread(target=self._feed_worker, args=(job, self.v["portal_token"].get()),
+                         daemon=True).start()
+
+    def _feed_worker(self, job, token):
+        try:
+            if not shutil.which("gst-launch-1.0"):
+                raise RuntimeError("GStreamer is missing. Install it with: sudo apt install "
+                                   "gstreamer1.0-tools gstreamer1.0-pipewire python3-gi")
+            insp = subprocess.run(["gst-inspect-1.0", "pipewiresrc"], capture_output=True,
+                                  text=True, timeout=20)
+            if insp.returncode != 0:
+                raise RuntimeError("GStreamer's PipeWire plugin is missing. Install it with: "
+                                   "sudo apt install gstreamer1.0-pipewire")
+            portal = ScreenPortal()
+            feed = portal.start(token)
+            feed["portal"] = portal
+            feed["keepalive"] = "keepalive-time" in insp.stdout
+            if not feed["w"] or not feed["h"]:  # the portal did not say: use the desktop size
+                feed["w"], feed["h"] = self.winfo_screenwidth(), self.winfo_screenheight()
+            feed["w"] -= feed["w"] % 2
+            feed["h"] -= feed["h"] % 2
+            job["feed"] = feed
+        except Exception as e:
+            job["error"] = str(e)
+        job["done"] = True
+
+    def _feed_ready(self, job):
+        self._feed_job = None
+        go, self._feed_go = self._feed_go, None
+        for b in (self.btn_start, self.btn_preview, self.btn_test):
+            b.config(state="normal")
+        if job.get("error"):
+            self._log("Screen capture: " + job["error"])
+            self._set_result("error", "✖ " + job["error"])
+            self.lbl_status.config(text="Idle")
+            self._show_placeholder("Preview off")
+            return
+        feed = job["feed"]
+        self.feed = feed
+        self.last_screen = (feed["w"], feed["h"])
+        if feed.get("token"):
+            self.v["portal_token"].set(feed["token"])
+        self.lbl_status.config(text="Idle")
+        self._log(f"Screen sharing granted: {feed['w']}x{feed['h']}")
+        self._detect_modes()  # the real screen size is known now
+        go()
+
+    def _spawn(self, cmd, **kw):
+        """Start ffmpeg. For a Wayland screen, also start the GStreamer process that feeds it."""
+        feed, self.feed = self.feed, None
+        if not feed:
+            return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, **kw)
+        g = subprocess.Popen(feeder_cmd(feed, self._feed_fps), stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                             pass_fds=(feed["fd"],))
+        try:
+            p = subprocess.Popen(cmd, stdin=g.stdout, **kw)
+        except OSError:
+            g.kill()
+            feed["portal"].close()
+            raise
+        g.stdout.close()
+        try:
+            os.close(feed["fd"])  # the feeder has its own copy
+        except OSError:
+            pass
+        p.feeder, p.portal = g, feed["portal"]
+        threading.Thread(target=self._feeder_log, args=(g,), daemon=True).start()
+        return p
+
+    def _feeder_log(self, g):
+        for raw in g.stderr:
+            line = raw.decode("utf-8", "replace").strip()
+            if line:
+                self.lines.put("gst: " + line)
+
+    def _release(self, p):
+        """After ffmpeg has ended: stop the GStreamer feeder and close the sharing session."""
+        if p is None:
+            return
+        g = getattr(p, "feeder", None)
+        if g is not None and g.poll() is None:
+            g.terminate()
+            try:
+                g.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                g.kill()
+        portal = getattr(p, "portal", None)
+        if portal is not None:
+            threading.Thread(target=portal.close, daemon=True).start()
+        p.feeder = p.portal = None
+
     def _start_preview(self):
-        if self.proc or self.test_proc or self.preview_proc:
+        if self.proc or self.test_proc or self.preview_proc or self._feed_job:
             return
         if not shutil.which("ffmpeg"):
             messagebox.showerror("ffmpeg not found", "Install it with: sudo apt install ffmpeg")
+            return
+        self._with_feed(self._start_preview_go)
+
+    def _start_preview_go(self):
+        if self.proc or self.test_proc or self.preview_proc:
             return
         self._prepare_camera()
         cmd = self.build_preview_command()
         self._log("$ " + " ".join(shlex.quote(c) for c in cmd))
         try:
-            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                 stdin=subprocess.DEVNULL)
+            p = self._spawn(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         except OSError as e:
             messagebox.showerror("Failed to start ffmpeg", str(e))
             return
-        pw, ph = preview_size(self.v["res"].get())
+        pw, ph = self._preview_dims()
         self.preview_proc = p
         self.preview_err = []
         self.preview_err_thread = self._collect_stderr(p, self.preview_err)
@@ -2002,6 +2389,7 @@ class App(tk.Tk):
             except subprocess.TimeoutExpired:
                 p.kill()
                 p.wait()
+        self._release(p)
         if p or self.frame_reader:
             self.frame_reader = None
             self._show_placeholder("Preview off")
@@ -2014,7 +2402,7 @@ class App(tk.Tk):
 
     def test_camera(self):
         """Run the real recording pipeline for a few seconds and report what happened."""
-        if self.proc or self.test_proc:
+        if self.proc or self.test_proc or self._feed_job:
             return
         if not shutil.which("ffmpeg"):
             messagebox.showerror("ffmpeg not found", "Install it with: sudo apt install ffmpeg")
@@ -2025,16 +2413,20 @@ class App(tk.Tk):
                                       "turn off hardware acceleration.")
             return
         self._stop_preview()
+        self._with_feed(self._test_go)
+
+    def _test_go(self):
+        if self.proc or self.test_proc:
+            return
         self._prepare_camera()
         cmd = self.build_command(None, preview=True, test=True)
         self._log("$ " + " ".join(shlex.quote(c) for c in cmd))
         try:
-            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                 stdin=subprocess.DEVNULL)
+            p = self._spawn(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         except OSError as e:
             messagebox.showerror("Failed to start ffmpeg", str(e))
             return
-        pw, ph = preview_size(self.v["res"].get())
+        pw, ph = self._preview_dims()
         self.test_proc = p
         self.test_err = []
         self.test_t0 = time.time()
@@ -2063,6 +2455,7 @@ class App(tk.Tk):
         if level == "error":
             for line in self.test_err[-6:]:
                 self._log(line)
+        self._release(self.test_proc)
         self.test_proc = None
         self.frame_reader = None  # the last picture stays on screen
         if self._photo is None:
@@ -2075,6 +2468,9 @@ class App(tk.Tk):
     def _check_aux(self):
         """Called every 200 ms: notice when the preview or the test process has ended, and
         when a zoom check or a sync fix running in the background has finished."""
+        j = self._feed_job
+        if j and j.get("done"):
+            self._feed_ready(j)
         z = self.zcheck
         if z and z.get("done"):
             self.zcheck = None
@@ -2100,6 +2496,7 @@ class App(tk.Tk):
             text = "\n".join(self.preview_err)
             for line in self.preview_err[-5:]:
                 self._log(line)
+            self._release(p)
             self.preview_proc = None
             self.frame_reader = None
             self.btn_preview.config(text="▶ Live preview")
@@ -2126,7 +2523,8 @@ class App(tk.Tk):
                 v[k] = var.get()
             except tk.TclError:  # a spinbox left empty or non-numeric
                 v[k] = DEFAULTS[k]
-        cmd = ["ffmpeg", "-hide_banner", "-nostdin"]
+        kind = self.src_kind()
+        cmd = ["ffmpeg", "-hide_banner"] + ([] if kind == "wayland" else ["-nostdin"])
         if v["hw"]:
             cmd += ["-vaapi_device", v["vaapi_device"]]
         # manual audio/video offset: positive delays the audio, negative delays the video
@@ -2135,9 +2533,12 @@ class App(tk.Tk):
         a_off = ["-itsoffset", f"{delay:.3f}"] if delay > 0 else []
         # absolute camera timestamps make the camera's start time comparable with the audio's
         ts_opts = ["-ts", "mono2abs"] if (v["audio"] and v["auto_sync"]) else []
-        cmd += (["-thread_queue_size", "1024"] + v_off + ["-f", "v4l2"] + ts_opts +
-                ["-input_format", "mjpeg", "-video_size", v["res"], "-framerate", str(v["fps"]),
-                 "-i", self.cam_path()])
+        if kind == "camera":
+            cmd += (["-thread_queue_size", "1024"] + v_off + ["-f", "v4l2"] + ts_opts +
+                    ["-input_format", "mjpeg", "-video_size", v["res"], "-framerate", str(v["fps"]),
+                     "-i", self.cam_path()])
+        else:  # the desktop: x11grab, or raw frames from the PipeWire feeder on stdin
+            cmd += self._video_input(v["fps"], v_off)
         mix = bool(v["audio"] and v["monitor"])
         if v["audio"]:
             cmd += (["-thread_queue_size", "1024"] + a_off +
@@ -2159,12 +2560,16 @@ class App(tk.Tk):
                       + (",volumedetect" if test else "") + "[aout]")
                 cmd += ["-filter_complex", fc, "-map", "0:v:0", "-map", "[aout]"]
         # digital zoom: crop the centre, then scale back to the chosen size (none at 1.0x)
-        wh = res_wh(v["res"])
+        wh = self.screen_out() if kind != "camera" else res_wh(v["res"])
         crop = self._crop_filter() if wh else ""
         # Crop the centre and scale back up to the chosen size on the CPU. (scale_vaapi would
         # do it on the GPU, but it needs video-processing support many drivers don't have.)
         flip = self._flip_filter()
-        zoom_vf = ",".join(p for p in (flip, f"{crop},scale={wh[0]}:{wh[1]}:flags=bilinear" if crop else "") if p)
+        scale_only = ""
+        if kind != "camera" and not crop and wh and tuple(wh) != tuple(self.screen_geom()[:2]):
+            scale_only = f"scale={wh[0]}:{wh[1]}:flags=bilinear"  # a smaller (or even-sized) picture
+        cfr = f"fps={v['fps']}" if kind == "wayland" else ""
+        zoom_vf = ",".join(p for p in (cfr, flip, f"{crop},scale={wh[0]}:{wh[1]}:flags=bilinear" if crop else scale_only) if p)
         if v["hw"]:
             chain = [c for c in (zoom_vf, "format=nv12", "hwupload") if c]
             cmd += ["-vf", ",".join(chain), "-c:v", "h264_vaapi"]
@@ -2184,7 +2589,7 @@ class App(tk.Tk):
         else:
             cmd.append(out_path)
         if preview:
-            pw, ph = preview_size(v["res"])
+            pw, ph = self._preview_dims()
             pz = self._view_filter()
             vf = f"fps={PREVIEW_FPS}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
             if mix:
@@ -2195,8 +2600,30 @@ class App(tk.Tk):
             cmd += ["-f", "rawvideo", "pipe:1"]
         return cmd
 
+    def _video_input(self, fps, v_off=()):
+        """ffmpeg input arguments for a screen source."""
+        cw, ch, x, y = self.screen_geom()
+        base = ["-thread_queue_size", "1024"] + list(v_off)
+        if self.src_kind() == "x11":
+            display = os.environ.get("DISPLAY") or ":0"
+            return base + ["-f", "x11grab", "-framerate", str(fps), "-video_size", f"{cw}x{ch}",
+                           "-draw_mouse", "1", "-i", f"{display}+{x},{y}"]
+        self._feed_fps = int(fps)
+        # wall-clock timestamps: a still desktop sends few frames, and the video must still last
+        # as long as the recording (the `fps` filter in the chain then fills the gaps)
+        return base + ["-use_wallclock_as_timestamps", "1", "-f", "rawvideo", "-pixel_format", "bgr0",
+                       "-video_size", f"{cw}x{ch}", "-framerate", str(fps), "-i", "pipe:0"]
+
     def build_preview_command(self):
         """Standalone live preview: a cheap camera mode with the same aspect ratio."""
+        if self.src_kind() != "camera":
+            pw, ph = self._preview_dims()
+            pz = self._view_filter()
+            vf = f"fps={PREVIEW_FPS}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
+            return (["ffmpeg", "-hide_banner"] + ([] if self.src_kind() == "wayland" else ["-nostdin"])
+                    + ["-loglevel", "warning", "-fflags", "nobuffer"]
+                    + self._video_input(PREVIEW_FPS)
+                    + ["-vf", vf, "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"])
         try:
             fps = int(self.v["fps"].get())
         except ValueError:
@@ -2220,7 +2647,7 @@ class App(tk.Tk):
 
     # ---------------------------------------------------------- recording
     def start(self):
-        if self.proc or self.test_proc or self.zcheck or self.fixing:
+        if self.proc or self.test_proc or self.zcheck or self.fixing or self._feed_job:
             return
         if not shutil.which("ffmpeg"):
             messagebox.showerror("ffmpeg not found", "Install it with: sudo apt install ffmpeg")
@@ -2241,10 +2668,15 @@ class App(tk.Tk):
                            self.v["fps"].get())
         self.out_path = unique_path(os.path.join(
             folder, f"{name}.{self.v['container'].get()}"))
+        self._stop_preview()  # release the camera before recording
+        self._with_feed(self._start_go)
+
+    def _start_go(self):
+        if self.proc or self.test_proc:
+            return
         want_preview = bool(self.v["rec_preview"].get())
         cmd = self.build_command(self.out_path, preview=want_preview)
         self._save_config()
-        self._stop_preview()  # release the camera before recording
         self._prepare_camera()
         self._drain_lines()
         self.clear_log()  # every recording starts with a fresh log
@@ -2253,14 +2685,14 @@ class App(tk.Tk):
         self._log("$ " + " ".join(shlex.quote(c) for c in cmd))
 
         try:
-            self.proc = subprocess.Popen(
-                cmd, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+            self.proc = self._spawn(
+                cmd, stderr=subprocess.PIPE,
                 stdout=subprocess.PIPE if want_preview else subprocess.DEVNULL)
         except OSError as e:
             messagebox.showerror("Failed to start ffmpeg", str(e))
             return
         if want_preview:
-            pw, ph = preview_size(self.v["res"].get())
+            pw, ph = self._preview_dims()
             self.frame_reader = FrameReader(self.proc.stdout, pw, ph)
             self.frame_reader.start()
             self._show_placeholder("Starting camera…")
@@ -2406,6 +2838,7 @@ class App(tk.Tk):
         else:
             self.lbl_status.config(text="Failed — see log")
             self._log(f"ffmpeg exited with code {rc}; no output file was written.")
+        self._release(self.proc)
         self.proc = None
         self.frame_reader = None
         self._show_placeholder("Preview off")
@@ -2460,6 +2893,8 @@ class App(tk.Tk):
         self._stop_preview()
         if self.test_proc and self.test_proc.poll() is None:
             self.test_proc.kill()
+        self._release(self.test_proc)
+        self._release(self.proc)
         self._save_config()
         self.destroy()
 
