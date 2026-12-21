@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v43"
+APP_VERSION = "v44"
 
 import glob
 import json
@@ -3330,6 +3330,8 @@ class App(tk.Tk):
         self._zoom_pref = cfg["zoom_mode"]
         self._detect_zoom()
         self.ctl_var.set(self._ctl_label(i))
+        if self.v["layout"].get() in SPLIT_LAYOUTS and self.extra_cams():
+            self._restart_preview()  # the preview follows the selected camera
 
     def _cam_device_changed(self, i):
         """The device of an additional camera was changed."""
@@ -4572,15 +4574,15 @@ class App(tk.Tk):
                         chain.append(f"scale={sw}:{sh}")
                 chain.append("format=yuv420p")
                 fc.append(f"[{k}:v]{','.join(chain)}[m{k}]")
-        main = "m0"
+        # the preview shows camera "Controls for" when the cameras are recorded separately
+        ksel = ids.index(self.ctl) if ((separate or tracks) and self.ctl in ids) else 0
         if preview:
             pw, ph = self._preview_dims()
-            fc.append("[m0]split=2[r0][p0]")
+            fc.append(f"[m{ksel}]split=2[r{ksel}][p0]")
             fc.append(f"[p0]fps={PREVIEW_FPS},scale={pw}:{ph},format=rgb24[vp]")
-            main = "r0"
         encoded = {}
-        for k in range(n if separate else 1):
-            src_label = main if k == 0 else f"m{k}"
+        for k in range(n if (separate or tracks) else 1):
+            src_label = f"r{k}" if (preview and k == ksel) else f"m{k}"
             if v["hw"]:
                 fc.append(f"[{src_label}]format=nv12,hwupload[e{k}]")
                 encoded[k] = f"e{k}"
@@ -4780,6 +4782,30 @@ class App(tk.Tk):
         return base + wall + ["-f", "rawvideo", "-pixel_format", "yuv420p",
                               "-video_size", f"{cw}x{ch}", "-framerate", str(fps), "-i", "pipe:0"]
 
+    def _build_preview_single(self, c):
+        """Live preview of one additional camera (the one chosen in "Controls for")."""
+        path = self._path_of(c)
+        modes = self._modes_for(path)
+        row = self.xcam[c - 1]
+        res, fps = row["res"].get(), row["fps"].get()
+        if res not in modes:  # Auto: the biggest mode the camera has
+            res = max(modes, key=lambda m: int(m.split("x")[0]) * int(m.split("x")[1]))
+        try:
+            fps = int(fps)
+        except (TypeError, ValueError):
+            fps = min(modes[res], key=lambda f: abs(f - 30))
+        pw, ph = self._preview_dims()
+        mode_res, mode_fps = pick_preview_mode(modes, res, fps, pw)
+        if self._cam_hw(c):  # the camera's own zoom depends on the mode: use the recorded one
+            mode_res, mode_fps = res, fps
+        pw, ph = preview_size(res, self._box())
+        pz = self._cam_view(c)
+        vf = f"fps={PREVIEW_FPS}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
+        return ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "warning",
+                "-fflags", "nobuffer", "-f", "v4l2", "-input_format", "mjpeg",
+                "-video_size", mode_res, "-framerate", str(mode_fps), "-i", path,
+                "-vf", vf, "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]
+
     def _build_preview_multi(self, cams):
         """Live preview of several cameras joined as they will be recorded (small cheap modes)."""
         v = self._values()
@@ -4826,6 +4852,8 @@ class App(tk.Tk):
         cams = self.extra_cams()
         if cams and self.v["layout"].get() not in SPLIT_LAYOUTS:
             return self._build_preview_multi(cams)
+        if cams and self.ctl in self._ctl_ids() and self.ctl != 0:
+            return self._build_preview_single(self.ctl)  # separate files / tracks: the selected camera
         if self.src_kind() != "camera":
             pw, ph = self._preview_dims()
             pz = self._cam_view(0)
