@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v44"
+APP_VERSION = "v45"
 
 import glob
 import json
@@ -119,6 +119,12 @@ DEFAULTS = {
     "container": "mp4",
     "stop_delay": 5,
     "rec_preview": True,
+    "preview_all": False,      # separate files / tracks: show every camera in the preview
+    "stream_on": False,        # also stream live while recording
+    "stream_url": "",          # rtmp://, rtmps://, srt:// or rtsp:// address
+    "stream_key": "",          # stream key, added to the end of the address
+    "stream_kbps": 4500,
+    "stream_res": "Same as recording",
     "zoom_mode": ZOOM_CAMERA,   # falls back to digital when the camera has no zoom control
     "zoom_digital": 1.0,
     "zoom_hw": -1,
@@ -162,6 +168,9 @@ LAYOUT_SIDE, LAYOUT_STACK, LAYOUT_GRID, LAYOUT_PIP, LAYOUT_SEP, LAYOUT_TRACKS = 
 LAYOUTS = [LAYOUT_SIDE, LAYOUT_STACK, LAYOUT_GRID, LAYOUT_PIP, LAYOUT_SEP, LAYOUT_TRACKS]
 SPLIT_LAYOUTS = (LAYOUT_SEP, LAYOUT_TRACKS)  # the cameras are not joined into one picture
 BOX_KEYS = ("box_c1", "box_c2", "box_c3", "box_c4")
+STREAM_RES = ("Same as recording", "1080p", "720p", "480p")
+STREAM_HEIGHT = {"1080p": 1080, "720p": 720, "480p": 480}
+STREAM_SCHEMES = ("rtmp://", "rtmps://", "srt://", "rtsp://")
 AUDIO_CHOICES = ("None", "Mix of all sources", "Microphone 1", "Microphone 2", "Microphone 3",
                  "Microphone 4", "System sound")
 AUDIO_KEYMAP = {"None": None, "Mix of all sources": "mix", "Microphone 1": "mic", "Microphone 2": "x0",
@@ -1450,6 +1459,8 @@ class App(tk.Tk):
         self.title(f"FFmpeg Webcam Recorder {APP_VERSION}")
         self.minsize(900, 640)
         self._box_size = PREVIEW_MAX   # size of the preview area on screen
+        self._main_box = PREVIEW_MAX   # ... of the preview area inside the window
+        self._pv_win = self._pv_label_d = None  # the detached preview window
         self._box_after = None
         self._modes_cache = {}
         self._out_extras = []
@@ -1542,6 +1553,13 @@ class App(tk.Tk):
             "container": tk.StringVar(value=cfg["container"]),
             "stop_delay": tk.IntVar(value=cfg["stop_delay"]),
             "rec_preview": tk.BooleanVar(value=cfg["rec_preview"]),
+            "preview_all": tk.BooleanVar(value=cfg["preview_all"]),
+            "stream_on": tk.BooleanVar(value=cfg["stream_on"]),
+            "stream_url": tk.StringVar(value=cfg["stream_url"]),
+            "stream_key": tk.StringVar(value=cfg["stream_key"]),
+            "stream_kbps": tk.IntVar(value=cfg["stream_kbps"]),
+            "stream_res": tk.StringVar(value=cfg["stream_res"] if cfg["stream_res"] in STREAM_RES
+                                       else DEFAULTS["stream_res"]),
             "zoom_mode": tk.StringVar(value=cfg["zoom_mode"]),
             "zoom_digital": tk.DoubleVar(value=cfg["zoom_digital"]),
             "zoom_hw": tk.IntVar(value=cfg["zoom_hw"]),
@@ -1660,6 +1678,7 @@ class App(tk.Tk):
         for k in ("layout",) + BOX_KEYS + BOXS_KEYS + POS_KEYS + SHAPE_KEYS + BSIZE_KEYS + MX_KEYS + MY_KEYS + AUD_KEYS:
             self.v[k].trace_add("write", lambda *_: self._extras_changed())
         self.v["pip_grid"].trace_add("write", lambda *_: self._pip_grid_changed())
+        self.v["preview_all"].trace_add("write", lambda *_: self._restart_preview())
         self.v["audio"].trace_add("write", lambda *_: self._refresh_sound_lists())
         for row in self.xmic:
             row["on"].trace_add("write", lambda *_: self._refresh_sound_lists())
@@ -1726,11 +1745,18 @@ class App(tk.Tk):
         self.btn_preview.pack(side="left", padx=(0, 6))
         self.btn_test = ttk.Button(pb, text="✔ Test camera", command=self.test_camera)
         self.btn_test.pack(side="left")
+        self.btn_detach = ttk.Button(pb, text="⧉ Detach preview", command=self.toggle_detach)
+        self.btn_detach.pack(side="left", padx=(6, 0))
         self.btn_zcheck = ttk.Button(pb, text="⌕ Check zoom", command=self.check_zoom)
         self.btn_zcheck.pack(side="left", padx=(6, 0))
-        ttk.Checkbutton(left, text="Show preview while recording",
-                        variable=self.v["rec_preview"]).grid(row=2, column=0, sticky="w",
-                                                             pady=(8, 0))
+        optf = ttk.Frame(left)
+        optf.grid(row=2, column=0, sticky="w", pady=(8, 0))
+        ttk.Checkbutton(optf, text="Show preview while recording",
+                        variable=self.v["rec_preview"]).pack(side="left")
+        self.chk_prev_all = ttk.Checkbutton(
+            optf, text="Show all cameras (separate files / tracks)",
+            variable=self.v["preview_all"])
+        self.chk_prev_all.pack(side="left", padx=(16, 0))
         self.lbl_result = ttk.Label(left, text="", wraplength=600, justify="left")
         self.lbl_result.grid(row=3, column=0, sticky="ew", pady=(8, 0))
         left.bind("<Configure>", lambda e: self.lbl_result.config(wraplength=max(200, e.width - 10)))
@@ -2134,6 +2160,43 @@ class App(tk.Tk):
             variable=self.v["tray_hide"])
         self.chk_tray.grid(row=5, column=0, columnspan=3, sticky="w", **pad)
 
+        # ---- live streaming (in addition to the file)
+        stf = ttk.LabelFrame(ot, text="Live streaming")
+        stf.grid(row=1, column=0, sticky="ew", **pad)
+        stf.columnconfigure(1, weight=1)
+        self.chk_stream = ttk.Checkbutton(stf, text="Also stream live while recording",
+                                          variable=self.v["stream_on"])
+        self.chk_stream.grid(row=0, column=0, columnspan=3, sticky="w", **pad)
+        ttk.Label(stf, text="Server address").grid(row=1, column=0, sticky="w", **pad)
+        self.ent_surl = ttk.Entry(stf, textvariable=self.v["stream_url"])
+        self.ent_surl.grid(row=1, column=1, columnspan=2, sticky="ew", **pad)
+        ttk.Label(stf, text="Stream key").grid(row=2, column=0, sticky="w", **pad)
+        self.ent_skey = ttk.Entry(stf, textvariable=self.v["stream_key"], show="•")
+        self.ent_skey.grid(row=2, column=1, sticky="ew", **pad)
+        self.var_showkey = tk.BooleanVar(value=False)
+        ttk.Checkbutton(stf, text="Show", variable=self.var_showkey,
+                        command=lambda: self.ent_skey.config(
+                            show="" if self.var_showkey.get() else "•")).grid(row=2, column=2, **pad)
+        sf2 = ttk.Frame(stf)
+        sf2.grid(row=3, column=0, columnspan=3, sticky="w", padx=8, pady=4)
+        ttk.Label(sf2, text="Video bitrate (kbit/s)").pack(side="left")
+        self.sp_skbps = ttk.Spinbox(sf2, from_=500, to=50000, increment=500, width=7,
+                                    textvariable=self.v["stream_kbps"])
+        self.sp_skbps.pack(side="left", padx=(6, 16))
+        ttk.Label(sf2, text="Stream size").pack(side="left")
+        self.cb_sres = ttk.Combobox(sf2, textvariable=self.v["stream_res"], values=list(STREAM_RES),
+                                    width=18, state="readonly")
+        self.cb_sres.pack(side="left", padx=(6, 0))
+        self.stream_widgets = [self.chk_stream, self.ent_surl, self.ent_skey, self.sp_skbps]
+        ttk.Label(stf, foreground="gray", justify="left", wraplength=620,
+                  text="Addresses: rtmp:// or rtmps:// (YouTube, Twitch, …; the key is added to the end), "
+                       "srt:// or rtsp://. The stream carries one picture: the joined picture, or the "
+                       "camera chosen in Controls for when the cameras are recorded separately. It has "
+                       "its own encoder (constant bitrate, a key frame every 2 s) and the mix of the "
+                       "microphones and system sound. The key is kept in your preset and hidden in "
+                       "the log. If the server drops the connection, the recording stops too."
+                  ).grid(row=4, column=0, columnspan=3, sticky="w", padx=8, pady=(0, 6))
+
         # ================= Log tab
         lt = tabs["log"]
         lt.columnconfigure(0, weight=1)
@@ -2254,10 +2317,53 @@ class App(tk.Tk):
     def _on_box_resize(self, event):
         """The preview area changed size (window resized): after it settles, restart a running
         live preview so ffmpeg delivers pictures of the new size."""
-        self._box_size = (max(1, event.width), max(1, event.height))
+        size = (max(1, event.width), max(1, event.height))
+        if event.widget is self.preview_box:
+            self._main_box = size
+            if self._pv_win:  # the picture is in its own window: that one sets the size
+                return
+        self._box_size = size
         if self._box_after:
             self.after_cancel(self._box_after)
         self._box_after = self.after(600, self._box_settled)
+
+    def toggle_detach(self):
+        """Move the live picture into its own resizable window, or back into the tab."""
+        if self._pv_win:
+            self._attach_preview()
+            return
+        win = tk.Toplevel(self)
+        win.title("ffrec preview")
+        box = tk.Frame(win, width=640, height=400, bg="#111111")
+        box.pack(fill="both", expand=True)
+        box.pack_propagate(False)
+        label = tk.Label(box, text="Preview off", bg="#111111", fg="#8a8a8a", bd=0)
+        label.place(relx=0.5, rely=0.5, anchor="center")
+        box.bind("<Configure>", self._on_box_resize)
+        win.protocol("WM_DELETE_WINDOW", self._attach_preview)
+        self._pv_win, self._pv_label_d, self._pv_box_d = win, label, box
+        self.preview_label.config(image="", text="The preview is in its own window.")
+        self.btn_detach.config(text="⧈ Attach preview")
+        self._box_size = (640, 400)
+        self._photo = None
+        label.config(text="Preview off" if not self.preview_proc else "Starting camera…")
+        if self.preview_proc or self.proc or self.test_proc:
+            self._box_after = self.after(600, self._box_settled)
+
+    def _attach_preview(self):
+        win, self._pv_win, self._pv_label_d = self._pv_win, None, None
+        if win:
+            try:
+                win.destroy()
+            except tk.TclError:
+                pass
+        self.btn_detach.config(text="⧉ Detach preview")
+        self._box_size = self._main_box
+        self._photo = None
+        self.preview_label.config(image="", text="Preview off" if not (
+            self.preview_proc or self.proc or self.test_proc) else "Starting camera…")
+        if self.preview_proc or self.proc or self.test_proc:
+            self._box_after = self.after(600, self._box_settled)
 
     def _box_settled(self):
         self._box_after = None
@@ -2706,6 +2812,9 @@ class App(tk.Tk):
         self.sp_mic_delay.state(["!disabled"] if (mic and not busy) else ["disabled"])
         self.chk_mic.state(["!disabled"] if not busy else ["disabled"])
         self.sc_mon.state(["!disabled"] if not busy else ["disabled"])
+        for w in self.stream_widgets:
+            w.state(["!disabled"] if not busy else ["disabled"])
+        self.cb_sres.state(["!disabled", "readonly"] if not busy else ["disabled"])
         free = (mic or mon) and not busy
         self.sp_delay.state(["!disabled"] if free else ["disabled"])
         self.chk_sync.state(["!disabled"] if free else ["disabled"])
@@ -2817,6 +2926,12 @@ class App(tk.Tk):
             self._cur_in = None
 
     def _log(self, text):
+        try:
+            key = self.v["stream_key"].get().strip()
+        except (tk.TclError, KeyError):
+            key = ""
+        if len(key) >= 3:
+            text = text.replace(key, "****")  # never write the stream key in the log
         self.log.config(state="normal")
         self.log.insert("end", text.rstrip() + "\n")
         self.log.see("end")
@@ -4035,9 +4150,13 @@ class App(tk.Tk):
         job.update(level=level, msg=msg, done=True)
 
     # ----------------------------------------------- live preview and test
+    def _pv_label(self):
+        """The label the picture goes to: the one in the detached window, if there is one."""
+        return self._pv_label_d if self._pv_win else self.preview_label
+
     def _show_placeholder(self, text):
         self._photo = None
-        self.preview_label.config(image="", text=text)
+        self._pv_label().config(image="", text=text)
 
     def _set_result(self, level, text):
         self.lbl_result.config(text=text,
@@ -4058,7 +4177,7 @@ class App(tk.Tk):
                     if sub != 1:
                         photo = photo.subsample(sub)
                     self._photo = photo
-                    self.preview_label.config(image=self._photo, text="")
+                    self._pv_label().config(image=self._photo, text="")
                 except tk.TclError:
                     pass
         self.after(70, self._tick_preview)
@@ -4408,6 +4527,43 @@ class App(tk.Tk):
         cfr = f"fps={v['fps']}" if (kind == "wayland" and not self._keepalive) else ""
         return ",".join(p for p in (cfr, flip, f"{crop},scale={wh[0]}:{wh[1]}:flags=bilinear" if crop else scale_only) if p)
 
+    @staticmethod
+    def _stream_target(v):
+        """The full address to stream to (address + key), or None when streaming is off."""
+        if not v.get("stream_on"):
+            return None
+        url = str(v.get("stream_url", "")).strip()
+        if not url.lower().startswith(STREAM_SCHEMES):
+            return None
+        key = str(v.get("stream_key", "")).strip()
+        return url.rstrip("/") + "/" + key if key and url.lower().startswith(("rtmp", "rtsp")) else (
+            url + ("?streamid=" + key if key and url.lower().startswith("srt") else ""))
+
+    @staticmethod
+    def _stream_mux(target):
+        t = target.lower()
+        if t.startswith("rtmp"):
+            return ["-f", "flv"]
+        if t.startswith("rtsp"):
+            return ["-f", "rtsp"]
+        return ["-f", "mpegts"]
+
+    def _stream_enc(self, v):
+        """Constant-bitrate H.264 for a live stream, with a keyframe every 2 seconds."""
+        try:
+            k = max(500, min(50000, int(v["stream_kbps"])))
+        except (TypeError, ValueError):
+            k = 4500
+        try:
+            gop = max(1, int(v["fps"]) * 2)
+        except (TypeError, ValueError):
+            gop = 60
+        rate = ["-b:v", f"{k}k", "-maxrate", f"{k}k", "-bufsize", f"{2 * k}k", "-g", str(gop)]
+        if v["hw"]:
+            return (["-c:v", "h264_vaapi"] + (["-low_power", "1"] if v["lowpower"] else []) + rate)
+        return ["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p"] + rate + [
+            "-keyint_min", str(gop), "-sc_threshold", "0"]
+
     def _enc_opts(self, v):
         """Encoder options (after the frames have been uploaded for VAAPI)."""
         if v["hw"]:
@@ -4574,15 +4730,33 @@ class App(tk.Tk):
                         chain.append(f"scale={sw}:{sh}")
                 chain.append("format=yuv420p")
                 fc.append(f"[{k}:v]{','.join(chain)}[m{k}]")
-        # the preview shows camera "Controls for" when the cameras are recorded separately
+        # the preview shows camera "Controls for" when the cameras are recorded separately, or all
+        # of them in a grid
         ksel = ids.index(self.ctl) if ((separate or tracks) and self.ctl in ids) else 0
+        grid = bool(preview and (separate or tracks) and n > 1 and v["preview_all"])
+        taps = set(range(n)) if grid else {ksel}
         if preview:
             pw, ph = self._preview_dims()
-            fc.append(f"[m{ksel}]split=2[r{ksel}][p0]")
-            fc.append(f"[p0]fps={PREVIEW_FPS},scale={pw}:{ph},format=rgb24[vp]")
+            if grid:
+                for k in range(n):
+                    fc.append(f"[m{k}]split=2[r{k}][t{k}]")
+                fc += self._grid_filters([f"t{k}" for k in range(n)], pw, ph)
+            else:
+                fc.append(f"[m{ksel}]split=2[r{ksel}][p0]")
+                fc.append(f"[p0]fps={PREVIEW_FPS},scale={pw}:{ph},format=rgb24[vp]")
+        # live stream: one picture, the joined one or the camera "Controls for"
+        stream = self._stream_target(v) if not test else None
+        sv = None
         encoded = {}
         for k in range(n if (separate or tracks) else 1):
-            src_label = f"r{k}" if (preview and k == ksel) else f"m{k}"
+            src_label = f"r{k}" if (preview and k in taps) else f"m{k}"
+            if stream and k == ksel:
+                fc.append(f"[{src_label}]split=2[sf{k}][ss{k}]")
+                src_label = f"sf{k}"
+                sc = f"scale=-2:{STREAM_HEIGHT[v['stream_res']]}," if v["stream_res"] in STREAM_HEIGHT else ""
+                fc.append(f"[ss{k}]{sc}format=nv12,hwupload[sv]" if v["hw"]
+                          else f"[ss{k}]{sc}format=yuv420p[sv]")
+                sv = "sv"
             if v["hw"]:
                 fc.append(f"[{src_label}]format=nv12,hwupload[e{k}]")
                 encoded[k] = f"e{k}"
@@ -4590,6 +4764,8 @@ class App(tk.Tk):
                 encoded[k] = src_label
         # ---- sound: which output gets which source (see audio_plan)
         plan = self.audio_plan(v, ids, n, separate, tracks, test, any_audio, akeys)
+        if stream and any_audio:
+            plan = plan + [["mix"]]  # the stream gets the mix of the sources
         if any_audio:
             mix_needed = any("mix" in outs for outs in plan)
             direct = {}
@@ -4669,6 +4845,13 @@ class App(tk.Tk):
                 self._out_extras.append(extra)
                 o.append(extra)
             cmd += o
+        if stream:
+            cmd += ["-map", f"[{sv}]"] + self._stream_enc(v)
+            if any_audio:
+                cmd += sound(plan[-1]) + ["-ar", "44100"]
+            else:
+                cmd += ["-an"]
+            cmd += self._stream_mux(stream) + [stream]
         if preview:
             cmd += ["-map", "[vp]", "-an", "-pix_fmt", "rgb24"]
             if test:
@@ -4681,7 +4864,7 @@ class App(tk.Tk):
         live view; test=True runs TEST_SECONDS and discards the output (with a mic level check)."""
         v = self._values()
         self._out_extras = []
-        if self.extra_cams() or self.extra_mics():
+        if self.extra_cams() or self.extra_mics() or (self._stream_target(v) and not test):
             return self._build_multi(v, out_path, preview, test)
         kind = self.src_kind()
         cmd = ["ffmpeg", "-hide_banner"] + ([] if kind == "wayland" else ["-nostdin"])
@@ -4782,6 +4965,65 @@ class App(tk.Tk):
         return base + wall + ["-f", "rawvideo", "-pixel_format", "yuv420p",
                               "-video_size", f"{cw}x{ch}", "-framerate", str(fps), "-i", "pipe:0"]
 
+    def _grid_filters(self, labels, pw, ph):
+        """Tiles (one per label) joined into one pw x ph picture [vp]: every camera in its own
+        cell, side by side for two, 2 columns for more."""
+        n = len(labels)
+        cols = n if n <= 2 else 2
+        rows = -(-n // cols)
+        tw, th = (pw // cols) // 2 * 2, (ph // rows) // 2 * 2
+        fc = []
+        for k, lab in enumerate(labels):
+            fc.append(f"[{lab}]fps={PREVIEW_FPS},scale={tw}:{th}:force_original_aspect_ratio=decrease,"
+                      f"pad={tw}:{th}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuv420p[g{k}]")
+        if n == 1:
+            joined = "g0"
+        else:
+            lay = "|".join(f"{(k % cols) * tw}_{(k // cols) * th}" for k in range(n))
+            fc.append("".join(f"[g{k}]" for k in range(n)) + f"xstack=inputs={n}:layout={lay}[xg]")
+            joined = "xg"
+        fc.append(f"[{joined}]pad={pw}:{ph}:(ow-iw)/2:(oh-ih)/2:black,format=rgb24[vp]")
+        return fc
+
+    def _build_preview_grid(self):
+        """Live preview of every camera at once, each in its own cell (separate files / tracks)."""
+        v = self._values()
+        kind = self.src_kind()
+        ids = self._ctl_ids()
+        n = len(ids)
+        pw, ph = self._preview_dims()
+        cols = n if n <= 2 else 2
+        tw = pw // cols
+        cmd = (["ffmpeg", "-hide_banner"] + ([] if kind == "wayland" else ["-nostdin"]) +
+               ["-loglevel", "warning", "-fflags", "nobuffer"])
+        fc = []
+        for k, i in enumerate(ids):
+            if i == 0 and kind != "camera":
+                cmd += self._video_input(PREVIEW_FPS, want=self._preview_dims())
+            else:
+                path = self._path_of(i)
+                modes = self._modes_for(path)
+                if i == 0:
+                    res, fps = v["res"], v["fps"]
+                else:
+                    row = self.xcam[i - 1]
+                    res, fps = row["res"].get(), row["fps"].get()
+                if res not in modes:
+                    res = max(modes, key=lambda m: int(m.split("x")[0]) * int(m.split("x")[1]))
+                try:
+                    fps = int(fps)
+                except (TypeError, ValueError):
+                    fps = min(modes[res], key=lambda f: abs(f - 30))
+                mode_res, mode_fps = pick_preview_mode(modes, res, fps, tw)
+                if self._cam_hw(i):
+                    mode_res, mode_fps = res, fps
+                cmd += ["-f", "v4l2", "-input_format", "mjpeg", "-video_size", mode_res,
+                        "-framerate", str(mode_fps), "-i", path]
+            view = self._cam_view(i)
+            fc.append(f"[{k}:v]{view or 'null'}[t{k}]")
+        fc += self._grid_filters([f"t{k}" for k in range(n)], pw, ph)
+        return cmd + ["-filter_complex", ";".join(fc), "-map", "[vp]", "-f", "rawvideo", "pipe:1"]
+
     def _build_preview_single(self, c):
         """Live preview of one additional camera (the one chosen in "Controls for")."""
         path = self._path_of(c)
@@ -4852,6 +5094,8 @@ class App(tk.Tk):
         cams = self.extra_cams()
         if cams and self.v["layout"].get() not in SPLIT_LAYOUTS:
             return self._build_preview_multi(cams)
+        if cams and self.v["preview_all"].get():
+            return self._build_preview_grid()
         if cams and self.ctl in self._ctl_ids() and self.ctl != 0:
             return self._build_preview_single(self.ctl)  # separate files / tracks: the selected camera
         if self.src_kind() != "camera":
@@ -4902,6 +5146,11 @@ class App(tk.Tk):
                                  "Check `ls /dev/dri` or turn off hardware acceleration.")
             return
 
+        if self.v["stream_on"].get() and not self._stream_target(self._values()):
+            messagebox.showerror("Live streaming",
+                                 "Streaming is on, but the server address is missing or does not "
+                                 "start with rtmp://, rtmps://, srt:// or rtsp://.")
+            return
         self._extras_changed()  # (this also switches to mkv for separate video tracks)
         name = render_name(self.v["template"].get(), self.v["res"].get(),
                            self.v["fps"].get())
@@ -5011,6 +5260,8 @@ class App(tk.Tk):
         self._starts, self._cur_in = {}, None
         self._noise_seen = self._noise_noted = False
         self._log("$ " + " ".join(shlex.quote(c) for c in cmd))
+        if self._stream_target(self._values()):
+            self._log("Live stream on (the key is hidden in this log).")
 
         try:
             self.proc = self._spawn(
