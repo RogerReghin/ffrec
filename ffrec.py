@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v40"
+APP_VERSION = "v41"
 
 import glob
 import json
@@ -619,7 +619,7 @@ def unique_path(path):
 
 # ------------------------------------------------------ preview / camera test
 PREVIEW_MAX = (480, 270)  # size of the preview box in pixels
-PREVIEW_CAP = (960, 540)  # the largest picture the live preview asks ffmpeg for
+PREVIEW_CAP = (3840, 2160)  # a safety limit only: the preview follows the size of its area
 PREVIEW_MIN = (320, 180)
 PREVIEW_FPS = 10          # frames per second sent to the preview (cheap on the CPU)
 TEST_SECONDS = 5          # length of the camera test
@@ -636,13 +636,14 @@ def preview_size(res, box=PREVIEW_MAX):
         w, h = (int(x) for x in res.split("x"))
     except ValueError:
         return box
-    scale = min(box[0] / w, box[1] / h)
+    scale = min(box[0] / w, box[1] / h, 1.0)  # never larger than the picture itself
     return max(2, int(w * scale) // 2 * 2), max(2, int(h * scale) // 2 * 2)
 
 
-def pick_preview_mode(modes, res, fps):
-    """Cheap camera mode for the standalone live preview: the smallest mode with the same
-    aspect ratio as the selected one (same field of view) and a width of at least 640."""
+def pick_preview_mode(modes, res, fps, want_w=640):
+    """Camera mode for the live preview: the smallest mode with the same aspect ratio as the
+    selected one (same field of view) that is at least as wide as the picture shown (want_w,
+    and 640 at least), so a big preview area gets the detail it can show."""
     try:
         w, h = (int(x) for x in res.split("x"))
     except ValueError:
@@ -650,7 +651,7 @@ def pick_preview_mode(modes, res, fps):
     best = None
     for size, fps_list in modes.items():
         mw, mh = (int(x) for x in size.split("x"))
-        if mw * h == mh * w and mw >= 640 and (best is None or mw * mh < best[0]):
+        if mw * h == mh * w and mw >= max(640, min(want_w, w)) and (best is None or mw * mh < best[0]):
             best = (mw * mh, size, fps_list)
     if not best:
         return res, fps
@@ -2213,7 +2214,7 @@ class App(tk.Tk):
         r = self.frame_reader
         if self.preview_proc and not self.proc and not self.test_proc and r:
             pw, ph = self._preview_dims()
-            if abs(pw - r.w) > 0.12 * r.w or abs(ph - r.h) > 0.12 * r.h:
+            if abs(pw - r.w) > 0.05 * r.w or abs(ph - r.h) > 0.05 * r.h:
                 self._restart_preview()
 
     # ---- additional cameras and microphones
@@ -4632,7 +4633,7 @@ class App(tk.Tk):
         cmd = (["ffmpeg", "-hide_banner"] + ([] if kind == "wayland" else ["-nostdin"]) +
                ["-loglevel", "warning", "-fflags", "nobuffer"])
         if kind == "camera":
-            mode_res, mode_fps = pick_preview_mode(self.modes, v["res"], fps)
+            mode_res, mode_fps = pick_preview_mode(self.modes, v["res"], fps, cells[0][0])
             if self._cam_hw(0):  # the camera's zoom depends on the mode: use the recorded one
                 mode_res, mode_fps = v["res"], fps
             cmd += ["-f", "v4l2", "-input_format", "mjpeg", "-video_size", mode_res,
@@ -4642,7 +4643,7 @@ class App(tk.Tk):
         for k, path in enumerate(cams, start=1):
             size, rate = rec_modes[k - 1]
             if not self._cam_hw(ids[k]):
-                size, rate = pick_preview_mode(self._modes_for(path), size, rate)
+                size, rate = pick_preview_mode(self._modes_for(path), size, rate, cells[k][0])
             cmd += ["-f", "v4l2", "-input_format", "mjpeg", "-video_size", size,
                     "-framerate", str(rate), "-i", path]
         pres = [self._cam_view(ids[k]) for k in range(n)]
@@ -4670,7 +4671,7 @@ class App(tk.Tk):
         except ValueError:
             fps = 30
         res = self.v["res"].get()
-        mode_res, mode_fps = pick_preview_mode(self.modes, res, fps)
+        mode_res, mode_fps = pick_preview_mode(self.modes, res, fps, self._preview_dims()[0])
         if self._cam_hw(0):
             # The camera's own zoom is not the same amount in every camera mode (many cameras
             # limit or change it at higher resolutions). So with camera zoom the preview opens
