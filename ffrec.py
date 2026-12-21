@@ -58,6 +58,7 @@ DEFAULTS = {
     "zoom_mode": ZOOM_CAMERA,   # falls back to digital when the camera has no zoom control
     "zoom_digital": 1.0,
     "zoom_hw": -1,
+    "image": "{}",      # JSON: image controls the user changed (brightness, ...) -> value
     "autofocus": True,  # camera auto-focus on/off
     "focus": -1,        # manual focus (raw camera units), used when auto-focus is off
     "flip_h": False,    # mirror left/right
@@ -350,6 +351,42 @@ def detect_hw_focus(device):
     af = next((n for n in ("focus_automatic_continuous", "focus_auto")
                if detect_hw_bool(device, n)), None)
     return af, detect_hw_ctrl(device, "focus_absolute")
+
+
+IMAGE_CTRLS = [("brightness", "Brightness"), ("contrast", "Contrast"),
+               ("saturation", "Saturation"), ("hue", "Hue"), ("gamma", "Gamma"),
+               ("gain", "Gain"), ("sharpness", "Sharpness")]
+WB_AUTO_NAMES = ("white_balance_automatic", "white_balance_temperature_auto")
+WB_TEMP = "white_balance_temperature"
+
+
+def list_ctrls(device):
+    """Parse `v4l2-ctl --list-ctrls` into {name: {"type", "min", "max", "step", "default",
+    "value", "inactive"}} for the int and bool controls."""
+    try:
+        out = subprocess.run(["v4l2-ctl", "-d", device, "--list-ctrls"], capture_output=True,
+                             text=True, timeout=5).stdout
+    except Exception:
+        return {}
+    res = {}
+    for line in out.splitlines():
+        m = re.match(r"\s*(\w+)\s+0x[0-9a-fA-F]+\s+\((int|bool)\)\s*:\s*(.*)", line)
+        if not m:
+            continue
+        name, typ, rest = m.groups()
+        kv = dict(re.findall(r"(\w+)=(-?\w+)", rest))
+        try:
+            d = {"type": typ, "default": int(kv.get("default", 0)),
+                 "value": int(kv.get("value", kv.get("default", 0))),
+                 "inactive": "inactive" in rest}
+            if typ == "int":
+                d.update(min=int(kv["min"]), max=int(kv["max"]), step=max(1, int(kv.get("step", 1))))
+                if d["max"] <= d["min"]:
+                    continue
+        except (KeyError, ValueError):
+            continue
+        res[name] = d
+    return res
 
 
 def res_wh(res):
@@ -724,6 +761,7 @@ class App(tk.Tk):
         self.lines = queue.Queue()
         self.modes = dict(DEFAULT_MODES)
         # zoom state
+        self.img_win = None    # the "Image adjustments" window, when open
         self.hw_af = None      # name of the camera control that switches auto-focus, if any
         self.hw_focus = None   # (min, max, step, default) of manual focus, if any
         self._focus_after = None
@@ -786,6 +824,7 @@ class App(tk.Tk):
             "zoom_mode": tk.StringVar(value=cfg["zoom_mode"]),
             "zoom_digital": tk.DoubleVar(value=cfg["zoom_digital"]),
             "zoom_hw": tk.IntVar(value=cfg["zoom_hw"]),
+            "image": tk.StringVar(value=cfg["image"]),
             "autofocus": tk.BooleanVar(value=cfg["autofocus"]),
             "focus": tk.IntVar(value=cfg["focus"]),
             "flip_h": tk.BooleanVar(value=cfg["flip_h"]),
@@ -1033,6 +1072,8 @@ class App(tk.Tk):
         self.lbl_focus_note = ttk.Label(zf, text="", foreground="gray",
                                         wraplength=PREVIEW_MAX[0] - 20, justify="left")
         self.lbl_focus_note.grid(row=10, column=0, columnspan=3, sticky="w", pady=(2, 0))
+        self.btn_image = ttk.Button(zf, text="◐ Image adjustments…", command=self.open_image_dialog)
+        self.btn_image.grid(row=11, column=0, columnspan=3, sticky="w", pady=(8, 0))
 
         pb = ttk.Frame(pf)
         pb.pack(fill="x", padx=10)
@@ -1052,7 +1093,7 @@ class App(tk.Tk):
         ttk.Button(lh, text="Clear log", command=self.clear_log).pack(side="right")
         logf = ttk.Frame(rc)
         logf.pack(fill="both", expand=True, pady=(4, 0))
-        self.log = tk.Text(logf, height=10, width=56, state="disabled", wrap="word",
+        self.log = tk.Text(logf, height=4, width=56, state="disabled", wrap="word",
                            font=("monospace", 9), relief="flat", borderwidth=0,
                            padx=8, pady=6, bg=self.log_colors[0], fg=self.log_colors[1],
                            insertbackground=self.log_colors[1], highlightthickness=1,
@@ -1290,6 +1331,177 @@ class App(tk.Tk):
         if ctrls:
             self._send_hw(ctrls)
 
+    # ----------------------------------------------------- image adjustments
+    def _img_saved(self):
+        try:
+            d = json.loads(self.v["image"].get() or "{}")
+            return d if isinstance(d, dict) else {}
+        except (ValueError, tk.TclError):
+            return {}
+
+    def _img_store(self, name, val):
+        d = self._img_saved()
+        d[name] = int(val)
+        self.v["image"].set(json.dumps(d))
+
+    def _apply_image(self):
+        """Send the image settings the user has changed (nothing else is touched)."""
+        saved = self._img_saved()
+        if not saved:
+            return
+        ctrls = []
+        wb_auto = next((n for n in WB_AUTO_NAMES if n in saved), None)
+        if wb_auto:
+            ctrls.append((wb_auto, saved[wb_auto]))
+        for name, val in saved.items():
+            if name in WB_AUTO_NAMES:
+                continue
+            if name == WB_TEMP and wb_auto and saved[wb_auto]:
+                continue  # automatic white balance is on: the temperature is not used
+            ctrls.append((name, val))
+        if ctrls:
+            self._send_hw(ctrls)
+
+    def _close_image_dialog(self):
+        w, self.img_win = self.img_win, None
+        if w is not None:
+            try:
+                w.destroy()
+            except tk.TclError:
+                pass
+
+    def open_image_dialog(self):
+        if self.img_win is not None:
+            self.img_win.lift()
+            return
+        dev = self.cam_path()
+        ctrls = list_ctrls(dev)  # fresh: gives the camera's current values
+        saved = self._img_saved()
+        win = tk.Toplevel(self)
+        win.title("Image adjustments")
+        win.transient(self)
+        win.resizable(False, False)
+        win.protocol("WM_DELETE_WINDOW", self._close_image_dialog)
+        self.img_win = win
+        fr = ttk.Frame(win, padding=14)
+        fr.pack(fill="both", expand=True)
+        fr.columnconfigure(1, weight=1)
+        rows = {}     # name -> (scale, value label, info)
+        after_ids = {}
+        busy = [False]
+
+        def current(name):
+            c = ctrls[name]
+            return saved.get(name, c["value"])
+
+        def send(name, val):
+            self._img_store(name, val)
+            saved[name] = int(val)
+            self._send_hw([(name, int(val))])
+
+        def make_slider(r, name, label):
+            ttk.Label(fr, text=label).grid(row=r, column=0, sticky="w", pady=4)
+            sc = ttk.Scale(fr, from_=0, to=1, orient="horizontal", length=260)
+            sc.grid(row=r, column=1, sticky="ew", padx=10, pady=4)
+            lv = ttk.Label(fr, text="n/a", width=7, anchor="e")
+            lv.grid(row=r, column=2, pady=4)
+            c = ctrls.get(name)
+            if not c or c["type"] != "int":
+                sc.state(["disabled"])
+                rows[name] = (sc, lv, None)
+                return
+            sc.config(from_=c["min"], to=c["max"])
+            busy[0] = True
+            sc.set(current(name))
+            busy[0] = False
+            lv.config(text=str(int(current(name))))
+
+            def changed(val, name=name, c=c, lv=lv):
+                if busy[0]:
+                    return
+                raw = int(round(float(val) / c["step"])) * c["step"]
+                raw = max(c["min"], min(c["max"], raw))
+                lv.config(text=str(raw))
+                if raw == saved.get(name, c["value"]) and name not in saved:
+                    return
+                if name in after_ids:
+                    win.after_cancel(after_ids[name])
+                after_ids[name] = win.after(80, lambda: send(name, raw))
+            sc.config(command=changed)
+            rows[name] = (sc, lv, c)
+
+        r = 0
+        for name, label in IMAGE_CTRLS:
+            make_slider(r, name, label)
+            r += 1
+        # white balance: automatic switch + temperature
+        wb_auto = next((n for n in WB_AUTO_NAMES if n in ctrls), None)
+        auto_var = tk.BooleanVar(value=bool(current(wb_auto)) if wb_auto else False)
+        chk = ttk.Checkbutton(fr, text="Automatic white balance", variable=auto_var)
+        chk.grid(row=r, column=0, columnspan=3, sticky="w", pady=(10, 0))
+        r += 1
+        make_slider(r, WB_TEMP, "White balance")
+        r += 1
+
+        def sync_wb():
+            sc, lv, c = rows[WB_TEMP]
+            on = c is not None and not (wb_auto and auto_var.get())
+            sc.state(["!disabled"] if on else ["disabled"])
+
+        def on_auto():
+            if wb_auto:
+                self._img_store(wb_auto, int(auto_var.get()))
+                saved[wb_auto] = int(auto_var.get())
+                if auto_var.get():
+                    self._send_hw([(wb_auto, 1)])
+                else:
+                    t = [(wb_auto, 0)]
+                    if WB_TEMP in ctrls:
+                        v = int(rows[WB_TEMP][0].get())
+                        self._img_store(WB_TEMP, v)
+                        saved[WB_TEMP] = v
+                        t.append((WB_TEMP, v))
+                    self._send_hw(t)
+            sync_wb()
+        chk.config(command=on_auto)
+        if not wb_auto:
+            chk.state(["disabled"])
+        sync_wb()
+
+        have = [n for n, *_ in IMAGE_CTRLS if n in ctrls] + ([WB_TEMP] if WB_TEMP in ctrls else []) + ([wb_auto] if wb_auto else [])
+        note = ttk.Label(fr, foreground="#b45309" if not have else "gray", wraplength=380, justify="left",
+                         text=("This camera does not offer any image controls, so they are disabled."
+                               if not have else
+                               "Greyed-out controls are not offered by this camera. Changes apply live, "
+                               "also while recording, and are remembered."))
+        note.grid(row=r, column=0, columnspan=3, sticky="w", pady=(10, 0))
+        r += 1
+
+        def reset_all():
+            busy[0] = True
+            out = []
+            for name, (sc, lv, c) in rows.items():
+                if c:
+                    sc.set(c["default"])
+                    lv.config(text=str(c["default"]))
+                    out.append((name, c["default"]))
+            if wb_auto:
+                auto_var.set(bool(ctrls[wb_auto]["default"]))
+                out.insert(0, (wb_auto, ctrls[wb_auto]["default"]))
+            busy[0] = False
+            saved.clear()
+            self.v["image"].set("{}")
+            sync_wb()
+            if out:
+                self._send_hw(out)
+        bf = ttk.Frame(fr)
+        bf.grid(row=r, column=0, columnspan=3, sticky="e", pady=(12, 0))
+        ttk.Button(bf, text="Reset all", command=reset_all).pack(side="left", padx=(0, 8))
+        ttk.Button(bf, text="Close", command=self._close_image_dialog).pack(side="left")
+        if not have:
+            for w in (chk,):
+                w.state(["disabled"])
+
     _focus_busy = False
 
     def _af_on(self):
@@ -1385,6 +1597,8 @@ class App(tk.Tk):
                        for k, c in self.HW_PAN_CTRL.items()}
         self.hw_flip = {k: detect_hw_bool(dev, c) for k, c in self.HW_FLIP_CTRL.items()}
         self.hw_af, self.hw_focus = detect_hw_focus(dev)
+        if self.img_win is not None:  # it belongs to the previous camera
+            self._close_image_dialog()
         if self.hw_focus:
             lo, hi, _st, dflt = self.hw_focus
             try:
@@ -1468,8 +1682,7 @@ class App(tk.Tk):
                 pan_locked = testing or recording or self.digital_zoom() <= 1.0
             sc.state(["disabled"] if pan_locked else ["!disabled"])
         if self._hw_mode() and not (self.hw_pan["pan_x"] or self.hw_pan["pan_y"]):
-            self.lbl_pan_note.config(text="This camera does not offer pan/tilt controls, so "
-                                          "the pan sliders are disabled. Use Digital zoom to pan.")
+            self.lbl_pan_note.config(text="No pan/tilt controls on this camera (use Digital zoom to pan).")
         elif self._hw_mode() and not (self.hw_pan["pan_x"] and self.hw_pan["pan_y"]):
             self.lbl_pan_note.config(text="This camera offers only one of pan and tilt.")
         else:
@@ -1483,29 +1696,22 @@ class App(tk.Tk):
         self.focus_scale.state(["!disabled"] if manual_ok else ["disabled"])
         self.lbl_focus.config(text=str(self.v["focus"].get()) if self.hw_focus else "n/a")
         if not self.hw_af and not self.hw_focus:
-            self.lbl_focus_note.config(text="This camera does not offer focus controls (it "
-                                            "probably has a fixed focus), so they are disabled.")
+            self.lbl_focus_note.config(text="This camera has no focus controls (fixed focus).")
         elif not self.hw_af:
-            self.lbl_focus_note.config(text="This camera has no auto-focus switch; only manual focus.")
+            self.lbl_focus_note.config(text="No auto-focus switch; manual focus only.")
         elif not self.hw_focus:
-            self.lbl_focus_note.config(text="This camera can switch auto-focus on/off but has no "
-                                            "manual focus position.")
+            self.lbl_focus_note.config(text="No manual focus position on this camera.")
         else:
-            self.lbl_focus_note.config(text="Turn auto-focus off to set the focus by hand.")
+            self.lbl_focus_note.config(text="Untick auto-focus to focus by hand.")
         if self.hw_flip["flip_h"] and self.hw_flip["flip_v"]:
             self.lbl_flip_note.config(text="Flipped by the camera itself, live.")
         elif self.hw_flip["flip_h"] or self.hw_flip["flip_v"]:
-            self.lbl_flip_note.config(text="One direction is flipped by the camera, the other by "
-                                           "ffmpeg (fixed once recording starts).")
+            self.lbl_flip_note.config(text="One direction by the camera, the other by ffmpeg.")
         else:
-            self.lbl_flip_note.config(text="This camera cannot flip by itself, so ffmpeg does it "
-                                           "(fixed once recording starts).")
+            self.lbl_flip_note.config(text="Flipped by ffmpeg (fixed once recording starts).")
         if self._hw_mode():
-            hint = ("Camera zoom (and pan/tilt, when the camera has them) is done by the camera "
-                    "itself and can be changed live. Pan and tilt only move the picture once "
-                    "zoomed in. The preview "
-                    "uses the resolution you will record, because cameras zoom less (or not at "
-                    "all) at high resolutions: 'Check zoom' tells you.")
+            hint = ("Done by the camera, live. Pan/tilt only act when zoomed in. The preview uses "
+                    "the recording resolution; cameras may zoom less at 4K ('Check zoom').")
         elif recording:
             hint = "Digital zoom is fixed while recording; it applies the next time you start."
         else:
@@ -1631,6 +1837,7 @@ class App(tk.Tk):
         self._apply_hw_zoom()
         self._apply_flip()
         self._apply_focus()
+        self._apply_image()
 
     ZOOM_RETRY_AT = (1.0, 3.0, 6.0)  # seconds after the camera is opened
 
@@ -1651,6 +1858,7 @@ class App(tk.Tk):
             self._apply_hw_zoom()
             self._apply_flip()
             self._apply_focus()
+            self._apply_image()
         self.after(200, self._zoom_guard)
 
     def check_zoom(self):
