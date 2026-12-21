@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v59"
+APP_VERSION = "v60"
 
 import glob
 import json
@@ -2798,18 +2798,27 @@ class ScrollFrame(ttk.Frame):
         self.inner.bind("<Configure>",
                         lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
         self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self._win, width=e.width))
-        for w in (self, self.canvas, self.inner):
-            w.bind("<Enter>", self._grab_wheel)
-            w.bind("<Leave>", self._release_wheel)
+        root = self.winfo_toplevel()
+        if not getattr(root, "_scroll_wheel_installed", False):
+            root._scroll_wheel_installed = True
+            root.bind_all("<Button-4>", lambda e: ScrollFrame.dispatch(e, -1), add="+")
+            root.bind_all("<Button-5>", lambda e: ScrollFrame.dispatch(e, 1), add="+")
+            root.bind_all("<MouseWheel>", lambda e: ScrollFrame.dispatch(e, -1 if e.delta > 0 else 1), add="+")
 
-    def _grab_wheel(self, _e=None):
-        self.bind_all("<Button-4>", lambda e: self._wheel(-1))
-        self.bind_all("<Button-5>", lambda e: self._wheel(1))
-        self.bind_all("<MouseWheel>", lambda e: self._wheel(-1 if e.delta > 0 else 1))
-
-    def _release_wheel(self, _e=None):
-        for ev in ("<Button-4>", "<Button-5>", "<MouseWheel>"):
-            self.unbind_all(ev)
+    @staticmethod
+    def dispatch(event, direction):
+        """The wheel scrolls the page the pointer is on, unless the pointer is over a widget that
+        scrolls by itself (a text, a list)."""
+        w = event.widget
+        if isinstance(w, str):
+            return
+        while w is not None:
+            if w.winfo_class() in ("Text", "Listbox", "Treeview", "TCombobox"):
+                return
+            if isinstance(w, ScrollFrame):
+                w._wheel(direction)
+                return
+            w = w.master
 
     def _wheel(self, direction):
         if self.inner.winfo_reqheight() > self.canvas.winfo_height():
@@ -3668,10 +3677,12 @@ class App(tk.Tk):
         enb = ttk.Notebook(et)
         enb.grid(row=0, column=0, sticky="nsew")
         self.fx_nb = enb
-        fpic = ttk.Frame(enb, padding=8)
-        fsnd = ttk.Frame(enb, padding=8)
-        enb.add(fpic, text="Picture")
-        enb.add(fsnd, text="Sound")
+        sfp, sfs = ScrollFrame(enb), ScrollFrame(enb)
+        fpic, fsnd = sfp.inner, sfs.inner
+        fpic.configure(padding=8)
+        fsnd.configure(padding=8)
+        enb.add(sfp, text="Picture")
+        enb.add(sfs, text="Sound")
         fpic.columnconfigure(0, weight=1)
         ph = ttk.Frame(fpic)
         ph.grid(row=0, column=0, sticky="ew")
@@ -3750,7 +3761,11 @@ class App(tk.Tk):
         self._fx_refresh_cams()
 
         # ================= Output tab
-        ot = tabs["output"]
+        tabs["output"].columnconfigure(0, weight=1)
+        tabs["output"].rowconfigure(0, weight=1)
+        sf_out = ScrollFrame(tabs["output"])
+        sf_out.grid(row=0, column=0, sticky="nsew")
+        ot = sf_out.inner
         ot.columnconfigure(0, weight=1)
         of = ttk.LabelFrame(ot, text="Output")
         of.grid(row=0, column=0, sticky="ew", **pad)
