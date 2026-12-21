@@ -58,6 +58,8 @@ DEFAULTS = {
     "zoom_mode": ZOOM_CAMERA,   # falls back to digital when the camera has no zoom control
     "zoom_digital": 1.0,
     "zoom_hw": -1,
+    "flip_h": False,    # mirror left/right
+    "flip_v": False,    # flip upside down
     "hw_pan": 0,        # camera pan_absolute (raw camera units)
     "hw_tilt": 0,       # camera tilt_absolute (raw camera units)
     "pan_x": 0.0,       # digital zoom pan: -1 = left edge, 0 = centre, 1 = right edge
@@ -329,6 +331,16 @@ def detect_hw_ctrl(device, name):
         return None
     lo, hi, step, dflt = (int(x) for x in m.groups())
     return (lo, hi, max(1, step), dflt) if hi > lo else None
+
+
+def detect_hw_bool(device, name):
+    """True when the camera has an on/off control with this name (horizontal_flip, ...)."""
+    try:
+        out = subprocess.run(["v4l2-ctl", "-d", device, "--list-ctrls"], capture_output=True,
+                             text=True, timeout=5).stdout
+    except Exception:
+        return False
+    return re.search(rf"{name}\s+\S+\s+\(bool\)", out) is not None
 
 
 def res_wh(res):
@@ -703,6 +715,7 @@ class App(tk.Tk):
         self.lines = queue.Queue()
         self.modes = dict(DEFAULT_MODES)
         # zoom state
+        self.hw_flip = {"flip_h": False, "flip_v": False}  # does the camera flip by itself?
         self.hw_pan = {"pan_x": None, "pan_y": None}  # camera pan/tilt ranges, when it has them
         self.hw_zoom = None          # (min, max, step, default) of the camera's zoom control
         self._zoom_busy = False
@@ -761,6 +774,8 @@ class App(tk.Tk):
             "zoom_mode": tk.StringVar(value=cfg["zoom_mode"]),
             "zoom_digital": tk.DoubleVar(value=cfg["zoom_digital"]),
             "zoom_hw": tk.IntVar(value=cfg["zoom_hw"]),
+            "flip_h": tk.BooleanVar(value=cfg["flip_h"]),
+            "flip_v": tk.BooleanVar(value=cfg["flip_v"]),
             "hw_pan": tk.IntVar(value=cfg["hw_pan"]),
             "hw_tilt": tk.IntVar(value=cfg["hw_tilt"]),
             "pan_x": tk.DoubleVar(value=cfg["pan_x"]),
@@ -979,6 +994,18 @@ class App(tk.Tk):
         self.lbl_pan_note = ttk.Label(zf, text="", foreground="#b45309",
                                       wraplength=PREVIEW_MAX[0] - 20, justify="left")
         self.lbl_pan_note.grid(row=5, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        ttk.Label(zf, text="Flip").grid(row=6, column=0, sticky="w", pady=(6, 0))
+        fr = ttk.Frame(zf)
+        fr.grid(row=6, column=1, columnspan=2, sticky="w", padx=8, pady=(6, 0))
+        self.chk_flip_h = ttk.Checkbutton(fr, text="Horizontal (mirror)", variable=self.v["flip_h"],
+                                          command=self._on_flip)
+        self.chk_flip_h.pack(side="left")
+        self.chk_flip_v = ttk.Checkbutton(fr, text="Vertical", variable=self.v["flip_v"],
+                                          command=self._on_flip)
+        self.chk_flip_v.pack(side="left", padx=(12, 0))
+        self.lbl_flip_note = ttk.Label(zf, text="", foreground="gray",
+                                       wraplength=PREVIEW_MAX[0] - 20, justify="left")
+        self.lbl_flip_note.grid(row=7, column=0, columnspan=3, sticky="w", pady=(2, 0))
 
         pb = ttk.Frame(pf)
         pb.pack(fill="x", padx=10)
@@ -1208,6 +1235,40 @@ class App(tk.Tk):
     def _hw_mode(self):
         return self.v["zoom_mode"].get() == ZOOM_CAMERA and bool(self.hw_zoom)
 
+    HW_FLIP_CTRL = {"flip_h": "horizontal_flip", "flip_v": "vertical_flip"}
+
+    def _flip_on(self, key):
+        try:
+            return bool(self.v[key].get())
+        except tk.TclError:
+            return False
+
+    def _flip_filter(self):
+        """ffmpeg flips, only for the directions the camera cannot flip by itself."""
+        parts = []
+        if self._flip_on("flip_h") and not self.hw_flip["flip_h"]:
+            parts.append("hflip")
+        if self._flip_on("flip_v") and not self.hw_flip["flip_v"]:
+            parts.append("vflip")
+        return ",".join(parts)
+
+    def _view_filter(self):
+        """Flip first, then the digital zoom crop, so the pan sliders match what is shown."""
+        return ",".join(p for p in (self._flip_filter(), self._crop_filter()) if p)
+
+    def _apply_flip(self):
+        """Tell the camera to flip, for the directions it can do itself (both on and off, so
+        a flip left over from another program is cleared)."""
+        ctrls = [(c, int(self._flip_on(k))) for k, c in self.HW_FLIP_CTRL.items() if self.hw_flip[k]]
+        if ctrls:
+            self._send_hw(ctrls)
+
+    def _on_flip(self):
+        self._apply_flip()
+        if self._flip_filter() or self.preview_proc:
+            self._schedule_preview_restart()
+        self._refresh_zoom_state()
+
     HW_PAN_VAR = {"pan_x": "hw_pan", "pan_y": "hw_tilt"}
     HW_PAN_CTRL = {"pan_x": "pan_absolute", "pan_y": "tilt_absolute"}
 
@@ -1256,6 +1317,7 @@ class App(tk.Tk):
         self.hw_zoom = detect_hw_zoom(dev)
         self.hw_pan = {k: (detect_hw_ctrl(dev, c) if self.hw_zoom else None)
                        for k, c in self.HW_PAN_CTRL.items()}
+        self.hw_flip = {k: detect_hw_bool(dev, c) for k, c in self.HW_FLIP_CTRL.items()}
         for k, rng in self.hw_pan.items():
             var = self.v[self.HW_PAN_VAR[k]]
             try:
@@ -1333,6 +1395,17 @@ class App(tk.Tk):
         else:
             self.lbl_pan_note.config(text="")
         self.cb_zoom_mode.state(["disabled"] if (recording or testing) else ["!disabled"])
+        for k, chk in (("flip_h", self.chk_flip_h), ("flip_v", self.chk_flip_v)):
+            soft_locked = recording and not self.hw_flip[k]  # an ffmpeg flip is fixed while recording
+            chk.state(["disabled"] if (testing or soft_locked) else ["!disabled"])
+        if self.hw_flip["flip_h"] and self.hw_flip["flip_v"]:
+            self.lbl_flip_note.config(text="Flipped by the camera itself, live.")
+        elif self.hw_flip["flip_h"] or self.hw_flip["flip_v"]:
+            self.lbl_flip_note.config(text="One direction is flipped by the camera, the other by "
+                                           "ffmpeg (fixed once recording starts).")
+        else:
+            self.lbl_flip_note.config(text="This camera cannot flip by itself, so ffmpeg does it "
+                                           "(fixed once recording starts).")
         if self._hw_mode():
             hint = ("Camera zoom (and pan/tilt, when the camera has them) is done by the camera "
                     "itself and can be changed live. Pan and tilt only move the picture once "
@@ -1462,6 +1535,7 @@ class App(tk.Tk):
         """Before the camera is opened. Many cameras forget their zoom whenever a stream
         starts, so _zoom_guard keeps re-applying it once the stream is running."""
         self._apply_hw_zoom()
+        self._apply_flip()
 
     ZOOM_RETRY_AT = (1.0, 3.0, 6.0)  # seconds after the camera is opened
 
@@ -1480,6 +1554,7 @@ class App(tk.Tk):
                 and now - self._busy_since >= self.ZOOM_RETRY_AT[self._zoom_sched]):
             self._zoom_sched += 1
             self._apply_hw_zoom()
+            self._apply_flip()
         self.after(200, self._zoom_guard)
 
     def check_zoom(self):
@@ -1784,7 +1859,8 @@ class App(tk.Tk):
         crop = self._crop_filter() if wh else ""
         # Crop the centre and scale back up to the chosen size on the CPU. (scale_vaapi would
         # do it on the GPU, but it needs video-processing support many drivers don't have.)
-        zoom_vf = f"{crop},scale={wh[0]}:{wh[1]}:flags=bilinear" if crop else ""
+        flip = self._flip_filter()
+        zoom_vf = ",".join(p for p in (flip, f"{crop},scale={wh[0]}:{wh[1]}:flags=bilinear" if crop else "") if p)
         if v["hw"]:
             chain = [c for c in (zoom_vf, "format=nv12", "hwupload") if c]
             cmd += ["-vf", ",".join(chain), "-c:v", "h264_vaapi"]
@@ -1805,7 +1881,7 @@ class App(tk.Tk):
             cmd.append(out_path)
         if preview:
             pw, ph = preview_size(v["res"])
-            pz = self._crop_filter()
+            pz = self._view_filter()
             vf = f"fps={PREVIEW_FPS}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
             if mix:
                 cmd += ["-map", "0:v:0"]
@@ -1829,7 +1905,7 @@ class App(tk.Tk):
             # the exact mode that will be recorded, and shows the zoom you will really get.
             mode_res, mode_fps = res, fps
         pw, ph = preview_size(res)
-        pz = self._crop_filter()
+        pz = self._view_filter()
         vf = f"fps={PREVIEW_FPS}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
         return ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "warning",
                 "-fflags", "nobuffer", "-f", "v4l2", "-input_format", "mjpeg",
