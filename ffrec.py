@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v33"
+APP_VERSION = "v34"
 
 import glob
 import json
@@ -2256,7 +2256,11 @@ class App(tk.Tk):
     def _build_pos_grids(self):
         """One n x n grid of places (plus 'Full picture') for each camera."""
         n = self._pip_n()
-        size = {2: 4, 3: 2, 4: 2, 5: 1}[n]
+        cw, chh = {2: (84, 36), 3: (50, 32), 4: (48, 30), 5: (38, 26)}[n]  # a cell, in pixels
+        if not hasattr(self, "_pip_blank"):
+            self._pip_blank = tk.PhotoImage(width=1, height=1)  # makes width/height count pixels
+        xfont = tkfont.Font(family="TkDefaultFont", size=-(chh - 2), weight="bold")
+        self._pip_xfont = xfont
         for c, col in self.pos_cols.items():
             for w in col.winfo_children():
                 w.destroy()
@@ -2267,8 +2271,9 @@ class App(tk.Tk):
             for r in range(n):
                 for k in range(n):
                     code = f"{r},{k}"
-                    b = tk.Button(grid, width=size, height=1, relief="flat", bd=0, text="",
-                                  font=("TkDefaultFont", 14, "bold"), disabledforeground="#9aa1ab",
+                    b = tk.Button(grid, image=self._pip_blank, compound="center", width=cw,
+                                  height=chh, relief="flat", bd=0, text="", font=xfont, padx=0,
+                                  pady=0, disabledforeground="#aab0ba",
                                   command=lambda i=c, q=code: self._set_pos(i, q))
                     b.grid(row=r, column=k, padx=2, pady=2)
                     btns[code] = b
@@ -2333,7 +2338,7 @@ class App(tk.Tk):
                     b.config(bg=ACCENT, activebackground=ACCENT, fg="#ffffff",
                              state="normal" if active else "disabled", **({"text": ""} if cell else {}))
                 elif code in others:  # taken by another camera: crossed out
-                    b.config(bg=DISABLED_BG, activebackground=DISABLED_BG, fg="#9aa1ab",
+                    b.config(bg=BG, activebackground=BG, fg="#aab0ba",  # the window's colour
                              state="disabled", **({"text": "✕"} if cell else {}))
                 elif not active:
                     b.config(bg=DISABLED_BG, activebackground=DISABLED_BG, fg=DISABLED_FG,
