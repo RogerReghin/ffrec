@@ -7,10 +7,11 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v45"
+APP_VERSION = "v46"
 
 import glob
 import json
+import math
 import os
 import re
 import shlex
@@ -168,6 +169,7 @@ LAYOUT_SIDE, LAYOUT_STACK, LAYOUT_GRID, LAYOUT_PIP, LAYOUT_SEP, LAYOUT_TRACKS = 
 LAYOUTS = [LAYOUT_SIDE, LAYOUT_STACK, LAYOUT_GRID, LAYOUT_PIP, LAYOUT_SEP, LAYOUT_TRACKS]
 SPLIT_LAYOUTS = (LAYOUT_SEP, LAYOUT_TRACKS)  # the cameras are not joined into one picture
 BOX_KEYS = ("box_c1", "box_c2", "box_c3", "box_c4")
+STOP_EXTRA_MAX = 60   # most seconds added after Stop because the encoder is behind
 STREAM_RES = ("Same as recording", "1080p", "720p", "480p")
 STREAM_HEIGHT = {"1080p": 1080, "720p": 720, "480p": 480}
 STREAM_SCHEMES = ("rtmp://", "rtmps://", "srt://", "rtsp://")
@@ -1461,6 +1463,15 @@ class App(tk.Tk):
         self._box_size = PREVIEW_MAX   # size of the preview area on screen
         self._main_box = PREVIEW_MAX   # ... of the preview area inside the window
         self._pv_win = self._pv_label_d = None  # the detached preview window
+        self.cam_win = {}      # camera number -> its own preview window {win, label, box, size}
+        self._cam_taps = {}    # camera number -> {"fd": pipe to write to, "size": (w, h)}
+        self._cam_readers = {}  # camera number -> FrameReader
+        self._cam_sizes = {}
+        self._enc_hist = []    # (wall time, encoded seconds) from ffmpeg's progress lines
+        self._rec_t0 = 0.0
+        self._lag_min = None   # smallest (wall - encoded) seen: the normal start-up latency
+        self._stop_target = None
+        self._cam_photos = {}
         self._box_after = None
         self._modes_cache = {}
         self._out_extras = []
@@ -1757,8 +1768,11 @@ class App(tk.Tk):
             optf, text="Show all cameras (separate files / tracks)",
             variable=self.v["preview_all"])
         self.chk_prev_all.pack(side="left", padx=(16, 0))
+        self.camdet = ttk.Frame(left)  # one "detach" button per camera (only with 2+ cameras)
+        self.camdet.grid(row=3, column=0, sticky="w", pady=(8, 0))
+        self.camdet_btns = {}
         self.lbl_result = ttk.Label(left, text="", wraplength=600, justify="left")
-        self.lbl_result.grid(row=3, column=0, sticky="ew", pady=(8, 0))
+        self.lbl_result.grid(row=4, column=0, sticky="ew", pady=(8, 0))
         left.bind("<Configure>", lambda e: self.lbl_result.config(wraplength=max(200, e.width - 10)))
 
         side = ttk.LabelFrame(pt, text="Camera controls")
@@ -2327,6 +2341,170 @@ class App(tk.Tk):
             self.after_cancel(self._box_after)
         self._box_after = self.after(600, self._box_settled)
 
+    # ---- one preview window per camera
+    def _refresh_cam_buttons(self):
+        """A "Camera N in its own window" button for every camera in use (two or more cameras)."""
+        ids = self._ctl_ids()
+        for i in list(self.cam_win):
+            if i not in ids:
+                self._close_cam_window(i, restart=False)
+        for b in self.camdet_btns.values():
+            b.destroy()
+        self.camdet_btns = {}
+        if len(ids) < 2:
+            return
+        for i in ids:
+            b = ttk.Button(self.camdet, command=lambda i=i: self.toggle_cam_window(i),
+                           text=("⧈ Camera %d" if i in self.cam_win else "⧉ Camera %d") % (i + 1))
+            b.pack(side="left", padx=(0, 6))
+            self.camdet_btns[i] = b
+
+    def toggle_cam_window(self, i):
+        if i in self.cam_win:
+            self._close_cam_window(i)
+            return
+        win = tk.Toplevel(self)
+        win.title(f"ffrec – camera {i + 1}")
+        box = tk.Frame(win, width=480, height=300, bg="#111111")
+        box.pack(fill="both", expand=True)
+        box.pack_propagate(False)
+        label = tk.Label(box, text="Preview off", bg="#111111", fg="#8a8a8a", bd=0)
+        label.place(relx=0.5, rely=0.5, anchor="center")
+        info = {"win": win, "label": label, "box": box, "size": (480, 300), "after": None}
+        self.cam_win[i] = info
+        box.bind("<Configure>", lambda e, i=i: self._on_cam_box(i, e))
+        win.protocol("WM_DELETE_WINDOW", lambda i=i: self._close_cam_window(i))
+        if i in self.camdet_btns:
+            self.camdet_btns[i].config(text="⧈ Camera %d" % (i + 1))
+        if self.proc or self.test_proc:
+            label.config(text="Shown from the next preview or recording")
+        self._cam_windows_changed()
+
+    def _close_cam_window(self, i, restart=True):
+        info = self.cam_win.pop(i, None)
+        if info:
+            if info.get("after"):
+                try:
+                    self.after_cancel(info["after"])
+                except (ValueError, tk.TclError):
+                    pass
+            try:
+                info["win"].destroy()
+            except tk.TclError:
+                pass
+        self._cam_photos.pop(i, None)
+        if i in self.camdet_btns:
+            self.camdet_btns[i].config(text="⧉ Camera %d" % (i + 1))
+        if restart:
+            self._cam_windows_changed()
+
+    def _on_cam_box(self, i, event):
+        info = self.cam_win.get(i)
+        if not info:
+            return
+        info["size"] = (max(1, event.width), max(1, event.height))
+        if info.get("after"):
+            self.after_cancel(info["after"])
+        info["after"] = self.after(600, lambda: self._cam_box_settled(i))
+
+    def _cam_box_settled(self, i):
+        info = self.cam_win.get(i)
+        if not info:
+            return
+        info["after"] = None
+        sz = self._cam_sizes.get(i)
+        if sz and self.preview_proc and not self.proc and not self.test_proc:
+            w, h = self._cam_tap_size(i)
+            if abs(w - sz[0]) > 0.05 * sz[0] or abs(h - sz[1]) > 0.05 * sz[1]:
+                self._restart_preview()
+
+    def _cam_windows_changed(self):
+        """A window was opened or closed: a running live preview restarts to feed it."""
+        if self.preview_proc and not self.proc and not self.test_proc:
+            self._restart_preview()
+
+    def _cam_tap_size(self, i):
+        """Size of the picture ffmpeg makes for camera i's window (that camera's proportions)."""
+        if i == 0:
+            res = self.v["res"].get() if self.src_kind() == "camera" else "%dx%d" % self.screen_out()
+        else:
+            res = self.xcam[i - 1]["res"].get()
+            if "x" not in str(res):
+                modes = self._modes_for(self._path_of(i))
+                res = max(modes, key=lambda m: int(m.split("x")[0]) * int(m.split("x")[1]))
+        bw, bh = self.cam_win[i]["size"]
+        return preview_size(res, (min(PREVIEW_CAP[0], max(PREVIEW_MIN[0], bw)),
+                                  min(PREVIEW_CAP[1], max(PREVIEW_MIN[1], bh))))
+
+    def _prepare_cam_taps(self):
+        """Before starting ffmpeg: one pipe for each camera that has its own window."""
+        self._close_cam_taps()
+        ids = self._ctl_ids()
+        if len(ids) < 2:
+            return
+        for i in ids:
+            if i in self.cam_win:
+                r, w = os.pipe()
+                self._cam_taps[i] = {"fd": w, "rfd": r, "size": self._cam_tap_size(i)}
+
+    def _close_cam_taps(self):
+        for t in self._cam_taps.values():
+            for k in ("fd", "rfd"):
+                if t.get(k) is not None:
+                    try:
+                        os.close(t[k])
+                    except OSError:
+                        pass
+        self._cam_taps = {}
+
+    def _spawn_taps(self):
+        """(pass_fds, after-spawn function) for the pipes made by _prepare_cam_taps."""
+        return tuple(t["fd"] for t in self._cam_taps.values())
+
+    def _attach_cam_readers(self):
+        """After ffmpeg started: close our copy of the write ends, read the pictures."""
+        for i, old in list(self._cam_readers.items()):
+            try:
+                old.stream.close()
+            except Exception:
+                pass
+        self._cam_readers = {}
+        for i, t in self._cam_taps.items():
+            try:
+                os.close(t["fd"])
+            except OSError:
+                pass
+            t["fd"] = None
+            rd = FrameReader(os.fdopen(t["rfd"], "rb"), *t["size"])
+            t["rfd"] = None
+            rd.start()
+            self._cam_readers[i] = rd
+            if i in self.cam_win:
+                self.cam_win[i]["label"].config(image="", text="Starting camera…")
+        self._cam_sizes = {i: t["size"] for i, t in self._cam_taps.items()}
+        self._cam_taps = {}
+
+    def _tick_cam_windows(self):
+        for i, rd in list(self._cam_readers.items()):
+            info = self.cam_win.get(i)
+            if not info:
+                continue
+            frame = rd.take()
+            if frame is None:
+                continue
+            try:
+                photo = tk.PhotoImage(data=b"P6 %d %d 255\n" % (rd.w, rd.h) + frame, format="PPM")
+                bw, bh = info["size"]
+                z, sub = rational_scale(min(bw / rd.w, bh / rd.h))
+                if z != 1:
+                    photo = photo.zoom(z)
+                if sub != 1:
+                    photo = photo.subsample(sub)
+                self._cam_photos[i] = photo
+                info["label"].config(image=photo, text="")
+            except tk.TclError:
+                pass
+
     def toggle_detach(self):
         """Move the live picture into its own resizable window, or back into the tab."""
         if self._pv_win:
@@ -2739,6 +2917,9 @@ class App(tk.Tk):
             self._resolving = False
 
     def _extras_changed(self):
+        if hasattr(self, "camdet") and set(self.camdet_btns) != (
+                set(self._ctl_ids()) if len(self._ctl_ids()) > 1 else set()):
+            self._refresh_cam_buttons()
         self._refresh_sound_lists()
         self._sync_monitor()
         self._resolve_duplicates()
@@ -4157,6 +4338,9 @@ class App(tk.Tk):
     def _show_placeholder(self, text):
         self._photo = None
         self._pv_label().config(image="", text=text)
+        for i, info in self.cam_win.items():
+            self._cam_photos.pop(i, None)
+            info["label"].config(image="", text=text)
 
     def _set_result(self, level, text):
         self.lbl_result.config(text=text,
@@ -4180,6 +4364,7 @@ class App(tk.Tk):
                     self._pv_label().config(image=self._photo, text="")
                 except tk.TclError:
                     pass
+        self._tick_cam_windows()
         self.after(70, self._tick_preview)
 
     def _collect_stderr(self, proc, sink):
@@ -4349,13 +4534,17 @@ class App(tk.Tk):
         if self.proc or self.test_proc or self.preview_proc:
             return
         self._prepare_camera()
+        self._prepare_cam_taps()
         cmd = self.build_preview_command()
         self._log("$ " + " ".join(shlex.quote(c) for c in cmd))
         try:
-            p = self._spawn(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            p = self._spawn(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            pass_fds=self._spawn_taps())
         except OSError as e:
+            self._close_cam_taps()
             messagebox.showerror("Failed to start ffmpeg", str(e))
             return
+        self._attach_cam_readers()
         pw, ph = self._preview_dims()
         self.preview_proc = p
         self.preview_err = []
@@ -4807,6 +4996,9 @@ class App(tk.Tk):
             for key in direct:
                 j = akeys.index(key)
                 labels[key] = [pools[j].pop(0) for _ in range(direct[key])]
+        tap_out = []
+        if not test:
+            fc, tap_out = self._tap_graph(fc, ids)
         cmd += ["-filter_complex", ";".join(fc)]
 
         # ---- outputs
@@ -4857,6 +5049,7 @@ class App(tk.Tk):
             if test:
                 cmd += ["-t", str(TEST_SECONDS)]
             cmd += ["-f", "rawvideo", "pipe:1"]
+        cmd += tap_out
         return cmd
 
     def build_command(self, out_path, preview=False, test=False):
@@ -4965,6 +5158,30 @@ class App(tk.Tk):
         return base + wall + ["-f", "rawvideo", "-pixel_format", "yuv420p",
                               "-video_size", f"{cw}x{ch}", "-framerate", str(fps), "-i", "pipe:0"]
 
+    def _tap_graph(self, fc, ids):
+        """Cameras that have their own preview window get their own picture out of ffmpeg: the input
+        is split, one copy feeds the normal graph, the other goes to a pipe of its own.
+        Returns (filter chains, extra output arguments)."""
+        taps = {i: t for i, t in self._cam_taps.items() if i in ids}
+        if not taps:
+            return fc, []
+        extra = []
+        for i in taps:
+            k = ids.index(i)
+            fc = [f.replace(f"[{k}:v]", f"[x{k}a]") for f in fc]
+        for i, t in taps.items():
+            k = ids.index(i)
+            w, h = t["size"]
+            view = self._cam_view(i)
+            used = any(f"[x{k}a]" in f for f in fc)  # does the normal graph still use this input?
+            if used:
+                fc.append(f"[{k}:v]split=2[x{k}a][x{k}b]")
+            fc.append((f"[x{k}b]" if used else f"[{k}:v]") + (view + "," if view else "") +
+                      f"fps={PREVIEW_FPS},scale={w}:{h}:force_original_aspect_ratio=decrease,"
+                      f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,format=rgb24[cp{k}]")
+            extra += ["-map", f"[cp{k}]", "-an", "-f", "rawvideo", "-pix_fmt", "rgb24", f"pipe:{t['fd']}"]
+        return fc, extra
+
     def _grid_filters(self, labels, pw, ph):
         """Tiles (one per label) joined into one pw x ph picture [vp]: every camera in its own
         cell, side by side for two, 2 columns for more."""
@@ -5020,9 +5237,16 @@ class App(tk.Tk):
                 cmd += ["-f", "v4l2", "-input_format", "mjpeg", "-video_size", mode_res,
                         "-framerate", str(mode_fps), "-i", path]
             view = self._cam_view(i)
-            fc.append(f"[{k}:v]{view or 'null'}[t{k}]")
-        fc += self._grid_filters([f"t{k}" for k in range(n)], pw, ph)
-        return cmd + ["-filter_complex", ";".join(fc), "-map", "[vp]", "-f", "rawvideo", "pipe:1"]
+            if v["preview_all"] or n == 1 or k == (ids.index(self.ctl) if self.ctl in ids else 0):
+                fc.append(f"[{k}:v]{view or 'null'}[t{k}]")
+        if v["preview_all"] or n == 1:
+            fc += self._grid_filters([f"t{k}" for k in range(n)], pw, ph)
+        else:  # only the selected camera in the main picture (the others go to their windows)
+            ks = ids.index(self.ctl) if self.ctl in ids else 0
+            fc.append(f"[t{ks}]fps={PREVIEW_FPS},scale={pw}:{ph}:force_original_aspect_ratio=decrease,"
+                      f"pad={pw}:{ph}:(ow-iw)/2:(oh-ih)/2:black,format=rgb24[vp]")
+        fc, extra = self._tap_graph(fc, ids)
+        return cmd + ["-filter_complex", ";".join(fc), "-map", "[vp]", "-f", "rawvideo", "pipe:1"] + extra
 
     def _build_preview_single(self, c):
         """Live preview of one additional camera (the one chosen in "Controls for")."""
@@ -5087,14 +5311,16 @@ class App(tk.Tk):
         fc = self._compose_graph(pres, cells, layout, pw, ph, PREVIEW_FPS, ids, positions,
                                  all_fps=True, srcs=srcs, ref_w=W)
         fc.append(f"[m0]scale={pw}:{ph},format=rgb24[vp]")
-        return cmd + ["-filter_complex", ";".join(fc), "-map", "[vp]", "-f", "rawvideo", "pipe:1"]
+        fc, extra = self._tap_graph(fc, ids)
+        return cmd + ["-filter_complex", ";".join(fc), "-map", "[vp]", "-f", "rawvideo", "pipe:1"] + extra
 
     def build_preview_command(self):
         """Standalone live preview: a cheap camera mode with the same aspect ratio."""
         cams = self.extra_cams()
         if cams and self.v["layout"].get() not in SPLIT_LAYOUTS:
             return self._build_preview_multi(cams)
-        if cams and self.v["preview_all"].get():
+        if cams and (self.v["preview_all"].get() or (self._cam_taps and
+                                                      self.v["layout"].get() in SPLIT_LAYOUTS)):
             return self._build_preview_grid()
         if cams and self.ctl in self._ctl_ids() and self.ctl != 0:
             return self._build_preview_single(self.ctl)  # separate files / tracks: the selected camera
@@ -5252,12 +5478,14 @@ class App(tk.Tk):
         if self.proc or self.test_proc:
             return
         want_preview = bool(self.v["rec_preview"].get())
+        self._prepare_cam_taps()
         cmd = self.build_command(self.out_path, preview=want_preview)
         self._save_config()
         self._prepare_camera()
         self._drain_lines()
         self.clear_log()  # every recording starts with a fresh log
         self._starts, self._cur_in = {}, None
+        self._enc_hist, self._rec_t0, self._lag_min, self._stop_target = [], time.time(), None, None
         self._noise_seen = self._noise_noted = False
         self._log("$ " + " ".join(shlex.quote(c) for c in cmd))
         if self._stream_target(self._values()):
@@ -5266,10 +5494,13 @@ class App(tk.Tk):
         try:
             self.proc = self._spawn(
                 cmd, stderr=subprocess.PIPE,
-                stdout=subprocess.PIPE if want_preview else subprocess.DEVNULL)
+                stdout=subprocess.PIPE if want_preview else subprocess.DEVNULL,
+                pass_fds=self._spawn_taps())
         except OSError as e:
+            self._close_cam_taps()
             messagebox.showerror("Failed to start ffmpeg", str(e))
             return
+        self._attach_cam_readers()
         if want_preview:
             pw, ph = self._preview_dims()
             self.frame_reader = FrameReader(self.proc.stdout, pw, ph)
@@ -5312,8 +5543,54 @@ class App(tk.Tk):
         if buf.strip():
             self.lines.put(buf.decode("utf-8", "replace"))
 
+    # ---- how long to keep recording after Stop, from the encoder's speed
+    def _note_progress(self, line):
+        """Remember how far the encoder has got (the 'time=' of ffmpeg's progress line)."""
+        m = re.search(r"time=(\d+):(\d+):([\d.]+)", line)
+        if not m:
+            return
+        out = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+        now = time.time()
+        self._enc_hist.append((now, out))
+        del self._enc_hist[:-12]
+        lag = (now - self._rec_t0) - out
+        if out > 0.1 and (self._lag_min is None or lag < self._lag_min):
+            self._lag_min = lag  # the lowest lag seen is the normal start-up latency
+
+    def _encoder_speed(self):
+        """Seconds of video the encoder finishes per second of real time, over the last seconds."""
+        h = self._enc_hist
+        if len(h) < 2:
+            return None
+        t1, o1 = h[-1]
+        recent = [x for x in h if x[0] >= t1 - 4.0]  # the last 4 seconds only
+        (t0, o0) = recent[0]
+        if t1 - t0 < 1.0:
+            return None
+        return max(0.05, (o1 - o0) / (t1 - t0))
+
+    def plan_stop(self, delay, now=None):
+        """(extra seconds, target) for a Stop pressed now. The file must hold the picture up to the
+        moment of Stop plus `delay` seconds. The encoder is at `out` seconds and does `speed`
+        seconds per second, so it needs (target - out) / speed seconds of real time; whatever is
+        more than `delay` is the extra time to add. Without progress information: no extra."""
+        now = time.time() if now is None else now
+        h = self._enc_hist
+        speed = self._encoder_speed()
+        if not h or speed is None or self._lag_min is None:
+            return 0.0, None
+        out = h[-1][1]
+        at_press = (now - self._rec_t0) - self._lag_min  # media time of the moment of Stop
+        target = at_press + delay
+        need = max(0.0, target - out) / min(speed, 4.0)
+        extra = max(0.0, need - delay)
+        if extra > 0:
+            extra += 1.0  # a little margin
+        return min(extra, STOP_EXTRA_MAX), target
+
     def stop(self):
-        """Keep recording for the configured extra seconds, then stop gracefully."""
+        """Keep recording for the configured extra seconds (plus the time the encoder still needs to
+        catch up), then stop gracefully."""
         if self.proc and self.proc.poll() is None and not self.stopping:
             self.stopping = True
             self.btn_stop.config(state="disabled")
@@ -5321,14 +5598,34 @@ class App(tk.Tk):
                 delay = max(0, min(60, int(self.v["stop_delay"].get())))
             except (tk.TclError, ValueError):
                 delay = DEFAULTS["stop_delay"]
-            self._countdown(delay)
+            extra, self._stop_target = self.plan_stop(delay)
+            self._stop_extra = int(math.ceil(extra))
+            if self._stop_extra:
+                self._log(f"The encoder is behind (speed {self._encoder_speed() or 0:.2f}x): "
+                          f"adding {self._stop_extra} s to the {delay} s so the end is not cut.")
+            self._stop_waited = 0
+            self._countdown(delay + self._stop_extra)
+
+    def _caught_up(self):
+        """True when the encoder has reached the end of what must be recorded."""
+        if self._stop_target is None or not self._enc_hist:
+            return True
+        return self._enc_hist[-1][1] >= self._stop_target - 0.7
 
     def _countdown(self, n):
         if not self.proc or self.proc.poll() is not None:
             return
         if n > 0:
-            self.lbl_status.config(text=f"● REC  stopping in {n}s…")
+            extra = f" (+{self._stop_extra} s for the encoder)" if getattr(self, "_stop_extra", 0) else ""
+            self.lbl_status.config(text=f"● REC  stopping in {n}s{extra}…")
             self.after(1000, lambda: self._countdown(n - 1))
+            return
+        # still behind after the planned time (the speed changed): wait a little longer, but not forever
+        if (not self._caught_up() and getattr(self, "_stop_waited", 0) < STOP_EXTRA_MAX
+                and not self.share_lost):
+            self._stop_waited = getattr(self, "_stop_waited", 0) + 1
+            self.lbl_status.config(text="● REC  the encoder is catching up…")
+            self.after(1000, lambda: self._countdown(0))
             return
         # SIGINT makes ffmpeg flush and finalize the file (same as pressing q)
         self.lbl_status.config(text="Finalizing file…")
@@ -5395,6 +5692,8 @@ class App(tk.Tk):
         self._check_aux()
 
         if self.proc:
+            if last_stat:
+                self._note_progress(last_stat)
             if last_stat and not self.stopping:
                 m_t = re.search(r"time=(\S+)", last_stat)
                 m_s = re.search(r"speed=\s*(\S+)", last_stat)
