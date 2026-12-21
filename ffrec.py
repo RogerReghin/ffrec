@@ -517,6 +517,14 @@ def apply_flat_theme(root):
     active = [("active", THUMB_HOVER)]
     style.map("Vertical.TScrollbar", background=active, lightcolor=active, darkcolor=active)
 
+    # Zoom slider: flat trough with an accent-colored thumb
+    style.configure("Horizontal.TScale", background=ACCENT, troughcolor=BORDER,
+                    bordercolor=BG, lightcolor=ACCENT, darkcolor=ACCENT, borderwidth=0,
+                    sliderlength=18, sliderthickness=14, troughrelief="flat", gripcount=0)
+    scale_states = [("disabled", DISABLED_FG), ("active", ACCENT_HOVER)]
+    style.map("Horizontal.TScale", background=scale_states, lightcolor=scale_states,
+              darkcolor=scale_states)
+
     # Dropdown list of comboboxes
     root.option_add("*TCombobox*Listbox.background", FIELD)
     root.option_add("*TCombobox*Listbox.foreground", TEXT)
@@ -592,6 +600,7 @@ class App(tk.Tk):
             "zoom_digital": tk.DoubleVar(value=cfg["zoom_digital"]),
             "zoom_hw": tk.IntVar(value=cfg["zoom_hw"]),
         }
+        self._zoom_pref = cfg["zoom_mode"]  # the zoom type the user wants, when the camera allows it
 
         self._build_ui()
         for var in self.v.values():
@@ -747,15 +756,15 @@ class App(tk.Tk):
         self.lbl_zoom = ttk.Label(zf, text="×1.0", width=12, anchor="e")
         self.lbl_zoom.grid(row=0, column=2)
         ttk.Button(zf, text="Reset", command=self._zoom_reset).grid(
-            row=0, column=3, padx=(8, 0))
+            row=1, column=2, sticky="ew", pady=(6, 0))
         ttk.Label(zf, text="Type").grid(row=1, column=0, sticky="w", pady=(6, 0))
         self.cb_zoom_mode = ttk.Combobox(zf, textvariable=self.v["zoom_mode"],
                                          values=[ZOOM_DIGITAL], state="readonly", width=22)
-        self.cb_zoom_mode.grid(row=1, column=1, columnspan=3, sticky="w", padx=8, pady=(6, 0))
+        self.cb_zoom_mode.grid(row=1, column=1, sticky="w", padx=8, pady=(6, 0))
         self.cb_zoom_mode.bind("<<ComboboxSelected>>", lambda e: self._on_zoom_mode())
         self.lbl_zoom_hint = ttk.Label(zf, text="", foreground="gray",
                                        wraplength=PREVIEW_MAX[0] - 20, justify="left")
-        self.lbl_zoom_hint.grid(row=2, column=0, columnspan=4, sticky="w", pady=(4, 0))
+        self.lbl_zoom_hint.grid(row=2, column=0, columnspan=3, sticky="w", pady=(4, 0))
 
         pb = ttk.Frame(pf)
         pb.pack(fill="x", padx=10)
@@ -836,6 +845,7 @@ class App(tk.Tk):
                     data[k] = var.get()
                 except tk.TclError:  # e.g. a spinbox left empty or non-numeric
                     data[k] = DEFAULTS[k] if DEFAULTS[k] != "" else ""
+            data["zoom_mode"] = self._zoom_pref  # save the wish, not a temporary fallback
             with open(CONFIG_FILE, "w") as f:
                 json.dump(data, f, indent=2)
         except Exception:
@@ -891,8 +901,8 @@ class App(tk.Tk):
         self.hw_zoom = detect_hw_zoom(self.cam_path())
         modes = [ZOOM_DIGITAL] + ([ZOOM_CAMERA] if self.hw_zoom else [])
         self.cb_zoom_mode["values"] = modes
-        if self.v["zoom_mode"].get() not in modes:
-            self.v["zoom_mode"].set(ZOOM_DIGITAL)
+        want = self._zoom_pref if self._zoom_pref in modes else ZOOM_DIGITAL
+        self.v["zoom_mode"].set(want)
         if self.hw_zoom:
             lo, hi, _step, dflt = self.hw_zoom
             try:
@@ -963,6 +973,7 @@ class App(tk.Tk):
             self._schedule_preview_restart()
 
     def _on_zoom_mode(self):
+        self._zoom_pref = self.v["zoom_mode"].get()
         self._sync_zoom_ui()
         self._apply_hw_zoom()
         self._schedule_preview_restart()
