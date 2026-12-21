@@ -34,6 +34,9 @@ DEFAULT_MODES = {
 }
 AUDIO_BITRATES = ["64k", "96k", "128k", "192k", "256k", "320k"]
 CONTAINERS = ["mp4", "mkv"]
+ZOOM_DIGITAL = "Digital (ffmpeg)"
+ZOOM_CAMERA = "Camera (hardware)"
+DEFAULT_MIC = "Default microphone"
 
 DEFAULTS = {
     "device": "/dev/video0",
@@ -51,6 +54,9 @@ DEFAULTS = {
     "container": "mp4",
     "stop_delay": 5,
     "rec_preview": True,
+    "zoom_mode": ZOOM_CAMERA,   # falls back to digital when the camera has no zoom control
+    "zoom_digital": 1.0,
+    "zoom_hw": -1,
 }
 
 
@@ -65,9 +71,135 @@ def default_videos_dir():
     return os.path.expanduser("~/Videos")
 
 
-def list_video_devices():
-    return sorted(glob.glob("/dev/video*"),
-                  key=lambda p: int(re.sub(r"\D", "", p) or 0)) or ["/dev/video0"]
+def _natural(path):
+    return int(re.sub(r"\D", "", path) or 0)
+
+
+def _device_caps(info):
+    """Capability names listed under 'Device Caps' in `v4l2-ctl --info`, or None if absent."""
+    lines = info.splitlines()
+    for i, line in enumerate(lines):
+        if line.strip().startswith("Device Caps"):
+            caps = []
+            for nxt in lines[i + 1:]:
+                if not nxt.strip() or ":" in nxt:
+                    break
+                caps.append(nxt.strip())
+            return caps
+    return None
+
+
+def list_cameras():
+    """[(label, /dev/videoN)] for every camera, labelled with its real name. Only nodes that can
+    capture video are listed (cameras also expose metadata nodes that can't be recorded)."""
+    have_v4l = bool(shutil.which("v4l2-ctl"))
+    found = []  # (name, bus, path)
+    for node in sorted(glob.glob("/dev/video*"), key=_natural):
+        base = os.path.basename(node)
+        name, bus, capture = "", "", None
+        if have_v4l:
+            try:
+                info = subprocess.run(["v4l2-ctl", "-d", node, "--info"], capture_output=True,
+                                      text=True, timeout=5).stdout
+            except Exception:
+                info = ""
+            m = re.search(r"Card type\s*:\s*(.+)", info)
+            name = m.group(1).strip() if m else ""
+            m = re.search(r"Bus info\s*:\s*(.+)", info)
+            bus = m.group(1).strip() if m else ""
+            caps = _device_caps(info)
+            if caps is not None:
+                capture = any(c.startswith("Video Capture") for c in caps)
+        sysdir = f"/sys/class/video4linux/{base}"
+        if not name:
+            try:
+                with open(f"{sysdir}/name") as f:
+                    name = f.read().strip()
+            except OSError:
+                pass
+        if capture is None:  # no v4l2-ctl: the first node of a device is the capture one
+            try:
+                with open(f"{sysdir}/index") as f:
+                    capture = f.read().strip() == "0"
+            except OSError:
+                capture = True
+        if capture and not (bus and any(n == name and b == bus for n, b, _ in found)):
+            found.append((name or base, bus, node))
+    counts = {}
+    for name, _, _ in found:
+        counts[name] = counts.get(name, 0) + 1
+    return [(name if counts[name] == 1 else f"{name} ({bus or node})", node)
+            for name, bus, node in found]
+
+
+def list_microphones():
+    """[(label, pulse_source_name)]: the system default first, then every real input device
+    (monitors of speakers are left out)."""
+    mics = [(DEFAULT_MIC, "default")]
+    try:
+        out = subprocess.run(["pactl", "list", "sources"], capture_output=True, text=True,
+                             timeout=5, env={**os.environ, "LC_ALL": "C"}).stdout
+    except Exception:
+        return mics
+    found, name, desc = [], None, None
+    for line in out.splitlines() + ["Source #end"]:
+        if line.startswith("Source #"):
+            if name and not name.endswith(".monitor"):
+                found.append((desc or name, name))
+            name = desc = None
+            continue
+        m = re.match(r"\s+Name:\s*(.+)", line)
+        if m and name is None:
+            name = m.group(1).strip()
+            continue
+        m = re.match(r"\s+Description:\s*(.+)", line)
+        if m and desc is None:
+            desc = m.group(1).strip()
+    seen = {}
+    for label, src in found:
+        seen[label] = seen.get(label, 0) + 1
+        mics.append((label if seen[label] == 1 else f"{label} ({seen[label]})", src))
+    return mics
+
+
+def match_label(current, mapping, default_label):
+    """Map a saved or previous value (a label, a device path or a source name) to a label."""
+    if current in mapping:
+        return current
+    for label, value in mapping.items():
+        if value == current:
+            return label
+    return default_label
+
+
+def detect_hw_zoom(device):
+    """(min, max, step, default) of the camera's own zoom control (zoom_absolute), or None."""
+    try:
+        out = subprocess.run(["v4l2-ctl", "-d", device, "--list-ctrls"], capture_output=True,
+                             text=True, timeout=5).stdout
+    except Exception:
+        return None
+    m = re.search(r"zoom_absolute\s+\S+\s+\(int\)\s*:\s*min=(-?\d+)\s+max=(-?\d+)\s+"
+                  r"step=(\d+)\s+default=(-?\d+)", out)
+    if not m:
+        return None
+    lo, hi, step, dflt = (int(x) for x in m.groups())
+    return (lo, hi, max(1, step), dflt) if hi > lo else None
+
+
+def res_wh(res):
+    try:
+        w, h = (int(x) for x in res.split("x"))
+        return w, h
+    except ValueError:
+        return None
+
+
+def zoom_crop(z):
+    """ffmpeg crop filter keeping the centre 1/z of the picture ('' when there is no zoom)."""
+    if z <= 1.001:
+        return ""
+    return f"crop=trunc(iw/{z:.3f}/2)*2:trunc(ih/{z:.3f}/2)*2"
 
 
 def detect_modes(device):
@@ -219,7 +351,7 @@ def explain_error(text, hw):
          "Could not open the audio source. Check the Source field ('default') or list "
          "sources with: pactl list short sources"),
         ("invalid argument" in t,
-         "The camera rejected this resolution/FPS. Press 'Detect modes' and pick a listed mode."),
+         "The camera rejected this resolution/FPS. Press 'Rescan' and pick a listed mode."),
     ]
     for cond, msg in rules:
         if cond:
@@ -409,6 +541,11 @@ class App(tk.Tk):
         self.stopping = False
         self.lines = queue.Queue()
         self.modes = dict(DEFAULT_MODES)
+        # zoom state
+        self.hw_zoom = None          # (min, max, step, default) of the camera's zoom control
+        self._zoom_busy = False
+        self._hw_after = None
+        self._restart_after = None
         # live preview / camera test state
         self.frame_reader = None
         self._photo = None
@@ -429,6 +566,12 @@ class App(tk.Tk):
         if not cfg["folder"]:
             cfg["folder"] = default_videos_dir()
 
+        # cameras and microphones by their real names (older settings held /dev/videoN, 'default')
+        self.cam_map, self.mic_map = {}, {}
+        self._scan_devices()
+        cfg["device"] = match_label(cfg["device"], self.cam_map, self.cam_labels[0])
+        cfg["asource"] = match_label(cfg["asource"], self.mic_map, DEFAULT_MIC)
+
         self.v = {
             "device": tk.StringVar(value=cfg["device"]),
             "res": tk.StringVar(value=cfg["res"]),
@@ -445,12 +588,16 @@ class App(tk.Tk):
             "container": tk.StringVar(value=cfg["container"]),
             "stop_delay": tk.IntVar(value=cfg["stop_delay"]),
             "rec_preview": tk.BooleanVar(value=cfg["rec_preview"]),
+            "zoom_mode": tk.StringVar(value=cfg["zoom_mode"]),
+            "zoom_digital": tk.DoubleVar(value=cfg["zoom_digital"]),
+            "zoom_hw": tk.IntVar(value=cfg["zoom_hw"]),
         }
 
         self._build_ui()
         for var in self.v.values():
             var.trace_add("write", lambda *_: self._refresh_state())
         self._detect_modes()
+        self._detect_zoom()
         self._refresh_state()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(200, self._poll)
@@ -468,13 +615,12 @@ class App(tk.Tk):
         vf.columnconfigure(1, weight=1)
 
         ttk.Label(vf, text="Camera").grid(row=0, column=0, sticky="w", **pad)
-        self.cb_device = ttk.Combobox(vf, textvariable=self.v["device"],
-                                      values=list_video_devices(), width=18)
+        self.cb_device = ttk.Combobox(vf, textvariable=self.v["device"], values=self.cam_labels,
+                                      width=18, state="readonly")
         self.cb_device.grid(row=0, column=1, sticky="ew", **pad)
-        self.cb_device.bind("<<ComboboxSelected>>",
-                            lambda e: (self._detect_modes(), self._restart_preview()))
-        ttk.Button(vf, text="Detect modes", command=self._detect_modes).grid(
-            row=0, column=2, **pad)
+        self.cb_device.bind("<<ComboboxSelected>>", lambda e: self._on_camera_change())
+        self.btn_rescan = ttk.Button(vf, text="Rescan", command=self._rescan)
+        self.btn_rescan.grid(row=0, column=2, **pad)
 
         ttk.Label(vf, text="Resolution").grid(row=1, column=0, sticky="w", **pad)
         self.cb_res = ttk.Combobox(vf, textvariable=self.v["res"], width=18,
@@ -519,8 +665,9 @@ class App(tk.Tk):
 
         ttk.Checkbutton(af, text="Record audio", variable=self.v["audio"]).grid(
             row=0, column=0, columnspan=2, sticky="w", **pad)
-        ttk.Label(af, text="Source").grid(row=1, column=0, sticky="w", **pad)
-        self.ent_asrc = ttk.Entry(af, textvariable=self.v["asource"])
+        ttk.Label(af, text="Microphone").grid(row=1, column=0, sticky="w", **pad)
+        self.ent_asrc = ttk.Combobox(af, textvariable=self.v["asource"], values=self.mic_labels,
+                                     state="readonly")
         self.ent_asrc.grid(row=1, column=1, sticky="ew", **pad)
         ttk.Label(af, text="Quality (AAC bitrate)").grid(row=2, column=0, sticky="w", **pad)
         self.cb_ab = ttk.Combobox(af, textvariable=self.v["abitrate"],
@@ -590,6 +737,26 @@ class App(tk.Tk):
         self.preview_label = tk.Label(box, text="Preview off", bg="#111111", fg="#8a8a8a", bd=0)
         self.preview_label.place(relx=0.5, rely=0.5, anchor="center")
 
+        zf = ttk.Frame(pf)
+        zf.pack(fill="x", padx=10, pady=(0, 8))
+        zf.columnconfigure(1, weight=1)
+        ttk.Label(zf, text="Zoom").grid(row=0, column=0, sticky="w")
+        self.zoom_scale = ttk.Scale(zf, from_=1.0, to=4.0, orient="horizontal",
+                                    command=self._on_zoom)
+        self.zoom_scale.grid(row=0, column=1, sticky="ew", padx=8)
+        self.lbl_zoom = ttk.Label(zf, text="×1.0", width=12, anchor="e")
+        self.lbl_zoom.grid(row=0, column=2)
+        ttk.Button(zf, text="Reset", command=self._zoom_reset).grid(
+            row=0, column=3, padx=(8, 0))
+        ttk.Label(zf, text="Type").grid(row=1, column=0, sticky="w", pady=(6, 0))
+        self.cb_zoom_mode = ttk.Combobox(zf, textvariable=self.v["zoom_mode"],
+                                         values=[ZOOM_DIGITAL], state="readonly", width=22)
+        self.cb_zoom_mode.grid(row=1, column=1, columnspan=3, sticky="w", padx=8, pady=(6, 0))
+        self.cb_zoom_mode.bind("<<ComboboxSelected>>", lambda e: self._on_zoom_mode())
+        self.lbl_zoom_hint = ttk.Label(zf, text="", foreground="gray",
+                                       wraplength=PREVIEW_MAX[0] - 20, justify="left")
+        self.lbl_zoom_hint.grid(row=2, column=0, columnspan=4, sticky="w", pady=(4, 0))
+
         pb = ttk.Frame(pf)
         pb.pack(fill="x", padx=10)
         self.btn_preview = ttk.Button(pb, text="▶ Live preview", command=self.toggle_preview)
@@ -622,7 +789,7 @@ class App(tk.Tk):
             self.v["folder"].set(d)
 
     def _detect_modes(self):
-        modes = detect_modes(self.v["device"].get())
+        modes = detect_modes(self.cam_path())
         if modes:
             self.modes = modes
             self._log(f"Detected {len(modes)} MJPEG modes on {self.v['device'].get()}")
@@ -673,6 +840,172 @@ class App(tk.Tk):
                 json.dump(data, f, indent=2)
         except Exception:
             pass
+
+    # ------------------------------------------- cameras and microphones
+    def _scan_devices(self):
+        cams = list_cameras()
+        self.cam_map = dict(cams) if cams else {"/dev/video0": "/dev/video0"}
+        self.mic_map = dict(list_microphones())
+        self.cam_labels = list(self.cam_map)
+        self.mic_labels = list(self.mic_map)
+
+    def cam_path(self):
+        label = self.v["device"].get()
+        return self.cam_map.get(label, label)
+
+    def mic_source(self):
+        label = self.v["asource"].get()
+        return self.mic_map.get(label, label)
+
+    def _rescan(self):
+        """Look for cameras and microphones again (after plugging something in)."""
+        cam, mic = self.v["device"].get(), self.v["asource"].get()
+        self._scan_devices()
+        self.cb_device["values"] = self.cam_labels
+        self.ent_asrc["values"] = self.mic_labels
+        self.v["device"].set(match_label(cam, self.cam_map, self.cam_labels[0]))
+        self.v["asource"].set(match_label(mic, self.mic_map, DEFAULT_MIC))
+        self._log(f"Found {len(self.cam_map)} camera(s) and {len(self.mic_map) - 1} microphone(s)")
+        self._on_camera_change()
+
+    def _on_camera_change(self):
+        self._detect_modes()
+        self._detect_zoom()
+        self._restart_preview()
+
+    # ------------------------------------------------------------------ zoom
+    def digital_zoom(self):
+        """Zoom factor applied by an ffmpeg crop filter (1.0 = none)."""
+        if self.v["zoom_mode"].get() == ZOOM_CAMERA and self.hw_zoom:
+            return 1.0
+        try:
+            z = float(self.v["zoom_digital"].get())
+        except (tk.TclError, ValueError):
+            return 1.0
+        return min(z, 8.0) if z > 1.0 else 1.0
+
+    def _hw_mode(self):
+        return self.v["zoom_mode"].get() == ZOOM_CAMERA and bool(self.hw_zoom)
+
+    def _detect_zoom(self):
+        self.hw_zoom = detect_hw_zoom(self.cam_path())
+        modes = [ZOOM_DIGITAL] + ([ZOOM_CAMERA] if self.hw_zoom else [])
+        self.cb_zoom_mode["values"] = modes
+        if self.v["zoom_mode"].get() not in modes:
+            self.v["zoom_mode"].set(ZOOM_DIGITAL)
+        if self.hw_zoom:
+            lo, hi, _step, dflt = self.hw_zoom
+            try:
+                cur = int(self.v["zoom_hw"].get())
+            except (tk.TclError, ValueError):
+                cur = lo - 1
+            if not lo <= cur <= hi:
+                self.v["zoom_hw"].set(dflt)
+        self._sync_zoom_ui()
+
+    def _sync_zoom_ui(self):
+        """Point the slider at the active zoom type (camera control or digital)."""
+        self._zoom_busy = True
+        try:
+            if self._hw_mode():
+                lo, hi, _step, _dflt = self.hw_zoom
+                self.zoom_scale.config(from_=lo, to=hi)
+                self.zoom_scale.set(self.v["zoom_hw"].get())
+            else:
+                self.zoom_scale.config(from_=1.0, to=4.0)
+                self.zoom_scale.set(self.v["zoom_digital"].get())
+        finally:
+            self._zoom_busy = False
+        self._show_zoom_label()
+        self._refresh_zoom_state()
+
+    def _show_zoom_label(self):
+        if self._hw_mode():
+            raw = int(self.v["zoom_hw"].get())
+            lo = self.hw_zoom[0]
+            self.lbl_zoom.config(text=f"{raw} (×{raw / lo:.1f})" if lo > 0 else str(raw))
+        else:
+            self.lbl_zoom.config(text=f"×{float(self.v['zoom_digital'].get()):.1f}")
+
+    def _refresh_zoom_state(self):
+        recording, testing = bool(self.proc), bool(self.test_proc)
+        locked = testing or (recording and not self._hw_mode())
+        self.zoom_scale.state(["disabled"] if locked else ["!disabled"])
+        self.cb_zoom_mode.state(["disabled"] if (recording or testing) else ["!disabled"])
+        if self._hw_mode():
+            hint = "Camera zoom is done by the camera itself and can be changed live, even while recording."
+        elif recording:
+            hint = "Digital zoom is fixed while recording; it applies the next time you start."
+        else:
+            hint = ("Digital zoom crops the picture in ffmpeg when recording starts"
+                    + ("" if self.hw_zoom else " (this camera has no zoom control of its own)."))
+        self.lbl_zoom_hint.config(text=hint)
+
+    def _on_zoom(self, value):
+        if self._zoom_busy:
+            return
+        x = float(value)
+        if self._hw_mode():
+            raw = int(round(x))
+            if raw == self.v["zoom_hw"].get():
+                return
+            self.v["zoom_hw"].set(raw)
+            self._show_zoom_label()
+            if self._hw_after:
+                self.after_cancel(self._hw_after)
+            self._hw_after = self.after(80, self._apply_hw_zoom)
+        else:
+            z = round(x, 1)
+            if z == round(float(self.v["zoom_digital"].get()), 1):
+                return
+            self.v["zoom_digital"].set(z)
+            self._show_zoom_label()
+            self._schedule_preview_restart()
+
+    def _on_zoom_mode(self):
+        self._sync_zoom_ui()
+        self._apply_hw_zoom()
+        self._schedule_preview_restart()
+
+    def _zoom_reset(self):
+        if self._hw_mode():
+            self.v["zoom_hw"].set(self.hw_zoom[3])
+        else:
+            self.v["zoom_digital"].set(1.0)
+        self._sync_zoom_ui()
+        self._apply_hw_zoom()
+        self._schedule_preview_restart()
+
+    def _schedule_preview_restart(self):
+        """A running preview must restart to pick up a different digital zoom."""
+        if self._restart_after:
+            self.after_cancel(self._restart_after)
+        self._restart_after = self.after(400, self._restart_preview)
+
+    def _apply_hw_zoom(self):
+        """Set the camera's own zoom through V4L2; works while the camera is streaming."""
+        self._hw_after = None
+        if not self._hw_mode():
+            return
+        try:
+            val = int(self.v["zoom_hw"].get())
+        except (tk.TclError, ValueError):
+            return
+        cmd = ["v4l2-ctl", "-d", self.cam_path(), "-c", f"zoom_absolute={val}"]
+
+        def run():
+            try:
+                subprocess.run(cmd, capture_output=True, timeout=5)
+            except Exception:
+                pass
+        threading.Thread(target=run, daemon=True).start()
+
+    def _prepare_camera(self):
+        """Before the camera is opened: set its hardware zoom (again a moment after the stream
+        starts, because some cameras reset their controls when streaming begins)."""
+        self._apply_hw_zoom()
+        if self._hw_mode():
+            self.after(1500, self._apply_hw_zoom)
 
     # ----------------------------------------------- live preview and test
     def _show_placeholder(self, text):
@@ -730,6 +1063,7 @@ class App(tk.Tk):
         if not shutil.which("ffmpeg"):
             messagebox.showerror("ffmpeg not found", "Install it with: sudo apt install ffmpeg")
             return
+        self._prepare_camera()
         cmd = self.build_preview_command()
         self._log("$ " + " ".join(shlex.quote(c) for c in cmd))
         try:
@@ -780,6 +1114,7 @@ class App(tk.Tk):
                                       "turn off hardware acceleration.")
             return
         self._stop_preview()
+        self._prepare_camera()
         cmd = self.build_command(None, preview=True, test=True)
         self._log("$ " + " ".join(shlex.quote(c) for c in cmd))
         try:
@@ -800,6 +1135,7 @@ class App(tk.Tk):
         self.btn_start.config(state="disabled")
         self._show_placeholder("Starting camera…")
         self._set_result("info", "Testing camera…")
+        self._refresh_zoom_state()
 
     def _test_finished(self, rc):
         self.test_err_thread.join(timeout=1)
@@ -820,6 +1156,7 @@ class App(tk.Tk):
         if self._photo is None:
             self._show_placeholder("No picture")
         self.btn_test.config(state="normal", text="✔ Test camera")
+        self._refresh_zoom_state()
         self.btn_preview.config(state="normal")
         self.btn_start.config(state="normal")
 
@@ -857,17 +1194,24 @@ class App(tk.Tk):
             cmd += ["-vaapi_device", v["vaapi_device"]]
         cmd += ["-thread_queue_size", "1024", "-f", "v4l2", "-input_format", "mjpeg",
                 "-video_size", v["res"], "-framerate", str(v["fps"]),
-                "-i", v["device"]]
+                "-i", self.cam_path()]
         if v["audio"]:
             af = "aresample=async=1:first_pts=0" + (",volumedetect" if test else "")
-            cmd += ["-thread_queue_size", "1024", "-f", "pulse", "-i", v["asource"],
+            cmd += ["-thread_queue_size", "1024", "-f", "pulse", "-i", self.mic_source(),
                     "-af", af]
+        # digital zoom: crop the centre, then scale back to the chosen size (none at 1.0x)
+        wh = res_wh(v["res"])
+        crop = zoom_crop(self.digital_zoom()) if wh else ""
         if v["hw"]:
-            cmd += ["-vf", "format=nv12,hwupload", "-c:v", "h264_vaapi"]
+            chain = [c for c in (crop, "format=nv12", "hwupload",
+                                 f"scale_vaapi=w={wh[0]}:h={wh[1]}" if crop else "") if c]
+            cmd += ["-vf", ",".join(chain), "-c:v", "h264_vaapi"]
             if v["lowpower"]:
                 cmd += ["-low_power", "1"]
             cmd += ["-qp", str(v["quality"])]
         else:
+            if crop:
+                cmd += ["-vf", f"{crop},scale={wh[0]}:{wh[1]}"]
             cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(v["quality"])]
         if v["audio"]:
             cmd += ["-c:a", "aac", "-b:a", v["abitrate"]]
@@ -879,7 +1223,9 @@ class App(tk.Tk):
             cmd.append(out_path)
         if preview:
             pw, ph = preview_size(v["res"])
-            cmd += ["-an", "-vf", f"fps={PREVIEW_FPS},scale={pw}:{ph}", "-pix_fmt", "rgb24"]
+            pz = zoom_crop(self.digital_zoom())
+            vf = f"fps={PREVIEW_FPS}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
+            cmd += ["-an", "-vf", vf, "-pix_fmt", "rgb24"]
             if test:
                 cmd += ["-t", str(TEST_SECONDS)]
             cmd += ["-f", "rawvideo", "pipe:1"]
@@ -894,11 +1240,13 @@ class App(tk.Tk):
         res = self.v["res"].get()
         mode_res, mode_fps = pick_preview_mode(self.modes, res, fps)
         pw, ph = preview_size(res)
+        pz = zoom_crop(self.digital_zoom())
+        vf = f"fps={PREVIEW_FPS}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
         return ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "warning",
                 "-fflags", "nobuffer", "-f", "v4l2", "-input_format", "mjpeg",
                 "-video_size", mode_res, "-framerate", str(mode_fps),
-                "-i", self.v["device"].get(),
-                "-vf", f"fps={PREVIEW_FPS},scale={pw}:{ph}", "-pix_fmt", "rgb24",
+                "-i", self.cam_path(),
+                "-vf", vf, "-pix_fmt", "rgb24",
                 "-f", "rawvideo", "pipe:1"]
 
     # ---------------------------------------------------------- recording
@@ -928,6 +1276,7 @@ class App(tk.Tk):
         cmd = self.build_command(self.out_path, preview=want_preview)
         self._save_config()
         self._stop_preview()  # release the camera before recording
+        self._prepare_camera()
         self._log("$ " + " ".join(shlex.quote(c) for c in cmd))
 
         try:
@@ -953,6 +1302,8 @@ class App(tk.Tk):
         self.btn_test.config(state="disabled")
         for w in self.locked_widgets:
             w.state(["disabled"])
+        self.btn_rescan.state(["disabled"])
+        self._refresh_zoom_state()
 
     def _reader(self, proc):
         fd = proc.stderr.fileno()
@@ -1085,6 +1436,8 @@ class App(tk.Tk):
         self.btn_start.config(state="normal")
         self.btn_stop.config(state="disabled")
         self.cb_device.state(["!disabled"])
+        self.btn_rescan.state(["!disabled"])
+        self._refresh_zoom_state()
         self.cb_res.state(["!disabled", "readonly"])
         self.cb_fps.state(["!disabled", "readonly"])
 
