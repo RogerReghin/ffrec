@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v53"
+APP_VERSION = "v54"
 
 import glob
 import json
@@ -99,7 +99,6 @@ DEFAULT_MODES = {
     "640x480": [30, 15],
 }
 AUDIO_BITRATES = ["64k", "96k", "128k", "192k", "256k", "320k"]
-CONTAINERS = ["mp4", "mkv"]
 ZOOM_DIGITAL = "Digital (ffmpeg)"
 ZOOM_CAMERA = "Camera (hardware)"
 DEFAULT_MIC = "Default microphone"
@@ -112,6 +111,27 @@ DEFAULTS = {
     "lowpower": True,
     "vaapi_device": "/dev/dri/renderD128",
     "quality": 22,
+    "codec": "H.264",          # H.264, H.265 (HEVC), AV1 or VP9
+    "hwapi": "VAAPI",          # the hardware encoder family used when hw is on
+    "rc": "Quality (CRF / QP)",  # quality (CRF/QP), VBR or CBR
+    "preset": "veryfast",      # software encoders: speed against file size
+    "vkbps": 8000,             # bitrate of the file for the bitrate modes
+    "acodec": "AAC",
+    "two_pass": False,         # re-encode the file with two passes after recording (bitrate modes)
+    "one_encode": False,       # the file and the live outputs share one encode (tee muxer)
+    "hls_on": False, "hls_dir": "", "hls_time": 2,
+    "dash_on": False, "dash_dir": "",
+    "whip_on": False, "whip_url": "", "whip_token": "",
+    "vcam_on": False, "vcam_dev": "",
+    "serve_on": False, "serve_port": 8080,
+    "capture": "Encode while recording",   # see CAPTURE_MODES
+    "vfx": "{}",               # JSON: picture effects per camera {"0": [...], "1": [...]}
+    "afx_mic": "[]",           # JSON: sound effects of every microphone
+    "afx_master": "[]",        # JSON: sound effects of everything that is recorded
+    "fx_bypass": False,        # compare: switch all picture effects off for a moment
+    "afx_bypass": False,
+    "duck_on": False,          # lower the system sound while a microphone is speaking
+    "duck_amt": 5,
     "audio": True,
     "abitrate": "192k",
     "asource": "default",
@@ -221,6 +241,758 @@ STOP_EXTRA_MAX = 60   # most seconds added after Stop because the encoder is beh
 STREAM_RES = ("Same as recording", "1080p", "720p", "480p")
 STREAM_HEIGHT = {"1080p": 1080, "720p": 720, "480p": 480}
 STREAM_SCHEMES = ("rtmp://", "rtmps://", "srt://", "rtsp://")
+
+# ---------------------------------------------------------------- encoders and outputs
+VIDEO_CODECS = ("H.264", "H.265 (HEVC)", "AV1", "VP9")
+HW_APIS = ("VAAPI", "NVENC")
+RATE_MODES = ("Quality (CRF / QP)", "Bitrate (VBR)", "Bitrate (CBR)")
+ENC_PRESETS = ("ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow")
+AUDIO_CODECS = ("AAC", "Opus", "FLAC", "MP3")
+CONTAINERS = ["mp4", "mkv", "webm"]
+CAPTURE_MODES = ["Encode while recording", "Raw to disk, no encoding", "Record raw, encode afterwards"]
+SW_ENCODERS = {"H.264": ("libx264",), "H.265 (HEVC)": ("libx265",),
+               "AV1": ("libsvtav1", "libaom-av1"), "VP9": ("libvpx-vp9",)}
+VAAPI_ENCODERS = {"H.264": "h264_vaapi", "H.265 (HEVC)": "hevc_vaapi", "AV1": "av1_vaapi",
+                  "VP9": "vp9_vaapi"}
+NVENC_ENCODERS = {"H.264": "h264_nvenc", "H.265 (HEVC)": "hevc_nvenc", "AV1": "av1_nvenc"}
+VAAPI_PROFILES = {"H.264": "VAProfileH264", "H.265 (HEVC)": "VAProfileHEVCMain",
+                  "AV1": "VAProfileAV1Profile0", "VP9": "VAProfileVP9Profile0"}
+AUDIO_ENCODERS = {"AAC": ("aac", "-b:a"), "Opus": ("libopus", "-b:a"), "FLAC": ("flac", None),
+                  "MP3": ("libmp3lame", "-b:a")}
+# quality number (the x264 CRF scale) -> the scale of each encoder, so that one number looks alike
+QUALITY_OFFSET = {"libx264": 0, "libx265": 5, "libsvtav1": 10, "libaom-av1": 10, "libvpx-vp9": 12}
+OUT_KINDS = ("stream", "hls", "dash")   # outputs that can share the recording's single encode
+
+_CAPS = {}
+
+
+def _ffmpeg_list(kind):
+    """Names printed by `ffmpeg -encoders` / `-muxers` (cached)."""
+    if kind in _CAPS:
+        return _CAPS[kind]
+    names = set()
+    try:
+        out = subprocess.run(["ffmpeg", "-hide_banner", "-" + kind], capture_output=True, text=True,
+                             timeout=15).stdout
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and re.fullmatch(r"[A-Z.]{5,6}|[DE.]{2,3}", parts[0]):
+                names.update(parts[1].split(","))
+    except Exception:
+        pass
+    _CAPS[kind] = names
+    return names
+
+
+def have_encoder(name):
+    return name in _ffmpeg_list("encoders")
+
+
+def have_muxer(name):
+    return name in _ffmpeg_list("muxers")
+
+
+def vaapi_codecs(device="/dev/dri/renderD128"):
+    """Codecs the GPU can encode with VAAPI (from vainfo); H.264 only when vainfo is missing."""
+    key = "vaapi:" + device
+    if key in _CAPS:
+        return _CAPS[key]
+    found = set()
+    if shutil.which("vainfo"):
+        try:
+            out = subprocess.run(["vainfo", "--display", "drm", "--device", device],
+                                 capture_output=True, text=True, timeout=10).stdout
+            for codec, prof in VAAPI_PROFILES.items():
+                if re.search(re.escape(prof) + r"\w*\s*:\s*VAEntrypointEncSlice", out):
+                    found.add(codec)
+        except Exception:
+            pass
+    if not found:
+        found = {"H.264"}
+    _CAPS[key] = found
+    return found
+
+
+def nvenc_codecs():
+    if "nvenc" in _CAPS:
+        return _CAPS["nvenc"]
+    ok = os.path.exists("/dev/nvidiactl")
+    found = {c for c, n in NVENC_ENCODERS.items() if ok and have_encoder(n)}
+    _CAPS["nvenc"] = found
+    return found
+
+
+def effective_engine(v):
+    """'sw', 'vaapi' or 'nvenc': what really encodes (the chosen hardware falls back to software
+    when it cannot do the chosen codec)."""
+    if not v.get("hw"):
+        return "sw"
+    codec = v.get("codec", "H.264")
+    api = v.get("hwapi", "VAAPI")
+    if api == "NVENC":
+        return "nvenc" if codec in nvenc_codecs() else "sw"
+    return "vaapi" if codec in vaapi_codecs(v.get("vaapi_device", "/dev/dri/renderD128")) else "sw"
+
+
+def sw_encoder(codec):
+    for n in SW_ENCODERS[codec]:
+        if have_encoder(n) or not _ffmpeg_list("encoders"):
+            return n
+    return SW_ENCODERS[codec][0]
+
+
+def video_encoder_args(v, mode="rec", codec=None, engine=None):
+    """ffmpeg options of the video encoder. mode: 'rec' (the file: the chosen rate control),
+    'live' (own encode of a stream: constant bitrate, key frame every 2 s) or 'tee' (one encode for
+    the file and the live outputs: the chosen rate control, capped by the stream bitrate)."""
+    codec = codec or v.get("codec", "H.264")
+    eng = engine or v.get("engine") or effective_engine(dict(v, codec=codec))
+    try:
+        fps = max(1, int(float(v.get("fps", 30))))
+    except (TypeError, ValueError):
+        fps = 30
+    try:
+        q = int(v.get("quality", 22))
+    except (TypeError, ValueError):
+        q = 22
+    try:
+        kb = int(v.get("vkbps", 8000))
+    except (TypeError, ValueError):
+        kb = 8000
+    rc = v.get("rc", RATE_MODES[0])
+    preset = v.get("preset", "veryfast")
+    if preset not in ENC_PRESETS:
+        preset = "veryfast"
+    live_kb = 4500
+    try:
+        live_kb = max(500, min(50000, int(v.get("stream_kbps", 4500))))
+    except (TypeError, ValueError):
+        pass
+    if mode == "live":
+        rc, kb = RATE_MODES[2], live_kb
+    elif mode == "tee":
+        if rc == RATE_MODES[0]:  # the quality of the file, but never above the stream's bitrate
+            kb = live_kb
+        else:
+            kb = min(kb, live_kb) if v.get("tee_cap", True) else kb
+    kb = max(100, min(200000, kb))
+    gop = fps * 2
+    live = mode in ("live", "tee")
+    a = []
+    if eng == "vaapi":
+        a += ["-c:v", VAAPI_ENCODERS[codec]]
+        if v.get("lowpower") and codec in ("H.264", "H.265 (HEVC)"):
+            a += ["-low_power", "1"]
+        if rc == RATE_MODES[0] and mode != "tee":
+            a += ["-qp", str(q)]
+        elif rc == RATE_MODES[2] or mode == "live":
+            a += ["-rc_mode", "CBR", "-b:v", f"{kb}k", "-maxrate", f"{kb}k"]
+        else:
+            a += ["-rc_mode", "VBR", "-b:v", f"{kb}k", "-maxrate", f"{int(kb * 1.5)}k"]
+        if live:
+            a += ["-g", str(gop)]
+        return a
+    if eng == "nvenc":
+        a += ["-c:v", NVENC_ENCODERS[codec], "-preset", "p%d" % (1 + min(6, ENC_PRESETS.index(preset)))]
+        if rc == RATE_MODES[0] and mode != "tee":
+            a += ["-rc", "vbr", "-cq", str(q), "-b:v", "0"]
+        elif rc == RATE_MODES[2] or mode == "live":
+            a += ["-rc", "cbr", "-b:v", f"{kb}k", "-maxrate", f"{kb}k", "-bufsize", f"{2 * kb}k"]
+        else:
+            a += ["-rc", "vbr", "-b:v", f"{kb}k", "-maxrate", f"{int(kb * 1.5)}k",
+                  "-bufsize", f"{2 * kb}k"]
+        if live:
+            a += ["-g", str(gop)]
+        return a + ["-pix_fmt", "yuv420p"]
+    enc = sw_encoder(codec)
+    a += ["-c:v", enc, "-pix_fmt", "yuv420p"]
+    quality = rc == RATE_MODES[0] and mode != "tee"
+    if enc in ("libx264", "libx265"):
+        a += ["-preset", preset]
+    elif enc == "libsvtav1":
+        a += ["-preset", str({"ultrafast": 12, "superfast": 11, "veryfast": 10, "faster": 9,
+                              "fast": 8, "medium": 6, "slow": 4}[preset])]
+    elif enc == "libaom-av1":
+        a += ["-cpu-used", str({"ultrafast": 8, "superfast": 8, "veryfast": 7, "faster": 6,
+                                "fast": 5, "medium": 4, "slow": 2}[preset]), "-row-mt", "1"]
+    elif enc == "libvpx-vp9":
+        cpu = {"ultrafast": 8, "superfast": 8, "veryfast": 7, "faster": 6, "fast": 5, "medium": 4,
+               "slow": 2}[preset]
+        a += ["-deadline", "realtime", "-cpu-used", str(min(cpu, 8)), "-row-mt", "1"]
+    if quality:
+        qq = max(0, min(63, q + QUALITY_OFFSET.get(enc, 0)))
+        a += ["-crf", str(qq)]
+        if enc in ("libvpx-vp9", "libaom-av1"):
+            a += ["-b:v", "0"]
+    elif (rc == RATE_MODES[2] or mode == "live") and enc == "libsvtav1":
+        a += ["-b:v", f"{kb}k", "-svtav1-params", "rc=2"]
+    elif rc == RATE_MODES[2] or mode == "live":
+        a += ["-b:v", f"{kb}k", "-minrate", f"{kb}k", "-maxrate", f"{kb}k", "-bufsize", f"{2 * kb}k"]
+        if enc == "libx264":
+            a += ["-x264-params", "nal-hrd=cbr:force-cfr=1"]
+        elif enc == "libx265":
+            a += ["-x265-params", "strict-cbr=1"]
+    else:
+        a += ["-b:v", f"{kb}k", "-maxrate", f"{int(kb * 1.5)}k", "-bufsize", f"{2 * kb}k"]
+    if live:
+        a += ["-g", str(gop), "-keyint_min", str(gop)]
+        if enc == "libx264":
+            a += ["-sc_threshold", "0"]
+    return a
+
+
+def audio_encoder_args(v):
+    if v.get("raw"):
+        return ["-c:a", "pcm_s16le"]
+    name, br = AUDIO_ENCODERS.get(v.get("acodec", "AAC"), AUDIO_ENCODERS["AAC"])
+    a = ["-c:a", name]
+    if br:
+        a += [br, str(v.get("abitrate", "192k"))]
+    return a
+
+
+def container_fix(v):
+    """(container, codec-or-None, audio codec, notes): the chosen settings made to fit together
+    (webm only holds VP9/AV1 with Opus; an mp4 holds everything else)."""
+    cont, codec, ac = v.get("container", "mp4"), v.get("codec", "H.264"), v.get("acodec", "AAC")
+    notes = []
+    if cont == "webm":
+        if codec not in ("VP9", "AV1"):
+            cont = "mkv"
+            notes.append("webm only holds VP9 or AV1: saved as mkv")
+        elif ac != "Opus":
+            ac = "Opus"
+            notes.append("webm needs Opus sound")
+    return cont, codec, ac, notes
+
+
+def is_loopback(node):
+    """Is /dev/videoN a v4l2loopback (virtual camera) device?"""
+    base = os.path.basename(node)
+    try:
+        with open(f"/sys/class/video4linux/{base}/name") as f:
+            if "loopback" in f.read().lower():
+                return True
+    except OSError:
+        pass
+    if shutil.which("v4l2-ctl"):
+        try:
+            info = subprocess.run(["v4l2-ctl", "-d", node, "--info"], capture_output=True, text=True,
+                                  timeout=5).stdout
+            return bool(re.search(r"Driver name\s*:\s*v4l2 loopback", info, re.I))
+        except Exception:
+            pass
+    return False
+
+
+def list_loopbacks():
+    """[(label, /dev/videoN)] of the virtual webcam devices (v4l2loopback) that exist."""
+    out = []
+    for node in sorted(glob.glob("/dev/video*"), key=_natural):
+        if is_loopback(node):
+            try:
+                with open(f"/sys/class/video4linux/{os.path.basename(node)}/name") as f:
+                    nm = f.read().strip()
+            except OSError:
+                nm = "Virtual camera"
+            out.append((f"{nm} ({node})", node))
+    return out
+
+
+def post_encode(job, raw, final, v):
+    """Convert a raw recording into the final file with the chosen encoders; the raw file goes
+    away when that worked. `job` gets pct while running and ok/msg/done at the end."""
+    try:
+        dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of",
+                                    "csv=p=0", raw], capture_output=True, text=True, timeout=60).stdout.strip() or 0)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        dur = 0
+    eng = v.get("engine", "sw")
+    pre, vf = [], []
+    if eng == "vaapi":
+        pre = ["-vaapi_device", str(v.get("vaapi_device", "/dev/dri/renderD128"))]
+        vf = ["-vf", "format=nv12,hwupload"]
+    cmd = (["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1"] + pre +
+           ["-i", raw, "-map", "0"] + vf + video_encoder_args(v, "rec") +
+           (["-tag:v", "hvc1"] if v.get("codec") == "H.265 (HEVC)" and v.get("container") == "mp4" else []) +
+           audio_encoder_args(v) + [final])
+    try:
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        for line in p.stdout:
+            if line.startswith("out_time_ms=") and dur > 0:
+                try:
+                    job["pct"] = min(99, int(int(line.split("=")[1]) / 10000 / dur))
+                except ValueError:
+                    pass
+        err = p.stderr.read()
+        p.wait()
+        if p.returncode or not os.path.exists(final):
+            job["ok"], job["msg"] = False, ("Encoding after recording failed (the raw file was kept: %s): %s" %
+                                           (raw, (err.strip().splitlines() or ["?"])[-1]))
+        else:
+            os.remove(raw)
+            job["ok"], job["msg"] = True, f"Encoded after recording: {final}"
+    except OSError as e:
+        job["ok"], job["msg"] = False, f"Encoding after recording failed: {e}"
+    job["done"] = True
+
+
+def two_pass_encode(path, v):
+    """Re-encode a finished recording with two passes at the chosen bitrate (software encoders).
+    Returns (ok, message, new path)."""
+    base, ext = os.path.splitext(path)
+    out = unique_path(f"{base}_2pass{ext}")
+    cv = dict(v, rc=RATE_MODES[1], engine="sw", hw=False)
+    enc = video_encoder_args(cv, "rec", engine="sw")
+    logbase = base + ".2pass"
+    try:
+        r1 = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", path, "-an"]
+                            + enc + ["-pass", "1", "-passlogfile", logbase, "-f", "null", os.devnull],
+                            capture_output=True, text=True, timeout=7200)
+        if r1.returncode:
+            return False, "two-pass, first pass failed: " + (r1.stderr.strip().splitlines() or [""])[-1], ""
+        r2 = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", path, "-map", "0"]
+                            + enc + ["-pass", "2", "-passlogfile", logbase, "-c:a", "copy", out],
+                            capture_output=True, text=True, timeout=7200)
+        if r2.returncode:
+            return False, "two-pass, second pass failed: " + (r2.stderr.strip().splitlines() or [""])[-1], ""
+        return True, f"Two-pass file saved: {out}", out
+    except Exception as e:
+        return False, f"two-pass failed: {e}", ""
+    finally:
+        for f in glob.glob(logbase + "*"):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+
+
+class LiveServer:
+    """A small web server for the HLS and DASH folders (so players and browsers can open them):
+    http://localhost:PORT/hls/index.m3u8 and http://localhost:PORT/dash/manifest.mpd."""
+
+    def __init__(self, port, folders):
+        import http.server
+        self.folders = {k: v for k, v in folders.items() if v}
+        outer = self
+
+        class H(http.server.SimpleHTTPRequestHandler):
+            def translate_path(self, path):
+                path = path.split("?", 1)[0].split("#", 1)[0]
+                parts = [x for x in path.split("/") if x and x != ".."]
+                if parts and parts[0] in outer.folders:
+                    return os.path.join(outer.folders[parts[0]], *parts[1:])
+                return os.devnull
+
+            def end_headers(self):
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Cache-Control", "no-cache")
+                super().end_headers()
+
+            def log_message(self, *a):
+                pass
+
+        self.httpd = http.server.ThreadingHTTPServer(("0.0.0.0", int(port)), H)
+        self.port = self.httpd.server_address[1]
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        try:
+            self.httpd.shutdown()
+            self.httpd.server_close()
+        except Exception:
+            pass
+
+
+# ---------------------------------------------------------------- effects (picture and sound)
+# A catalogue of ffmpeg filters, each with the few controls that matter. A stack is a list of
+# {"f": id, "on": bool, "p": {param: value}} kept as JSON in the settings.
+_FX_SEQ = [0]
+
+
+def _n(x, d=3):
+    return (f"{float(x):.{d}f}".rstrip("0").rstrip(".")) or "0"
+
+
+def _fx_label(tag):
+    _FX_SEQ[0] += 1
+    return f"fx{_FX_SEQ[0]}{tag}"
+
+
+def _fpath(path):
+    """A file name inside a filter option."""
+    out = str(path).replace("\\", "\\\\")
+    for ch in ":',[];":
+        out = out.replace(ch, "\\" + ch)
+    return out
+
+
+def _font_file():
+    if "font" in _CAPS:
+        return _CAPS["font"]
+    found = ""
+    try:
+        r = subprocess.run(["fc-match", "-f", "%{file}", "sans:bold"], capture_output=True, text=True,
+                           timeout=5)
+        if r.returncode == 0 and os.path.exists(r.stdout.strip()):
+            found = r.stdout.strip()
+    except Exception:
+        pass
+    if not found:
+        for cand in ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                     "/usr/share/fonts/truetype/ubuntu/Ubuntu-B.ttf"):
+            if os.path.exists(cand):
+                found = cand
+                break
+    _CAPS["font"] = found
+    return found
+
+
+def _text_file(text):
+    """drawtext reads its text from a file: nothing to escape."""
+    import hashlib
+    d = os.path.join(tempfile.gettempdir(), f"ffrec-text-{os.getuid()}")
+    os.makedirs(d, exist_ok=True)
+    f = os.path.join(d, hashlib.sha1(text.encode("utf-8")).hexdigest()[:16] + ".txt")
+    if not os.path.exists(f):
+        with open(f, "w", encoding="utf-8") as fh:
+            fh.write(text)
+    return f
+
+
+def _hex(c, default="ffffff"):
+    c = str(c or "")
+    return c[1:7] if re.fullmatch(r"#[0-9a-fA-F]{6}", c) else default
+
+
+TEXT_POS = {"Top left": ("20", "20"), "Top centre": ("(w-text_w)/2", "20"),
+            "Top right": ("w-text_w-20", "20"), "Centre": ("(w-text_w)/2", "(h-text_h)/2"),
+            "Bottom left": ("20", "h-text_h-20"), "Bottom centre": ("(w-text_w)/2", "h-text_h-20"),
+            "Bottom right": ("w-text_w-20", "h-text_h-20"),
+            "Lower third": ("w*0.06", "h*0.78")}
+CORNERS = {"Top left": ("20", "20"), "Top right": ("W-w-20", "20"), "Bottom left": ("20", "H-h-20"),
+           "Bottom right": ("W-w-20", "H-h-20"), "Centre": ("(W-w)/2", "(H-h)/2")}
+
+
+def _drawtext(text, pos, size, colour, box, boxcol, c):
+    x, y = TEXT_POS.get(pos, TEXT_POS["Bottom left"])
+    o = [f"textfile={_fpath(_text_file(text))}", "expansion=normal", f"x={x}", f"y={y}",
+         f"fontsize=h*{_n(size / 100.0, 4)}", f"fontcolor=0x{_hex(colour)}"]
+    ff = _font_file()
+    if ff:
+        o.insert(0, f"fontfile={_fpath(ff)}")
+    if box:
+        o += ["box=1", f"boxcolor=0x{_hex(boxcol, '000000')}@0.55", "boxborderw=h*0.012"]
+    return "drawtext=" + ":".join(o)
+
+
+def _vfx_text(p, c):
+    t = str(p.get("text", "")).strip()
+    return _drawtext(t, p["pos"], p["size"], p["colour"], p["box"], p["boxcolour"], c) if t else ""
+
+
+def _vfx_clock(p, c):
+    fmt = {"Time (24 h)": r"%H\:%M\:%S", "Date and time": r"%Y-%m-%d  %H\:%M\:%S",
+           "Date": "%Y-%m-%d", "Time (hh:mm)": r"%H\:%M"}[p["format"]]
+    return _drawtext("%{localtime:" + fmt + "}", p["pos"], p["size"], p["colour"], p["box"], "#000000", c)
+
+
+def _vfx_logo(p, c):
+    f = str(p.get("file", "")).strip()
+    if not f or not os.path.exists(f):
+        return ""
+    a, lg, lg2, a2 = _fx_label("a"), _fx_label("l"), _fx_label("m"), _fx_label("b")
+    x, y = CORNERS[p["pos"]]
+    return (f"null[{a}];movie={_fpath(f)},format=rgba,colorchannelmixer=aa={_n(p['opacity'] / 100.0)}[{lg}];"
+            f"[{lg}][{a}]scale2ref=w=main_w*{_n(p['size'] / 100.0, 4)}:h=ow/a[{lg2}][{a2}];"
+            f"[{a2}][{lg2}]overlay=x={x.replace('W', 'main_w').replace('H', 'main_h')}:"
+            f"y={y.replace('W', 'main_w').replace('H', 'main_h')}:format=auto")
+
+
+def _vfx_key(p, c):
+    col = {"Green": "0x00ff00", "Blue": "0x0000ff", "Custom": "0x" + _hex(p["custom"], "00ff00")}[p["key"]]
+    a, bg, bg2, a2, k = (_fx_label(t) for t in "abcdk")
+    if p["bg"] == "Picture" and p.get("file") and os.path.exists(str(p["file"])):
+        src = (f"movie={_fpath(p['file'])},loop=loop=-1:size=1,setpts=N/{max(1, int(c.get('fps', 30)))}/TB,"
+               "format=yuv420p")
+    else:
+        src = f"color=c=0x{_hex(p['colour'], '000000')}:s=64x64:r={max(1, int(c.get('fps', 30)))},format=yuv420p"
+    return (f"null[{a}];{src}[{bg}];[{bg}][{a}]scale2ref[{bg2}][{a2}];"
+            f"[{a2}]chromakey={col}:{_n(p['similarity'])}:{_n(p['blend'])}[{k}];"
+            f"[{bg2}][{k}]overlay=shortest=1:format=auto")
+
+
+def _vfx_zoom(p, c):
+    fps = max(1, int(c.get("fps", 30)))
+    dur = max(2.0, float(p["seconds"]))
+    mz = max(1.01, float(p["max"]))
+    return (f"zoompan=z='1+({_n(mz - 1)})*(0.5-0.5*cos(2*PI*on/({fps}*{_n(dur)})))':d=1:"
+            f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={int(c.get('w', 1920))}x{int(c.get('h', 1080))}:fps={fps}")
+
+
+def _vfx_look(p, c):
+    return {"Black and white": "hue=s=0", "Negative": "negate",
+            "Sepia": "colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131",
+            "Faded film": "curves=preset=vintage"}[p["look"]]
+
+
+def _vfx_balance(p, c):
+    w, t = p["warmth"], p["tint"]
+    return ("colorbalance=" + ":".join([f"rs={_n(w * .3)}", f"bs={_n(-w * .3)}", f"rm={_n(w * .3)}",
+                                         f"bm={_n(-w * .3)}", f"rh={_n(w * .2)}", f"bh={_n(-w * .2)}",
+                                         f"gs={_n(-t * .3)}", f"gm={_n(-t * .3)}", f"gh={_n(-t * .2)}"]))
+
+
+def _N(key, label, lo, hi, default, step=0.01):
+    return ("num", key, label, lo, hi, default, step)
+
+
+def _C(key, label, choices, default):
+    return ("choice", key, label, list(choices), default)
+
+
+VFX = {
+    "eq": {"label": "Brightness / contrast / saturation", "group": "Colour", "params": [
+        _N("brightness", "Brightness", -1.0, 1.0, 0.0), _N("contrast", "Contrast", 0.0, 2.0, 1.0),
+        _N("saturation", "Saturation", 0.0, 3.0, 1.0), _N("gamma", "Gamma", 0.1, 3.0, 1.0)],
+        "build": lambda p, c: (f"eq=brightness={_n(p['brightness'])}:contrast={_n(p['contrast'])}:"
+                               f"saturation={_n(p['saturation'])}:gamma={_n(p['gamma'])}")},
+    "balance": {"label": "Warmth and tint", "group": "Colour", "params": [
+        _N("warmth", "Warmth (cool - warm)", -1.0, 1.0, 0.2), _N("tint", "Tint (green - magenta)", -1.0, 1.0, 0.0)],
+        "build": _vfx_balance},
+    "hue": {"label": "Hue", "group": "Colour", "params": [
+        _N("deg", "Hue shift (degrees)", -180, 180, 0, 1), _N("sat", "Saturation", 0.0, 3.0, 1.0)],
+        "build": lambda p, c: f"hue=h={_n(p['deg'])}:s={_n(p['sat'])}"},
+    "curves": {"label": "Colour curve", "group": "Colour", "params": [
+        _C("preset", "Curve", ["lighter", "darker", "increase_contrast", "medium_contrast",
+                               "strong_contrast", "vintage", "cross_process", "color_negative"], "medium_contrast")],
+        "build": lambda p, c: f"curves=preset={p['preset']}"},
+    "lut": {"label": "LUT (.cube colour grade)", "group": "Colour", "params": [
+        ("file", "file", "LUT file", "", "*.cube *.3dl *.dat"), _C("interp", "Interpolation", ["tetrahedral", "trilinear", "nearest"], "tetrahedral")],
+        "build": lambda p, c: (f"lut3d=file={_fpath(p['file'])}:interp={p['interp']}"
+                               if p.get("file") and os.path.exists(str(p["file"])) else "")},
+    "look": {"label": "Look (black and white, sepia, ...)", "group": "Colour", "params": [
+        _C("look", "Look", ["Black and white", "Sepia", "Negative", "Faded film"], "Black and white")],
+        "build": _vfx_look},
+    "denoise": {"label": "Denoise (fast)", "group": "Clean-up", "params": [
+        _N("strength", "Strength", 0.0, 20.0, 4.0, 0.5)],
+        "build": lambda p, c: (f"hqdn3d={_n(p['strength'])}:{_n(p['strength'] * .75)}:"
+                               f"{_n(p['strength'] * 1.5)}:{_n(p['strength'] * 1.1)}")},
+    "nlmeans": {"label": "Denoise (best, slow)", "group": "Clean-up", "params": [
+        _N("strength", "Strength", 1.0, 10.0, 3.0, 0.5)],
+        "build": lambda p, c: f"nlmeans=s={_n(p['strength'])}:p=3:r=7", "heavy": True},
+    "sharpen": {"label": "Sharpen / soften", "group": "Clean-up", "params": [
+        _N("amount", "Amount (negative softens)", -2.0, 5.0, 0.8, 0.1)],
+        "build": lambda p, c: f"unsharp=5:5:{_n(p['amount'])}:5:5:0"},
+    "blur": {"label": "Blur (soft focus)", "group": "Clean-up", "params": [
+        _N("sigma", "Blur", 0.0, 20.0, 2.0, 0.5)],
+        "build": lambda p, c: f"gblur=sigma={_n(p['sigma'])}"},
+    "deshake": {"label": "Stabilise (deshake)", "group": "Clean-up", "params": [
+        _N("range", "Search range (px)", 4, 64, 16, 1)],
+        "build": lambda p, c: f"deshake=rx={int(p['range'])}:ry={int(p['range'])}", "heavy": True},
+    "lens": {"label": "Lens correction (wide-angle)", "group": "Clean-up", "params": [
+        _N("k1", "Barrel / pincushion", -1.0, 1.0, -0.1), _N("k2", "Edges", -1.0, 1.0, 0.0)],
+        "build": lambda p, c: f"lenscorrection=k1={_n(p['k1'])}:k2={_n(p['k2'])}"},
+    "vignette": {"label": "Vignette", "group": "Look", "params": [
+        _N("strength", "Strength", 0.1, 1.0, 0.4)],
+        "build": lambda p, c: f"vignette=angle={_n(p['strength'] * 1.2)}"},
+    "fadein": {"label": "Fade in at the start", "group": "Look", "params": [
+        _N("seconds", "Seconds", 0.2, 10.0, 1.0, 0.1)],
+        "build": lambda p, c: f"fade=t=in:st=0:d={_n(p['seconds'])}"},
+    "zoompan": {"label": "Slow zoom in and out", "group": "Motion", "params": [
+        _N("max", "Largest zoom", 1.05, 2.0, 1.2), _N("seconds", "Seconds per cycle", 2.0, 60.0, 12.0, 1.0)],
+        "build": _vfx_zoom, "heavy": True},
+    "text": {"label": "Text", "group": "Text and graphics", "params": [
+        ("text", "text", "Text", "Your name"), _C("pos", "Place", list(TEXT_POS), "Lower third"),
+        _N("size", "Size (% of height)", 2.0, 20.0, 5.0, 0.5), ("colour", "colour", "Colour", "#ffffff"),
+        ("bool", "box", "Box behind the text", True), ("colour", "boxcolour", "Box colour", "#000000")],
+        "build": _vfx_text},
+    "clock": {"label": "Clock / date", "group": "Text and graphics", "params": [
+        _C("format", "Show", ["Time (24 h)", "Time (hh:mm)", "Date and time", "Date"], "Time (24 h)"),
+        _C("pos", "Place", list(TEXT_POS), "Top right"), _N("size", "Size (% of height)", 2.0, 20.0, 4.0, 0.5),
+        ("colour", "colour", "Colour", "#ffffff"), ("bool", "box", "Box behind the text", True)],
+        "build": _vfx_clock},
+    "logo": {"label": "Logo / watermark", "group": "Text and graphics", "params": [
+        ("file", "file", "Picture (PNG with transparency is best)", "", "*.png *.jpg *.jpeg *.webp"),
+        _C("pos", "Place", list(CORNERS), "Bottom right"), _N("size", "Width (% of picture)", 3, 60, 15, 1),
+        _N("opacity", "Opacity (%)", 5, 100, 90, 1)],
+        "build": _vfx_logo},
+    "key": {"label": "Green screen (replace the background)", "group": "Text and graphics", "params": [
+        _C("key", "Key colour", ["Green", "Blue", "Custom"], "Green"), ("colour", "custom", "Custom key colour", "#00ff00"),
+        _N("similarity", "Similarity", 0.01, 0.5, 0.15), _N("blend", "Edge blend", 0.0, 0.5, 0.05),
+        _C("bg", "Replace with", ["Colour", "Picture"], "Colour"), ("colour", "colour", "Colour", "#000000"),
+        ("file", "file", "Picture", "", "*.png *.jpg *.jpeg *.webp")],
+        "build": _vfx_key, "heavy": True},
+}
+VFX_PRESETS = {
+    "Natural": [("eq", {"contrast": 1.05, "saturation": 1.1}), ("sharpen", {"amount": 0.5})],
+    "Warm and soft": [("balance", {"warmth": 0.35}), ("eq", {"brightness": 0.03, "saturation": 1.1}),
+                      ("blur", {"sigma": 1.0})],
+    "Cinematic": [("balance", {"warmth": 0.15, "tint": 0.1}), ("curves", {"preset": "medium_contrast"}),
+                  ("vignette", {"strength": 0.5})],
+    "Clean webcam": [("denoise", {"strength": 5.0}), ("sharpen", {"amount": 0.8}),
+                     ("eq", {"contrast": 1.05, "saturation": 1.05})],
+    "Black and white": [("look", {"look": "Black and white"}), ("curves", {"preset": "increase_contrast"})],
+    "Clock in a corner": [("clock", {"pos": "Top right"})],
+}
+
+
+def _afx_gate(p, c):
+    return f"agate=threshold={_n(10 ** (p['threshold'] / 20.0), 5)}:ratio={_n(p['ratio'])}:attack=10:release=250"
+
+
+def _afx_comp(p, c):
+    return (f"acompressor=threshold={_n(10 ** (p['threshold'] / 20.0), 5)}:ratio={_n(p['ratio'])}:"
+            f"attack=20:release=250:makeup={_n(10 ** (p['makeup'] / 20.0))}")
+
+
+def _afx_eq(p, c):
+    parts = []
+    for f, key in ((100, "bass"), (3000, "presence"), (10000, "air")):
+        if abs(p[key]) > 0.05:
+            parts.append(f"equalizer=f={f}:width_type=o:width=1.5:g={_n(p[key])}")
+    return ",".join(parts) or "anull"
+
+
+def _afx_rnn(p, c):
+    f = str(p.get("file", "")).strip()
+    return f"arnndn=m={_fpath(f)}:mix={_n(p['mix'])}" if f and os.path.exists(f) else ""
+
+
+AFX = {
+    "highpass": {"label": "Low cut (rumble, wind)", "group": "Clean-up", "params": [
+        _N("freq", "Cut below (Hz)", 20, 500, 80, 5)], "build": lambda p, c: f"highpass=f={_n(p['freq'])}"},
+    "lowpass": {"label": "High cut (hiss)", "group": "Clean-up", "params": [
+        _N("freq", "Cut above (Hz)", 2000, 20000, 12000, 100)], "build": lambda p, c: f"lowpass=f={_n(p['freq'])}"},
+    "afftdn": {"label": "Noise reduction (FFT)", "group": "Clean-up", "params": [
+        _N("reduction", "Reduction (dB)", 0, 40, 12, 1), _N("floor", "Noise floor (dB)", -80, -20, -50, 1)],
+        "build": lambda p, c: f"afftdn=nr={_n(p['reduction'])}:nf={_n(p['floor'])}"},
+    "arnndn": {"label": "Noise reduction (RNN, needs a model file)", "group": "Clean-up", "params": [
+        ("file", "file", "RNNoise model (.rnnn)", "", "*.rnnn"), _N("mix", "Mix", 0.0, 1.0, 1.0)],
+        "build": _afx_rnn},
+    "gate": {"label": "Noise gate", "group": "Dynamics", "params": [
+        _N("threshold", "Opens above (dB)", -70, -10, -45, 1), _N("ratio", "Ratio", 1, 20, 3, 0.5)],
+        "build": _afx_gate},
+    "compressor": {"label": "Compressor", "group": "Dynamics", "params": [
+        _N("threshold", "Threshold (dB)", -50, 0, -20, 1), _N("ratio", "Ratio", 1, 20, 3, 0.5),
+        _N("makeup", "Make-up gain (dB)", 0, 24, 4, 0.5)], "build": _afx_comp},
+    "limiter": {"label": "Limiter", "group": "Dynamics", "params": [
+        _N("limit", "Ceiling (dB)", -12, 0, -1, 0.5)],
+        "build": lambda p, c: f"alimiter=limit={_n(10 ** (p['limit'] / 20.0), 4)}:level=disabled"},
+    "eq": {"label": "Equalizer (bass, presence, air)", "group": "Tone", "params": [
+        _N("bass", "Bass 100 Hz (dB)", -12, 12, 0, 0.5), _N("presence", "Presence 3 kHz (dB)", -12, 12, 2, 0.5),
+        _N("air", "Air 10 kHz (dB)", -12, 12, 0, 0.5)], "build": _afx_eq},
+    "volume": {"label": "Volume", "group": "Tone", "params": [_N("db", "Gain (dB)", -30, 30, 0, 0.5)],
+               "build": lambda p, c: f"volume={_n(p['db'])}dB"},
+    "echo": {"label": "Echo / room", "group": "Tone", "params": [
+        _N("delay", "Delay (ms)", 20, 1000, 120, 10), _N("decay", "Decay", 0.05, 0.9, 0.3)],
+        "build": lambda p, c: f"aecho=0.8:0.9:{int(p['delay'])}:{_n(p['decay'])}"},
+    "loudnorm": {"label": "Loudness (broadcast level)", "group": "Dynamics", "params": [
+        _N("target", "Target (LUFS)", -30, -10, -16, 1), _N("peak", "Peak (dB)", -9, 0, -1.5, 0.5)],
+        "build": lambda p, c: f"loudnorm=I={_n(p['target'])}:TP={_n(p['peak'])}:LRA=11"},
+}
+AFX_PRESETS = {
+    "Clean voice": [("highpass", {"freq": 80}), ("afftdn", {"reduction": 10}), ("eq", {"presence": 2.5}),
+                    ("compressor", {})],
+    "Podcast": [("highpass", {"freq": 90}), ("gate", {}), ("compressor", {"ratio": 4}),
+                ("eq", {"bass": 2, "presence": 3}), ("loudnorm", {})],
+    "Streaming": [("highpass", {"freq": 100}), ("afftdn", {"reduction": 14}), ("compressor", {}),
+                  ("limiter", {})],
+    "Warm radio": [("highpass", {"freq": 70}), ("eq", {"bass": 4, "presence": 1, "air": 2}),
+                   ("compressor", {"ratio": 4}), ("limiter", {})],
+}
+
+
+def fx_defaults(catalog, fid):
+    out = {}
+    for prm in catalog[fid]["params"]:
+        kind, key = prm[0], prm[1]
+        out[key] = prm[5] if kind == "num" else prm[4] if kind == "choice" else prm[3]
+    return out
+
+
+def fx_clean(catalog, stack):
+    """A stack read from the settings, made safe: unknown filters dropped, values in range."""
+    out = []
+    if not isinstance(stack, list):
+        return out
+    for it in stack:
+        if not isinstance(it, dict) or it.get("f") not in catalog:
+            continue
+        p = fx_defaults(catalog, it["f"])
+        given = it.get("p") if isinstance(it.get("p"), dict) else {}
+        for prm in catalog[it["f"]]["params"]:
+            kind, key = prm[0], prm[1]
+            if key not in given:
+                continue
+            val = given[key]
+            if kind == "num":
+                try:
+                    val = max(prm[3], min(prm[4], float(val)))
+                except (TypeError, ValueError):
+                    continue
+            elif kind == "choice":
+                if val not in prm[3]:
+                    continue
+            elif kind == "bool":
+                val = bool(val)
+            else:
+                val = str(val)
+            p[key] = val
+        out.append({"f": it["f"], "on": bool(it.get("on", True)), "p": p})
+    return out
+
+
+def fx_chain(catalog, stack, ctx=None):
+    """The filter text of the enabled entries of a stack ('' when there is nothing to do)."""
+    ctx = ctx or {}
+    parts = []
+    for it in fx_clean(catalog, stack):
+        if not it["on"]:
+            continue
+        try:
+            txt = catalog[it["f"]]["build"](it["p"], ctx)
+        except Exception:
+            txt = ""
+        if txt:
+            parts.append(txt)
+    return ",".join(parts)
+
+
+def tee_escape(text):
+    """A value inside the tee muxer's [options]: it splits on : and | and treats ' [ ] \\ specially."""
+    out = ""
+    for ch in str(text):
+        out += "\\" + ch if ch in "\\:'[]|, " else ch
+    return out
+
+
+def tee_member(fmt, target, **opts):
+    parts = []
+    for k, val in [("f", fmt)] + list(opts.items()):
+        if k == "f":
+            parts.append(f"f={val}")
+        elif k == "select":  # a list of stream specifiers needs this exact quoting
+            parts.append("select=\\'" + str(val).replace(",", "\\,") + "\\'")
+        else:
+            parts.append(f"{k}={tee_escape(val)}")
+    return "[" + ":".join(parts) + "]" + target
+
+
+def hls_member(folder, seg_time=2, list_size=6):
+    folder = folder.rstrip("/")
+    return ("hls", folder + "/index.m3u8", dict(
+        hls_time=seg_time, hls_list_size=list_size, hls_flags="delete_segments+independent_segments",
+        hls_segment_filename=folder + "/seg%05d.ts"))
+
+
+def dash_member(folder, seg_time=2, window=6):
+    folder = folder.rstrip("/")
+    return ("dash", folder + "/manifest.mpd", dict(
+        seg_duration=seg_time, window_size=window, extra_window_size=2, remove_at_exit=0,
+        use_template=1, use_timeline=1))
+
 AUDIO_CHOICES = ("None", "Mix of all sources", "Microphone 1", "Microphone 2", "Microphone 3",
                  "Microphone 4", "System sound")
 AUDIO_KEYMAP = {"None": None, "Mix of all sources": "mix", "Microphone 1": "mic", "Microphone 2": "x0",
@@ -326,7 +1098,115 @@ def _device_caps(info):
     return None
 
 
+INPUTS_FILE = os.path.expanduser("~/.config/ffrec/inputs.json")
+TEST_SOURCES = [("Test picture: colour bars", "lavfi:smptebars"),
+                ("Test picture: moving test card", "lavfi:testsrc2"),
+                ("Test picture: black", "lavfi:color=c=black")]
+SOURCE_DEVICES = ("decklink", "dc1394", "iec61883", "openal", "kmsgrab")
+
+
+def load_custom_inputs():
+    """[{'label': , 'url': }] added by the user (network cameras, files, streams)."""
+    try:
+        with open(INPUTS_FILE) as f:
+            d = json.load(f)
+        return [x for x in d if isinstance(x, dict) and x.get("url") and x.get("label")]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def save_custom_inputs(items):
+    os.makedirs(os.path.dirname(INPUTS_FILE), exist_ok=True)
+    with open(INPUTS_FILE, "w") as f:
+        json.dump(items, f, indent=1)
+
+
+def detect_ffmpeg_sources():
+    """Capture cards and other devices ffmpeg itself can read: [(label, 'dev:<device>:<name>')]."""
+    found = []
+    for dev in SOURCE_DEVICES[:3]:
+        try:
+            out = subprocess.run(["ffmpeg", "-hide_banner", "-sources", dev], capture_output=True,
+                                 text=True, timeout=8).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        for line in out.splitlines():
+            m = re.match(r"\s*\*?\s*(\S.*?)\s+\[(.+)\]\s*$", line)
+            if m and "Auto-detected" not in line[:3]:
+                found.append((f"{dev}: {m.group(2)}", f"dev:{dev}:{m.group(1)}"))
+    return found
+
+
+def list_extra_inputs():
+    """Everything that is not a /dev/video camera: test pictures, capture cards, saved network
+    cameras and files."""
+    out = list(TEST_SOURCES) + detect_ffmpeg_sources()
+    out += [(x["label"], "url:" + x["url"]) for x in load_custom_inputs()]
+    return out
+
+
+def rewrite_inputs(cmd):
+    """Turn inputs that are not v4l2 devices ('lavfi:...', 'url:...', 'dev:...') into the ffmpeg
+    options they need: the camera options in front of them (-f v4l2, -input_format, -video_size,
+    -framerate) are dropped or replaced."""
+    out, i = list(cmd), 0
+    while i < len(out) - 1:
+        if out[i] == "-i" and isinstance(out[i + 1], str) and re.match(r"(lavfi|url|dev):", out[i + 1]):
+            kind, _, rest = out[i + 1].partition(":")
+            j = i
+            while j > 0 and out[j - 1] not in ("-i",) and not (j - 1 < i and out[j - 1].startswith("-map")):
+                j -= 1
+            seg = out[j:i]
+            size = rate = None
+            keep, k = [], 0
+            while k < len(seg):
+                o = seg[k]
+                if o == "-f" and k + 1 < len(seg) and seg[k + 1] == "v4l2":
+                    k += 2
+                    continue
+                if o in ("-input_format", "-ts"):
+                    k += 2
+                    continue
+                if o == "-video_size":
+                    size = seg[k + 1]
+                    k += 2
+                    continue
+                if o == "-framerate":
+                    rate = seg[k + 1]
+                    k += 2
+                    continue
+                keep.append(o)
+                k += 1
+            size = size or "1280x720"
+            rate = rate or "30"
+            if kind == "lavfi":
+                new = keep + ["-f", "lavfi", "-i", f"{rest},scale={size.replace('x', ':')},fps={rate},format=yuv420p"
+                              if rest.startswith("color") or rest.startswith(("smpte", "testsrc"))
+                              else rest]
+                if rest.startswith("color"):
+                    new[-1] = f"{rest}:size={size}:rate={rate},format=yuv420p"
+                elif rest.startswith(("smpte", "testsrc")):
+                    new[-1] = f"{rest}=size={size}:rate={rate},format=yuv420p"
+            elif kind == "dev":
+                dev, _, name = rest.partition(":")
+                new = keep + ["-f", dev, "-framerate", rate, "-video_size", size, "-i", name]
+            else:  # a network address or a file: the picture is brought to the size the layout expects
+                pre = ["-rtsp_transport", "tcp"] if rest.lower().startswith("rtsp") else []
+                if not re.match(r"\w+://", rest):
+                    pre = ["-stream_loop", "-1", "-re"]
+                new = keep + pre + ["-i", rest]
+            out[j:i + 2] = new
+            i = j + len(new)
+            continue
+        i += 1
+    return out
+
+
 def list_cameras():
+    return _list_v4l2_cameras() + list_extra_inputs()
+
+
+def _list_v4l2_cameras():
     """[(label, /dev/videoN)] for every camera, labelled with its real name. Only nodes that can
     capture video are listed (cameras also expose metadata nodes that can't be recorded)."""
     have_v4l = bool(shutil.which("v4l2-ctl"))
@@ -360,6 +1240,8 @@ def list_cameras():
                     capture = f.read().strip() == "0"
             except OSError:
                 capture = True
+        if capture and is_loopback(node):
+            capture = False  # a virtual camera we write to, not a camera to record
         if capture and not (bus and any(n == name and b == bus for n, b, _ in found)):
             found.append((name or base, bus, node))
     counts = {}
@@ -1584,6 +2466,264 @@ def apply_flat_theme(root):
     root.option_add("*TCombobox*Listbox.borderWidth", 0)
 
 
+def audio_test_run(inputs, filters, seconds=5):
+    """Record `seconds` from the given ffmpeg input, apply the filters, and report. Returns
+    {ok, msg, raw, proc}: the two wav files are kept in a temp folder for playback."""
+    import tempfile
+    d = tempfile.mkdtemp(prefix="ffrec_atest_")
+    raw, proc = os.path.join(d, "raw.wav"), os.path.join(d, "proc.wav")
+    try:
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"] + inputs +
+                           ["-t", str(seconds), "-ac", "2", "-ar", "48000", raw],
+                           capture_output=True, text=True, timeout=seconds + 25)
+        if r.returncode or not os.path.exists(raw):
+            return {"ok": False, "msg": "Could not record: " + (r.stderr.strip().splitlines() or ["?"])[-1]}
+        af = filters or "anull"
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", raw, "-af", af, proc],
+                           capture_output=True, text=True, timeout=60)
+        if r.returncode:
+            return {"ok": False, "msg": "The effects failed: " + (r.stderr.strip().splitlines() or ["?"])[-1]}
+        def stats(path):
+            q = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", path, "-af",
+                                "ebur128=peak=true,silencedetect=n=-50dB:d=0.5", "-f", "null", "-"],
+                               capture_output=True, text=True, timeout=60).stderr
+            lufs = re.findall(r"I:\s+(-?[\d.]+) LUFS", q)
+            peak = re.findall(r"Peak:\s+(-?[\d.]+|-inf) dBFS", q)
+            sil = len(re.findall(r"silence_start", q))
+            return (lufs[-1] if lufs else "?", peak[-1] if peak else "?", sil)
+        a, b = stats(raw), stats(proc)
+        msg = (f"Original: {a[0]} LUFS, peak {a[1]} dBFS, {a[2]} silent parts.   "
+               f"With effects: {b[0]} LUFS, peak {b[1]} dBFS, {b[2]} silent parts.")
+        return {"ok": True, "msg": msg, "raw": raw, "proc": proc, "before": a, "after": b}
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return {"ok": False, "msg": str(e)}
+
+
+def audio_play(path):
+    for cmd in (["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", path], ["paplay", path]):
+        if shutil.which(cmd[0]):
+            subprocess.run(cmd, timeout=60)
+            return
+
+
+class EffectStack(ttk.Frame):
+    """The list of effects of one chain: add, remove, reorder, switch on and off, edit each one's
+    few controls. `load()` returns the stack (list of dicts), `save(stack)` stores it."""
+
+    def __init__(self, parent, catalog, presets, load, save, on_change=None, height=6):
+        super().__init__(parent)
+        self.catalog, self.presets = catalog, presets
+        self._load, self._save, self.on_change = load, save, on_change
+        self.stack = []
+        self.sel = None
+        self._pvars = {}
+        self.columnconfigure(0, weight=1)
+        top = ttk.Frame(self)
+        top.grid(row=0, column=0, sticky="ew")
+        top.columnconfigure(0, weight=1)
+        self.tree = ttk.Treeview(top, columns=("on", "name"), show="headings", height=height,
+                                 selectmode="browse")
+        self.tree.heading("on", text="On")
+        self.tree.heading("name", text="Effect (top to bottom)")
+        self.tree.column("on", width=40, anchor="center", stretch=False)
+        self.tree.column("name", width=300)
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        self.tree.bind("<<TreeviewSelect>>", lambda e: self._select())
+        self.tree.bind("<Button-1>", self._click)
+        bf = ttk.Frame(top)
+        bf.grid(row=0, column=1, sticky="n", padx=(8, 0))
+        self.mb_add = ttk.Menubutton(bf, text="Add ▾", width=9)
+        self.menu_add = tk.Menu(self.mb_add, tearoff=0)
+        groups = {}
+        for fid, spec in catalog.items():
+            groups.setdefault(spec["group"], []).append(fid)
+        for g, ids in groups.items():
+            sub = tk.Menu(self.menu_add, tearoff=0)
+            for fid in ids:
+                sub.add_command(label=catalog[fid]["label"], command=lambda f=fid: self.add(f))
+            self.menu_add.add_cascade(label=g, menu=sub)
+        self.mb_add["menu"] = self.menu_add
+        self.mb_add.pack(fill="x", pady=1)
+        self.mb_pre = ttk.Menubutton(bf, text="Presets ▾", width=9)
+        self.menu_pre = tk.Menu(self.mb_pre, tearoff=0)
+        for name in presets:
+            self.menu_pre.add_command(label=name, command=lambda n=name: self.preset(n))
+        self.mb_pre["menu"] = self.menu_pre
+        self.mb_pre.pack(fill="x", pady=1)
+        self.btns = []
+        for text, cmd in (("Remove", self.remove), ("▲ Up", lambda: self.move(-1)),
+                          ("▼ Down", lambda: self.move(1)), ("Reset values", self.reset_sel),
+                          ("Clear all", self.clear)):
+            b = ttk.Button(bf, text=text, width=11, command=cmd)
+            b.pack(fill="x", pady=1)
+            self.btns.append(b)
+        self.pf = ttk.LabelFrame(self, text="Settings of the selected effect")
+        self.pf.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        self.pf.columnconfigure(1, weight=1)
+        self.lbl_note = ttk.Label(self, text="", foreground="#b45309", wraplength=560, justify="left")
+        self.lbl_note.grid(row=2, column=0, sticky="w")
+        self.reload()
+
+    # ---- the data
+    def reload(self):
+        self.stack = fx_clean(self.catalog, self._load())
+        self._fill()
+
+    def _changed(self, notify=True):
+        self._save(self.stack)
+        if notify and self.on_change:
+            self.on_change()
+
+    def _fill(self, keep=None):
+        self.tree.delete(*self.tree.get_children())
+        for n, it in enumerate(self.stack):
+            self.tree.insert("", "end", iid=str(n), values=(
+                "☑" if it["on"] else "☐", self.catalog[it["f"]]["label"]))
+        if self.stack:
+            k = min(max(0, keep if keep is not None else 0), len(self.stack) - 1)
+            self.tree.selection_set(str(k))
+        else:
+            self._select()
+        heavy = [self.catalog[it["f"]]["label"] for it in self.stack if it["on"] and self.catalog[it["f"]].get("heavy")]
+        self.lbl_note.config(text=("Heavy on the CPU: " + ", ".join(heavy)) if heavy else "")
+
+    def _index(self):
+        sel = self.tree.selection()
+        return int(sel[0]) if sel else None
+
+    def add(self, fid):
+        self.stack.append({"f": fid, "on": True, "p": fx_defaults(self.catalog, fid)})
+        self._changed()
+        self._fill(len(self.stack) - 1)
+
+    def remove(self):
+        i = self._index()
+        if i is None:
+            return
+        del self.stack[i]
+        self._changed()
+        self._fill(i)
+
+    def move(self, d):
+        i = self._index()
+        if i is None or not 0 <= i + d < len(self.stack):
+            return
+        self.stack[i], self.stack[i + d] = self.stack[i + d], self.stack[i]
+        self._changed()
+        self._fill(i + d)
+
+    def clear(self):
+        self.stack = []
+        self._changed()
+        self._fill()
+
+    def preset(self, name):
+        self.stack = fx_clean(self.catalog, [{"f": f, "on": True, "p": pp} for f, pp in self.presets[name]])
+        self._changed()
+        self._fill()
+
+    def reset_sel(self):
+        i = self._index()
+        if i is not None:
+            self.stack[i]["p"] = fx_defaults(self.catalog, self.stack[i]["f"])
+            self._changed()
+            self._select()
+
+    def toggle(self, i):
+        self.stack[i]["on"] = not self.stack[i]["on"]
+        self._changed()
+        self._fill(i)
+
+    def _click(self, event):
+        if self.tree.identify_region(event.x, event.y) == "cell" and self.tree.identify_column(event.x) == "#1":
+            row = self.tree.identify_row(event.y)
+            if row:
+                self.after(1, lambda r=int(row): self.toggle(r))
+
+    def set_enabled(self, on):
+        st = ["!disabled"] if on else ["disabled"]
+        for w in self.btns + [self.mb_add, self.mb_pre]:
+            w.state(st)
+
+    # ---- the controls of the selected effect
+    def _select(self):
+        for w in self.pf.winfo_children():
+            w.destroy()
+        self._pvars = {}
+        i = self._index()
+        if i is None or i >= len(self.stack):
+            ttk.Label(self.pf, text="Add an effect, or pick a preset.", foreground="gray").grid(
+                row=0, column=0, padx=8, pady=8, sticky="w")
+            return
+        it = self.stack[i]
+        for r, prm in enumerate(self.catalog[it["f"]]["params"]):
+            kind, key, label = prm[0], prm[1], prm[2]
+            ttk.Label(self.pf, text=label).grid(row=r, column=0, sticky="w", padx=8, pady=3)
+            val = it["p"][key]
+            if kind == "num":
+                var = tk.DoubleVar(value=val)
+                lbl = ttk.Label(self.pf, width=7, anchor="e", text=_n(val, 2))
+                sc = ttk.Scale(self.pf, from_=prm[3], to=prm[4], variable=var, orient="horizontal",
+                               command=lambda x, k=key, st=prm[6], lb=lbl, v=var, ii=i: self._num(ii, k, st, lb, v))
+                sc.grid(row=r, column=1, sticky="ew", padx=4)
+                lbl.grid(row=r, column=2, padx=(0, 8))
+                sc.bind("<ButtonRelease-1>", lambda e: self._changed())
+                sc.bind("<KeyRelease>", lambda e: self._changed())
+            elif kind == "choice":
+                var = tk.StringVar(value=val)
+                cb = ttk.Combobox(self.pf, textvariable=var, values=prm[3], state="readonly", width=24)
+                cb.grid(row=r, column=1, sticky="w", padx=4)
+                cb.bind("<<ComboboxSelected>>", lambda e, k=key, v=var, ii=i: self._set(ii, k, v.get()))
+            elif kind == "bool":
+                var = tk.BooleanVar(value=val)
+                ttk.Checkbutton(self.pf, variable=var, command=lambda k=key, v=var, ii=i: self._set(ii, k, v.get())
+                                ).grid(row=r, column=1, sticky="w", padx=4)
+            elif kind == "colour":
+                var = tk.StringVar(value=val)
+                b = tk.Button(self.pf, width=8, bg=_hex_or(val), relief="flat", bd=1,
+                              command=lambda k=key, v=var, ii=i: self._pick_colour(ii, k, v))
+                b.grid(row=r, column=1, sticky="w", padx=4)
+                var._btn = b
+            else:  # text, file
+                var = tk.StringVar(value=val)
+                ent = ttk.Entry(self.pf, textvariable=var)
+                ent.grid(row=r, column=1, sticky="ew", padx=4)
+                ent.bind("<FocusOut>", lambda e, k=key, v=var, ii=i: self._set(ii, k, v.get()))
+                ent.bind("<Return>", lambda e, k=key, v=var, ii=i: self._set(ii, k, v.get()))
+                if kind == "file":
+                    ttk.Button(self.pf, text="…", width=3, command=lambda k=key, v=var, ii=i, pt=prm[4]: self._pick_file(ii, k, v, pt)
+                               ).grid(row=r, column=2, padx=(0, 8))
+            self._pvars[key] = var
+
+    def _num(self, i, key, step, lbl, var):
+        v = round(round(float(var.get()) / step) * step, 4)
+        self.stack[i]["p"][key] = v
+        lbl.config(text=_n(v, 2))
+
+    def _set(self, i, key, val):
+        if i < len(self.stack):
+            self.stack[i]["p"][key] = val
+            self._changed()
+
+    def _pick_colour(self, i, key, var):
+        from tkinter import colorchooser
+        c = colorchooser.askcolor(color=var.get(), parent=self)[1]
+        if c:
+            var.set(c)
+            var._btn.config(bg=c)
+            self._set(i, key, c)
+
+    def _pick_file(self, i, key, var, patterns):
+        f = filedialog.askopenfilename(parent=self, filetypes=[("Files", patterns), ("All files", "*")])
+        if f:
+            var.set(f)
+            self._set(i, key, f)
+
+
+def _hex_or(c, default="#ffffff"):
+    return c if re.fullmatch(r"#[0-9a-fA-F]{6}", str(c or "")) else default
+
+
 class ScrollFrame(ttk.Frame):
     """A frame with a vertical scrollbar: put the content in `.inner`."""
 
@@ -1684,6 +2824,10 @@ class App(tk.Tk):
         self._zoom_sched = 0
         self.zcheck = None           # a running "Check zoom": dict, "done" is set when finished
         self.fixing = None           # a running sync fix after recording
+        self.twopass = None          # a running two-pass re-encode after recording
+        self.post_final = None       # the file made after a raw recording
+        self.postjob = None
+        self.live_server = None      # the web server for the HLS / DASH folders
         self._starts, self._cur_in = {}, None   # first-timestamp of each ffmpeg input (from its log)
         self._noise_seen = self._noise_noted = False
         # live preview / camera test state
@@ -1725,6 +2869,34 @@ class App(tk.Tk):
             "lowpower": tk.BooleanVar(value=cfg["lowpower"]),
             "vaapi_device": tk.StringVar(value=cfg["vaapi_device"]),
             "quality": tk.IntVar(value=cfg["quality"]),
+            "capture": tk.StringVar(value=cfg["capture"]),
+            "vfx": tk.StringVar(value=cfg["vfx"]),
+            "afx_mic": tk.StringVar(value=cfg["afx_mic"]),
+            "afx_master": tk.StringVar(value=cfg["afx_master"]),
+            "fx_bypass": tk.BooleanVar(value=cfg["fx_bypass"]),
+            "afx_bypass": tk.BooleanVar(value=cfg["afx_bypass"]),
+            "duck_on": tk.BooleanVar(value=cfg["duck_on"]),
+            "duck_amt": tk.IntVar(value=cfg["duck_amt"]),
+            "codec": tk.StringVar(value=cfg["codec"] if cfg["codec"] in VIDEO_CODECS else "H.264"),
+            "hwapi": tk.StringVar(value=cfg["hwapi"] if cfg["hwapi"] in HW_APIS else "VAAPI"),
+            "rc": tk.StringVar(value=cfg["rc"] if cfg["rc"] in RATE_MODES else RATE_MODES[0]),
+            "preset": tk.StringVar(value=cfg["preset"] if cfg["preset"] in ENC_PRESETS else "veryfast"),
+            "vkbps": tk.IntVar(value=cfg["vkbps"]),
+            "acodec": tk.StringVar(value=cfg["acodec"] if cfg["acodec"] in AUDIO_CODECS else "AAC"),
+            "two_pass": tk.BooleanVar(value=cfg["two_pass"]),
+            "one_encode": tk.BooleanVar(value=cfg["one_encode"]),
+            "hls_on": tk.BooleanVar(value=cfg["hls_on"]),
+            "hls_dir": tk.StringVar(value=cfg["hls_dir"]),
+            "hls_time": tk.IntVar(value=cfg["hls_time"]),
+            "dash_on": tk.BooleanVar(value=cfg["dash_on"]),
+            "dash_dir": tk.StringVar(value=cfg["dash_dir"]),
+            "whip_on": tk.BooleanVar(value=cfg["whip_on"]),
+            "whip_url": tk.StringVar(value=cfg["whip_url"]),
+            "whip_token": tk.StringVar(value=cfg["whip_token"]),
+            "vcam_on": tk.BooleanVar(value=cfg["vcam_on"]),
+            "vcam_dev": tk.StringVar(value=cfg["vcam_dev"]),
+            "serve_on": tk.BooleanVar(value=cfg["serve_on"]),
+            "serve_port": tk.IntVar(value=cfg["serve_port"]),
             "audio": tk.BooleanVar(value=cfg["audio"]),
             "abitrate": tk.StringVar(value=cfg["abitrate"]),
             "asource": tk.StringVar(value=cfg["asource"]),
@@ -1874,8 +3046,10 @@ class App(tk.Tk):
         self.v["preview_all"].trace_add("write", lambda *_: self._restart_preview())
         self.v["bg_image"].trace_add("write", lambda *_: self._bg_image_changed())
         self.v["audio"].trace_add("write", lambda *_: self._refresh_sound_lists())
+        self.v["asource"].trace_add("write", lambda *_: self._refresh_sound_lists())
         for row in self.xmic:
             row["on"].trace_add("write", lambda *_: self._refresh_sound_lists())
+            row["src"].trace_add("write", lambda *_: self._refresh_sound_lists())
         for i, row in enumerate(self.xcam):
             row["dev"].trace_add("write", lambda *_, i=i: self._cam_device_changed(i))
             row["res"].trace_add("write", lambda *_, i=i: self._fill_cam_modes(i, fps_only=True))
@@ -1912,7 +3086,7 @@ class App(tk.Tk):
         self.nb.grid(row=1, column=0, sticky="nsew", padx=10, pady=(6, 0))
         tabs = {}
         for key, title in (("preview", "Preview"), ("video", "Video"), ("audio", "Audio"),
-                           ("output", "Output"), ("presets", "Presets"), ("log", "Log")):
+                           ("effects", "Effects"), ("output", "Output"), ("presets", "Presets"), ("log", "Log")):
             f = ttk.Frame(self.nb, padding=10)
             self.nb.add(f, text=title)
             tabs[key] = f
@@ -2061,8 +3235,12 @@ class App(tk.Tk):
 
         # ---- Sources: four cameras laid out the same way, each with its own sound
         vnb.grid(row=0, column=0, sticky="nsew", **pad)
-        self.btn_rescan = ttk.Button(pg_src, text="Rescan cameras", command=self._rescan)
-        self.btn_rescan.grid(row=0, column=0, sticky="e", padx=8, pady=(0, 2))
+        rbar = ttk.Frame(pg_src)
+        rbar.grid(row=0, column=0, sticky="e", padx=8, pady=(0, 2))
+        self.btn_addnet = ttk.Button(rbar, text="Add network camera or file…", command=self._add_network_input)
+        self.btn_addnet.pack(side="left", padx=(0, 6))
+        self.btn_rescan = ttk.Button(rbar, text="Rescan cameras", command=self._rescan)
+        self.btn_rescan.pack(side="left")
         self.cb_device = None  # created with the Camera 1 row below
         self.swatches = []
         self.xcam_chk, self.xcam_cb, self.xcam_res, self.xcam_fps = [], [], [], []
@@ -2070,6 +3248,7 @@ class App(tk.Tk):
         self.sp_round = []
         self.cb_shape, self.cb_bsize, self.sc_move, self.btn_moverst = [], [], [], []
         self.cb_cam_audio = []
+        self.aud_disp = []
         self.main_use = tk.BooleanVar(value=True)
         for c in range(4):
             cfm = ttk.LabelFrame(pg_src, text=f"Camera {c + 1}")
@@ -2124,9 +3303,13 @@ class App(tk.Tk):
             spd.pack(side="left", padx=(6, 14))
             self.sp_vdelay.append(spd)
             ttk.Label(line, text="Sound").pack(side="left")
-            cba = ttk.Combobox(line, textvariable=self.v[AUD_KEYS[c]], values=list(AUDIO_CHOICES),
-                               width=18, state="readonly")
+            dv = tk.StringVar(value=self.v[AUD_KEYS[c]].get())
+            self.aud_disp.append(dv)
+            cba = ttk.Combobox(line, textvariable=dv, values=list(AUDIO_CHOICES),
+                               width=30, state="readonly")
             cba.pack(side="left", padx=(6, 0))
+            cba.bind("<<ComboboxSelected>>", lambda e, c=c: self._aud_picked(c))
+            self.v[AUD_KEYS[c]].trace_add("write", lambda *_: self._refresh_sound_lists())
             self.cb_cam_audio.append(cba)
         self.lbl_multi_note = ttk.Label(
             pg_src, text="", foreground="gray", wraplength=700, justify="left")
@@ -2266,33 +3449,74 @@ class App(tk.Tk):
                   wraplength=700, justify="left").grid(row=1, column=0, sticky="w", **pad)
 
         # ---- Encoding
+        cmf = ttk.LabelFrame(pg_enc, text="When to encode")
+        cmf.grid(row=0, column=0, sticky="ew", **pad)
+        self.cb_capture = ttk.Combobox(cmf, textvariable=self.v["capture"], values=CAPTURE_MODES,
+                                       width=32, state="readonly")
+        self.cb_capture.grid(row=0, column=0, sticky="w", padx=8, pady=6)
+        self.cb_capture.bind("<<ComboboxSelected>>", lambda e: self._refresh_state())
+        self.lbl_capture = ttk.Label(cmf, text="", foreground="gray", wraplength=640, justify="left")
+        self.lbl_capture.grid(row=1, column=0, sticky="w", padx=8, pady=(0, 6))
         ef = ttk.LabelFrame(pg_enc, text="Encoding")
-        ef.grid(row=0, column=0, sticky="ew", **pad)
+        ef.grid(row=1, column=0, sticky="ew", **pad)
+        self.enc_frame = ef
+        self._enc_locked = False
         ef.columnconfigure(1, weight=1)
 
-        ttk.Checkbutton(ef, text="Hardware acceleration (VAAPI H.264)",
-                        variable=self.v["hw"]).grid(row=0, column=0, columnspan=3,
-                                                    sticky="w", **pad)
+        ttk.Label(ef, text="Video codec").grid(row=0, column=0, sticky="w", **pad)
+        cdf = ttk.Frame(ef)
+        cdf.grid(row=0, column=1, columnspan=2, sticky="w", **pad)
+        self.cb_codec = ttk.Combobox(cdf, textvariable=self.v["codec"], values=list(VIDEO_CODECS),
+                                     width=14, state="readonly")
+        self.cb_codec.pack(side="left")
+        ttk.Label(cdf, text="Speed").pack(side="left", padx=(16, 6))
+        self.cb_preset = ttk.Combobox(cdf, textvariable=self.v["preset"], values=list(ENC_PRESETS),
+                                      width=10, state="readonly")
+        self.cb_preset.pack(side="left")
+        hwf = ttk.Frame(ef)
+        hwf.grid(row=1, column=0, columnspan=3, sticky="w", **pad)
+        self.chk_hw = ttk.Checkbutton(hwf, text="Hardware acceleration", variable=self.v["hw"])
+        self.chk_hw.pack(side="left")
+        self.cb_hwapi = ttk.Combobox(hwf, textvariable=self.v["hwapi"], values=list(HW_APIS),
+                                     width=8, state="readonly")
+        self.cb_hwapi.pack(side="left", padx=(8, 0))
         self.chk_lp = ttk.Checkbutton(ef, text="Low-power encoder (-low_power 1)",
                                       variable=self.v["lowpower"])
-        self.chk_lp.grid(row=1, column=0, columnspan=3, sticky="w", padx=24, pady=2)
-        ttk.Label(ef, text="VAAPI device").grid(row=2, column=0, sticky="w", **pad)
+        self.chk_lp.grid(row=2, column=0, columnspan=3, sticky="w", padx=24, pady=2)
+        ttk.Label(ef, text="VAAPI device").grid(row=3, column=0, sticky="w", **pad)
         self.ent_vaapi = ttk.Entry(ef, textvariable=self.v["vaapi_device"])
-        self.ent_vaapi.grid(row=2, column=1, columnspan=2, sticky="ew", **pad)
+        self.ent_vaapi.grid(row=3, column=1, columnspan=2, sticky="ew", **pad)
 
-        self.lbl_q = ttk.Label(ef, text="Quality (QP, lower = better)")
-        self.lbl_q.grid(row=3, column=0, sticky="w", **pad)
-        ttk.Spinbox(ef, from_=10, to=40, width=6, textvariable=self.v["quality"]).grid(
-            row=3, column=1, sticky="w", **pad)
+        ttk.Label(ef, text="Rate control").grid(row=4, column=0, sticky="w", **pad)
+        rcf = ttk.Frame(ef)
+        rcf.grid(row=4, column=1, columnspan=2, sticky="w", **pad)
+        self.cb_rc = ttk.Combobox(rcf, textvariable=self.v["rc"], values=list(RATE_MODES),
+                                  width=20, state="readonly")
+        self.cb_rc.pack(side="left")
+        self.lbl_q = ttk.Label(rcf, text="Quality (lower = better)")
+        self.lbl_q.pack(side="left", padx=(16, 6))
+        self.sp_quality = ttk.Spinbox(rcf, from_=10, to=40, width=6, textvariable=self.v["quality"])
+        self.sp_quality.pack(side="left")
+        self.lbl_kb = ttk.Label(rcf, text="Bitrate (kbit/s)")
+        self.lbl_kb.pack(side="left", padx=(16, 6))
+        self.sp_vkbps = ttk.Spinbox(rcf, from_=500, to=200000, increment=500, width=8,
+                                    textvariable=self.v["vkbps"])
+        self.sp_vkbps.pack(side="left")
+        self.chk_2pass = ttk.Checkbutton(
+            ef, text="After recording, re-encode the file with two passes (bitrate modes, software "
+                     "encoders): smaller or better than a live encode", variable=self.v["two_pass"])
+        self.chk_2pass.grid(row=5, column=0, columnspan=3, sticky="w", **pad)
 
-        ttk.Label(ef, text="Container").grid(row=4, column=0, sticky="w", **pad)
+        ttk.Label(ef, text="Container").grid(row=6, column=0, sticky="w", **pad)
         cf2 = ttk.Frame(ef)
-        cf2.grid(row=4, column=1, columnspan=2, sticky="w", **pad)
+        cf2.grid(row=6, column=1, columnspan=2, sticky="w", **pad)
         self.cb_container = ttk.Combobox(cf2, textvariable=self.v["container"], values=CONTAINERS,
                                          width=8, state="readonly")
         self.cb_container.pack(side="left")
         self.lbl_container_note = ttk.Label(cf2, text="", foreground="#b45309")
         self.lbl_container_note.pack(side="left", padx=(10, 0))
+        self.lbl_enc_note = ttk.Label(ef, text="", foreground="gray", wraplength=640, justify="left")
+        self.lbl_enc_note.grid(row=7, column=0, columnspan=3, sticky="w", padx=8, pady=(2, 6))
 
         # ================= Audio tab
         at = tabs["audio"]
@@ -2312,9 +3536,12 @@ class App(tk.Tk):
         self.lbl_mon_gain.grid(row=0, column=2, **pad)
         self.sc_mon.set(self.v["mon_gain"].get())
 
-        ttk.Label(af, text="Quality (AAC bitrate)").grid(row=1, column=0, sticky="w", **pad)
+        ttk.Label(af, text="Sound codec / bitrate").grid(row=1, column=0, sticky="w", **pad)
         qf = ttk.Frame(af)
         qf.grid(row=1, column=1, columnspan=2, sticky="w", **pad)
+        self.cb_acodec = ttk.Combobox(qf, textvariable=self.v["acodec"], values=list(AUDIO_CODECS),
+                                      width=7, state="readonly")
+        self.cb_acodec.pack(side="left", padx=(0, 6))
         self.cb_ab = ttk.Combobox(qf, textvariable=self.v["abitrate"],
                                   values=AUDIO_BITRATES, width=8, state="readonly")
         self.cb_ab.pack(side="left")
@@ -2376,6 +3603,76 @@ class App(tk.Tk):
             self.xmic_cb.append(cb)
             self.xmic_sc.append(sc)
             self.xmic_lbl.append(lbl)
+
+        # ================= Effects tab: picture effects per camera, sound effects
+        et = tabs["effects"]
+        et.columnconfigure(0, weight=1)
+        et.rowconfigure(0, weight=1)
+        enb = ttk.Notebook(et)
+        enb.grid(row=0, column=0, sticky="nsew")
+        self.fx_nb = enb
+        fpic = ttk.Frame(enb, padding=8)
+        fsnd = ttk.Frame(enb, padding=8)
+        enb.add(fpic, text="Picture")
+        enb.add(fsnd, text="Sound")
+        fpic.columnconfigure(0, weight=1)
+        ph = ttk.Frame(fpic)
+        ph.grid(row=0, column=0, sticky="ew")
+        ttk.Label(ph, text="Camera").pack(side="left")
+        self.fx_cam_var = tk.StringVar()
+        self.cb_fxcam = ttk.Combobox(ph, textvariable=self.fx_cam_var, state="readonly", width=34)
+        self.cb_fxcam.pack(side="left", padx=(6, 12))
+        self.cb_fxcam.bind("<<ComboboxSelected>>", lambda e: self._fx_cam_pick())
+        ttk.Checkbutton(ph, text="Compare: show without effects", variable=self.v["fx_bypass"]).pack(side="left")
+        self.btn_fx_prev = ttk.Button(ph, text="Start / stop preview", command=self.toggle_preview)
+        self.btn_fx_prev.pack(side="left", padx=(12, 0))
+        body = ttk.Frame(fpic)
+        body.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        self.fx_video = EffectStack(body, VFX, VFX_PRESETS, self._vfx_load, self._vfx_save,
+                                    on_change=self._fx_changed)
+        self.fx_video.grid(row=0, column=0, sticky="nw")
+        self.fx_mini = ttk.Label(body, text="Start the preview to see the effects here", foreground="gray",
+                                 anchor="center", width=46)
+        self.fx_mini.grid(row=0, column=1, sticky="n", padx=(14, 0))
+        body.columnconfigure(1, weight=1)
+        self._fx_mini_photo = None
+        ttk.Label(fpic, foreground="gray", wraplength=720, justify="left",
+                  text="Effects are applied to the camera chosen above, in the order of the list, in the "
+                       "preview and in the recording. Tick/untick to try them, drag nothing: use the arrows to "
+                       "reorder. Text, clocks and logos scale with the picture. A green screen replaces the "
+                       "background with a colour or a picture (best with even lighting).").grid(
+            row=2, column=0, sticky="w", pady=(6, 0))
+
+        fsnd.columnconfigure(0, weight=1)
+        sh = ttk.Frame(fsnd)
+        sh.grid(row=0, column=0, sticky="ew")
+        self.afx_which = tk.StringVar(value="mic")
+        ttk.Radiobutton(sh, text="Microphones (each one)", variable=self.afx_which, value="mic",
+                        command=self._afx_switch).pack(side="left")
+        ttk.Radiobutton(sh, text="Everything recorded (final mix)", variable=self.afx_which, value="master",
+                        command=self._afx_switch).pack(side="left", padx=(14, 0))
+        ttk.Checkbutton(sh, text="Compare: without effects", variable=self.v["afx_bypass"]).pack(side="left", padx=(20, 0))
+        self.fx_sound = EffectStack(fsnd, AFX, AFX_PRESETS, self._afx_load, self._afx_save,
+                                    on_change=self._fx_changed)
+        self.fx_sound.grid(row=1, column=0, sticky="nw", pady=(6, 0))
+        dk = ttk.LabelFrame(fsnd, text="Ducking")
+        dk.grid(row=2, column=0, sticky="ew", pady=(8, 0))
+        ttk.Checkbutton(dk, text="Lower the system sound while a microphone is speaking",
+                        variable=self.v["duck_on"]).pack(side="left", padx=8, pady=6)
+        ttk.Label(dk, text="Strength").pack(side="left", padx=(12, 4))
+        ttk.Spinbox(dk, from_=1, to=10, width=4, textvariable=self.v["duck_amt"]).pack(side="left")
+        tf = ttk.LabelFrame(fsnd, text="Test the sound")
+        tf.grid(row=3, column=0, sticky="ew", pady=(8, 0))
+        self.btn_atest = ttk.Button(tf, text="● Record 5 s from the microphone and compare", command=self.audio_test)
+        self.btn_atest.pack(side="left", padx=8, pady=6)
+        self.btn_aplay_o = ttk.Button(tf, text="▶ Original", command=lambda: self._audio_play("raw"), state="disabled")
+        self.btn_aplay_o.pack(side="left", padx=(0, 6))
+        self.btn_aplay_e = ttk.Button(tf, text="▶ With effects", command=lambda: self._audio_play("proc"), state="disabled")
+        self.btn_aplay_e.pack(side="left")
+        self.lbl_atest = ttk.Label(fsnd, text="", foreground="gray", wraplength=720, justify="left")
+        self.lbl_atest.grid(row=4, column=0, sticky="w", pady=(4, 0))
+        self._atest = {}
+        self._fx_refresh_cams()
 
         # ================= Output tab
         ot = tabs["output"]
@@ -2445,6 +3742,68 @@ class App(tk.Tk):
                        "microphones and system sound. The key is kept in your preset and hidden in "
                        "the log. If the server drops the connection, the recording stops too."
                   ).grid(row=4, column=0, columnspan=3, sticky="w", padx=8, pady=(0, 6))
+
+        # ---- more outputs: one encode for everything, HLS, DASH, WebRTC, a virtual webcam
+        mo = ttk.LabelFrame(ot, text="More outputs")
+        mo.grid(row=2, column=0, sticky="ew", **pad)
+        mo.columnconfigure(1, weight=1)
+        self.mo_widgets = []
+
+        def row_of(r, check, var_on, var_text=None, browse=False, width=None):
+            c = ttk.Checkbutton(mo, text=check, variable=var_on)
+            c.grid(row=r, column=0, sticky="w", **pad)
+            ent = None
+            if var_text is not None:
+                ent = ttk.Entry(mo, textvariable=var_text)
+                ent.grid(row=r, column=1, sticky="ew", **pad)
+                if browse:
+                    b = ttk.Button(mo, text="…", width=3, command=lambda e=var_text: self._pick_dir(e))
+                    b.grid(row=r, column=2, **pad)
+                    self.mo_widgets.append(b)
+            self.mo_widgets += [c] + ([ent] if ent else [])
+            return c, ent
+
+        self.chk_one = ttk.Checkbutton(
+            mo, text="Use ONE encode for the file and the live outputs (tee): half the CPU/GPU work, "
+                     "the same picture everywhere", variable=self.v["one_encode"])
+        self.chk_one.grid(row=0, column=0, columnspan=3, sticky="w", **pad)
+        self.lbl_one_note = ttk.Label(mo, text="", foreground="#b45309", wraplength=640, justify="left")
+        self.lbl_one_note.grid(row=1, column=0, columnspan=3, sticky="w", padx=24)
+        _c, self.ent_hls = row_of(2, "HLS (folder)", self.v["hls_on"], self.v["hls_dir"], True)
+        _c, self.ent_dash = row_of(3, "DASH (folder)", self.v["dash_on"], self.v["dash_dir"], True)
+        hf2 = ttk.Frame(mo)
+        hf2.grid(row=4, column=0, columnspan=3, sticky="w", padx=24, pady=2)
+        ttk.Label(hf2, text="Segment length (s)").pack(side="left")
+        self.sp_hlst = ttk.Spinbox(hf2, from_=1, to=10, width=4, textvariable=self.v["hls_time"])
+        self.sp_hlst.pack(side="left", padx=(6, 18))
+        self.chk_serve = ttk.Checkbutton(hf2, text="Serve the folders over HTTP, port",
+                                         variable=self.v["serve_on"])
+        self.chk_serve.pack(side="left")
+        self.sp_port = ttk.Spinbox(hf2, from_=1024, to=65535, width=6, textvariable=self.v["serve_port"])
+        self.sp_port.pack(side="left", padx=(6, 0))
+        self.lbl_serve = ttk.Label(mo, text="", foreground="gray")
+        self.lbl_serve.grid(row=5, column=0, columnspan=3, sticky="w", padx=24)
+        _c, self.ent_whip = row_of(6, "WebRTC (WHIP)", self.v["whip_on"], self.v["whip_url"])
+        wf = ttk.Frame(mo)
+        wf.grid(row=7, column=0, columnspan=3, sticky="ew", padx=24, pady=2)
+        wf.columnconfigure(1, weight=1)
+        ttk.Label(wf, text="Bearer token").grid(row=0, column=0, sticky="w")
+        self.ent_wtok = ttk.Entry(wf, textvariable=self.v["whip_token"], show="•")
+        self.ent_wtok.grid(row=0, column=1, sticky="ew", padx=(6, 0))
+        self.lbl_whip = ttk.Label(mo, text="", foreground="#b45309", wraplength=640, justify="left")
+        self.lbl_whip.grid(row=8, column=0, columnspan=3, sticky="w", padx=24)
+        self.chk_vcam = ttk.Checkbutton(mo, text="Virtual webcam", variable=self.v["vcam_on"])
+        self.chk_vcam.grid(row=9, column=0, sticky="w", **pad)
+        vf = ttk.Frame(mo)
+        vf.grid(row=9, column=1, columnspan=2, sticky="ew", **pad)
+        self.cb_vcam = ttk.Combobox(vf, textvariable=self.v["vcam_dev"], width=38)
+        self.cb_vcam.pack(side="left")
+        ttk.Button(vf, text="Rescan", command=self._refresh_vcams).pack(side="left", padx=(6, 0))
+        self.lbl_vcam = ttk.Label(mo, text="", foreground="gray", wraplength=640, justify="left")
+        self.lbl_vcam.grid(row=10, column=0, columnspan=3, sticky="w", padx=24, pady=(0, 6))
+        self.mo_widgets += [self.chk_one, self.sp_hlst, self.chk_serve, self.sp_port, self.ent_wtok,
+                            self.chk_vcam, self.cb_vcam]
+        self._refresh_vcams()
 
         # ================= Log tab
         lt = tabs["log"]
@@ -2921,12 +4280,36 @@ class App(tk.Tk):
         out += [f"Microphone {i + 2}" for i, r in enumerate(self.xmic) if r["on"].get()]
         return out + ["System sound"]
 
+    def _aud_label(self, choice):
+        """What the Sound box shows for a choice: microphones carry their real name."""
+        m = re.fullmatch(r"Microphone (\d)", choice)
+        if not m:
+            return choice
+        n = int(m.group(1))
+        try:
+            if n == 1:
+                name = self.v["asource"].get()
+            else:
+                name = self.xmic[n - 2]["src"].get()
+        except (IndexError, tk.TclError):
+            name = ""
+        return f"Mic {n}: {name}" if name else choice
+
+    def _aud_picked(self, i):
+        shown = self.aud_disp[i].get()
+        for ch in self._sound_choices():
+            if self._aud_label(ch) == shown:
+                self.v[AUD_KEYS[i]].set(ch)
+                return
+
     def _refresh_sound_lists(self, *_a):
         vals = self._sound_choices()
+        labels = [self._aud_label(c) for c in vals]
         for i, cb in enumerate(self.cb_cam_audio):
-            cb["values"] = vals
+            cb["values"] = labels
             if self.v[AUD_KEYS[i]].get() not in vals:
                 self.v[AUD_KEYS[i]].set("None")  # that microphone was unticked
+            self.aud_disp[i].set(self._aud_label(self.v[AUD_KEYS[i]].get()))
 
     def _sync_monitor(self, *_a):
         want = self._sys_wanted()
@@ -3328,12 +4711,276 @@ class App(tk.Tk):
         if self.v["fps"].get() not in fps_list and fps_list:
             self.v["fps"].set(fps_list[0])
 
+    # ---- effects: storage, chains, tests
+    def _vfx_dict(self):
+        try:
+            d = json.loads(self.v["vfx"].get() or "{}")
+            return d if isinstance(d, dict) else {}
+        except (ValueError, tk.TclError):
+            return {}
+
+    def _fx_cam(self):
+        try:
+            return int(getattr(self, "_fx_cam_idx", 0))
+        except (TypeError, ValueError):
+            return 0
+
+    def _vfx_load(self):
+        return self._vfx_dict().get(str(min(self._fx_cam(), 3)), [])
+
+    def _vfx_save(self, stack):
+        d = self._vfx_dict()
+        d[str(min(self._fx_cam(), 3))] = stack
+        self.v["vfx"].set(json.dumps(d))
+
+    def _fx_refresh_cams(self):
+        ids = self._ctl_ids()
+        labels = [self._ctl_label(i) for i in ids]
+        self.cb_fxcam["values"] = labels
+        if self._fx_cam() not in ids:
+            self._fx_cam_idx = 0
+        self.fx_cam_var.set(self._ctl_label(self._fx_cam()))
+
+    def _fx_cam_pick(self):
+        ids = self._ctl_ids()
+        labels = [self._ctl_label(i) for i in ids]
+        try:
+            self._fx_cam_idx = ids[labels.index(self.fx_cam_var.get())]
+        except ValueError:
+            self._fx_cam_idx = 0
+        self.fx_video.reload()
+
+    def _afx_load(self):
+        try:
+            d = json.loads(self.v["afx_" + self.afx_which.get()].get() or "[]")
+            return d if isinstance(d, list) else []
+        except (ValueError, tk.TclError):
+            return []
+
+    def _afx_save(self, stack):
+        self.v["afx_" + self.afx_which.get()].set(json.dumps(stack))
+
+    def _afx_switch(self):
+        self.fx_sound.reload()
+
+    def _fx_changed(self):
+        if self.preview_proc and not self.proc and not self.test_proc:
+            if getattr(self, "_fx_after", None):
+                self.after_cancel(self._fx_after)
+            self._fx_after = self.after(450, self._restart_preview)
+
+    def _cam_size(self, i):
+        try:
+            if i == 0:
+                wh = self.screen_out() if self.src_kind() != "camera" else res_wh(self.v["res"].get())
+            else:
+                wh = res_wh(self.xcam[i - 1]["res"].get())
+        except Exception:
+            wh = None
+        return wh or (1920, 1080)
+
+    def _cam_fx(self, i):
+        """Filters of the picture effects of camera i ('' when none or when comparing)."""
+        try:
+            if self.v["fx_bypass"].get():
+                return ""
+            stack = self._vfx_dict().get(str(min(i, 3)))
+        except tk.TclError:
+            return ""
+        if not stack:
+            return ""
+        w, h = self._cam_size(i)
+        try:
+            fps = int(float(self.v["fps"].get()))
+        except (ValueError, tk.TclError):
+            fps = 30
+        return fx_chain(VFX, stack, {"w": w, "h": h, "fps": fps})
+
+    def _mic_fx(self):
+        try:
+            if self.v["afx_bypass"].get():
+                return ""
+            return fx_chain(AFX, json.loads(self.v["afx_mic"].get() or "[]"))
+        except (ValueError, tk.TclError):
+            return ""
+
+    def _master_fx(self):
+        try:
+            if self.v["afx_bypass"].get():
+                return ""
+            return fx_chain(AFX, json.loads(self.v["afx_master"].get() or "[]"))
+        except (ValueError, tk.TclError):
+            return ""
+
+    def audio_test(self):
+        """Record a few seconds from the microphone, process them with the effects, and report
+        loudness and silence before and after; the two files can be played back."""
+        if self.proc or self.test_proc:
+            return
+        self.btn_atest.config(state="disabled")
+        self.lbl_atest.config(text="Recording 5 seconds: speak now…", foreground="#b45309")
+        src = self.mic_source()
+        mic_fx, master_fx = self._mic_fx(), self._master_fx()
+        job = self._atest
+
+        def work():
+            res = audio_test_run(["-f", "pulse", "-i", src], ",".join(p for p in (mic_fx, master_fx) if p))
+            job["res"] = res
+            job["done"] = True
+        job.clear()
+        job["done"] = False
+        threading.Thread(target=work, daemon=True).start()
+        self.after(300, self._audio_test_poll)
+
+    def _audio_test_poll(self):
+        job = self._atest
+        if not job.get("done"):
+            self.after(300, self._audio_test_poll)
+            return
+        self.btn_atest.config(state="normal")
+        r = job["res"]
+        if not r["ok"]:
+            self.lbl_atest.config(text="✖ " + r["msg"], foreground="#b91c1c")
+            return
+        for b in (self.btn_aplay_o, self.btn_aplay_e):
+            b.config(state="normal")
+        self.lbl_atest.config(text=r["msg"], foreground="gray")
+
+    def _audio_play(self, which):
+        r = self._atest.get("res")
+        if r and r.get(which):
+            threading.Thread(target=audio_play, args=(r[which],), daemon=True).start()
+
+    def _pick_dir(self, var):
+        d = filedialog.askdirectory(initialdir=var.get() or self.v["folder"].get())
+        if d:
+            var.set(d)
+
+    def _refresh_vcams(self):
+        found = list_loopbacks()
+        self.vcam_map = {lbl: node for lbl, node in found}
+        self.cb_vcam["values"] = list(self.vcam_map)
+        cur = self.v["vcam_dev"].get()
+        if found and cur not in self.vcam_map and cur not in [n for _l, n in found]:
+            self.v["vcam_dev"].set(found[0][0])
+        if found:
+            self.lbl_vcam.config(text="The composed picture is sent to this device; pick it as the camera "
+                                      "in Zoom, Meet, a browser, …")
+        else:
+            self.lbl_vcam.config(text="No virtual camera device found. Create one with: sudo modprobe "
+                                      "v4l2loopback exclusive_caps=1 card_label=ffrec "
+                                      "(package v4l2loopback-dkms), then press Rescan.")
+
+    def _vcam_node(self):
+        val = self.v["vcam_dev"].get().strip()
+        return getattr(self, "vcam_map", {}).get(val, val)
+
+    def _refresh_outputs(self, busy):
+        for w in self.mo_widgets:
+            try:
+                w.state(["disabled"] if busy else ["!disabled"])
+            except tk.TclError:
+                pass
+        v = self._values()
+        op = self._out_plan(v, v["layout"] == LAYOUT_TRACKS and bool(self.extra_cams()), False, False) \
+            if not busy else {"why": "", "share": False}
+        want_one = bool(self.v["one_encode"].get())
+        self.lbl_one_note.config(text=("Not used: " + op["why"]) if (want_one and op["why"] and not op["share"]) else "")
+        if not have_muxer("whip"):
+            self.lbl_whip.config(text="This ffmpeg has no WHIP output (needs ffmpeg 7.1 or newer), so "
+                                      "WebRTC is not available here.")
+            self.ent_whip.state(["disabled"])
+            self.ent_wtok.state(["disabled"])
+        else:
+            self.lbl_whip.config(text="")
+        if not have_muxer("dash"):
+            self.ent_dash.state(["disabled"])
+        if not have_muxer("v4l2"):
+            self.chk_vcam.state(["disabled"])
+        urls = []
+        if self.v["serve_on"].get():
+            if self.v["hls_on"].get():
+                urls.append(f"http://localhost:{self.v['serve_port'].get()}/hls/index.m3u8")
+            if self.v["dash_on"].get():
+                urls.append(f"http://localhost:{self.v['serve_port'].get()}/dash/manifest.mpd")
+        self.lbl_serve.config(text="Open: " + "   ".join(urls) if urls else "")
+
+    def _lock_widgets(self, w, lock):
+        for c in w.winfo_children():
+            try:
+                c.state(["disabled"] if lock else ["!disabled"])
+            except (tk.TclError, AttributeError):
+                pass
+            self._lock_widgets(c, lock)
+
+    def _maybe_post_encode(self):
+        """After a raw recording: convert it with the chosen encoder."""
+        if not (self.post_final and self.out_path and os.path.exists(self.out_path)):
+            self.post_final = None
+            return
+        v = self._values()
+        pv = dict(v, **v["post"], raw=False)
+        raw, final = self.out_path, self.post_final
+        self.post_final = None
+        self.postjob = {"done": False, "pct": 0, "final": final}
+        self.lbl_status.config(text="Encoding the recording… 0%")
+        self.btn_start.config(state="disabled")
+        threading.Thread(target=post_encode, args=(self.postjob, raw, final, pv), daemon=True).start()
+
+    def _refresh_encoding(self):
+        """Encoding page: what is available, what is used, which boxes matter."""
+        busy = bool(self.proc or self.test_proc)
+        if self._enc_locked:
+            self._lock_widgets(self.enc_frame, False)
+            self._enc_locked = False
+        self._refresh_outputs(busy)
+        v = self._values()
+        if v.get("post"):
+            v = dict(v, **v["post"])        # the page shows what will be used afterwards
+        eng = v["engine"]
+        raw_hw = bool(self.v["hw"].get())
+        apis = [a for a, found in (("VAAPI", vaapi_codecs(v["vaapi_device"])), ("NVENC", nvenc_codecs()))
+                if found and os.path.exists("/dev/dri" if a == "VAAPI" else "/dev/nvidiactl")]
+        self.cb_hwapi["values"] = apis or list(HW_APIS)
+        self.chk_hw.state(["!disabled"] if (apis and not busy) else ["disabled"])
+        self.cb_hwapi.state(["!disabled", "readonly"] if (raw_hw and apis and not busy) else ["disabled"])
+        self.chk_lp.state(["!disabled"] if (eng == "vaapi" and not busy) else ["disabled"])
+        self.ent_vaapi.state(["!disabled"] if (raw_hw and self.v["hwapi"].get() == "VAAPI") else ["disabled"])
+        quality = self.v["rc"].get() == RATE_MODES[0]
+        self.sp_quality.state(["!disabled"] if (quality and not busy) else ["disabled"])
+        self.sp_vkbps.state(["!disabled"] if (not quality and not busy) else ["disabled"])
+        self.cb_preset.state(["!disabled", "readonly"] if (eng != "vaapi" and not busy) else ["disabled"])
+        for w in (self.cb_codec, self.cb_rc):
+            w.state(["!disabled", "readonly"] if not busy else ["disabled"])
+        two_ok = (not quality) and eng == "sw" and v["codec"] != "AV1"
+        self.chk_2pass.state(["!disabled"] if (two_ok and not busy) else ["disabled"])
+        name = {"vaapi": VAAPI_ENCODERS, "nvenc": NVENC_ENCODERS}.get(eng, {}).get(v["codec"]) or sw_encoder(v["codec"])
+        note = f"Encoding with {name} ({'GPU' if eng != 'sw' else 'CPU'})."
+        if raw_hw and eng == "sw":
+            note += (f" The {self.v['hwapi'].get()} hardware cannot encode {v['codec']} here: "
+                     "the CPU does it.")
+        self.lbl_enc_note.config(text=note)
+        mode = self.v["capture"].get()
+        self.lbl_capture.config(text={
+            CAPTURE_MODES[0]: "Encoded as it is recorded, with the settings below. Allows live outputs.",
+            CAPTURE_MODES[1]: "Nothing is encoded: the camera's own picture (MJPEG) is stored as it is, "
+                              "or raw frames when the picture is edited (layouts, zoom, effects): raw "
+                              "frames are enormous (1080p30 is about 90 MB/s) and sound is stored as PCM. "
+                              "Written to .mkv. No live outputs.",
+            CAPTURE_MODES[2]: "Recorded like the previous choice (light on the CPU), then converted with "
+                              "the settings below when recording stops; the temporary raw file is deleted "
+                              "when the conversion succeeds. No live outputs.",
+        }.get(mode, ""))
+        if mode == CAPTURE_MODES[1]:
+            self._lock_widgets(self.enc_frame, True)
+            self._enc_locked = True
+        self.cb_capture.state(["disabled"] if busy else ["!disabled", "readonly"])
+        cont = container_fix({"container": self.v["container"].get(), "codec": self.v["codec"].get(),
+                              "acodec": self.v["acodec"].get()})
+        self._enc_container_note = "; ".join(cont[3])
+
     def _refresh_state(self):
-        hw = self.v["hw"].get()
-        self.chk_lp.state(["!disabled"] if hw else ["disabled"])
-        self.ent_vaapi.state(["!disabled"] if hw else ["disabled"])
-        self.lbl_q.config(text="Quality (QP, lower = better)" if hw
-                          else "Quality (CRF, lower = better)")
+        self._refresh_encoding()
         mic = bool(self.v["audio"].get())
         mon = bool(self.v["monitor"].get())
         self.ent_asrc.state(["!disabled"] if mic else ["disabled"])
@@ -3400,7 +5047,8 @@ class App(tk.Tk):
         tracks = any_cam and lay == LAYOUT_TRACKS
         self.cb_container.state(["disabled"] if (tracks or busy) else ["!disabled", "readonly"])
         self.lbl_container_note.config(
-            text="mkv is required: one file with several video tracks" if tracks else "")
+            text="mkv is required: one file with several video tracks" if tracks
+            else getattr(self, "_enc_container_note", ""))
         if lay == LAYOUT_BG:
             self.lbl_multi_note.config(text=(
                 "Background image layout: the cameras sit on the picture in a table (see the Layout "
@@ -3432,7 +5080,7 @@ class App(tk.Tk):
                                             "camera at the same time.")
         name = render_name(self.v["template"].get(), self._res_label(),
                            self.v["fps"].get())
-        self.lbl_preview.config(text=f"→ {name}.{self.v['container'].get()}")
+        self.lbl_preview.config(text=f"→ {name}.{self._container()}")
 
     def clear_log(self):
         """Empty the log window (works at any time, also while recording)."""
@@ -3474,12 +5122,13 @@ class App(tk.Tk):
             self._cur_in = None
 
     def _log(self, text):
-        try:
-            key = self.v["stream_key"].get().strip()
-        except (tk.TclError, KeyError):
-            key = ""
-        if len(key) >= 3:
-            text = text.replace(key, "****")  # never write the stream key in the log
+        for name in ("stream_key", "whip_token"):
+            try:
+                key = self.v[name].get().strip()
+            except (tk.TclError, KeyError):
+                key = ""
+            if len(key) >= 3:
+                text = text.replace(key, "****")  # never write a stream key or token in the log
         self.log.config(state="normal")
         self.log.insert("end", text.rstrip() + "\n")
         self.log.see("end")
@@ -3788,6 +5437,20 @@ class App(tk.Tk):
         label = self.v["asource"].get()
         return self.mic_map.get(label, label)
 
+    def _add_network_input(self, url=None, label=None):
+        """Remember a network camera (rtsp://, http://, srt://…) or a video file as a camera."""
+        from tkinter import simpledialog
+        if url is None:
+            url = simpledialog.askstring("Add a camera", "Address (rtsp://user:pass@host/stream, http://…, "
+                                         "srt://… or the path of a video file):", parent=self)
+        url = (url or "").strip()
+        if not url:
+            return
+        label = label or "Network: " + re.sub(r"//[^@/]*@", "//", url)[:48]
+        items = [x for x in load_custom_inputs() if x["url"] != url] + [{"label": label, "url": url}]
+        save_custom_inputs(items)
+        self._rescan()
+
     def _rescan(self):
         """Look for cameras and microphones again (after plugging something in)."""
         cam = self.v["device"].get()
@@ -3929,7 +5592,7 @@ class App(tk.Tk):
 
     def _cam_view(self, i):
         """Flip first, then the digital zoom crop, so the pan sliders match what is shown."""
-        return ",".join(p for p in (self._cam_flip(i), self._cam_crop(i)) if p)
+        return ",".join(p for p in (self._cam_flip(i), self._cam_crop(i), self._cam_fx(i)) if p)
 
     # the same, for the camera selected under "Controls for"
     def digital_zoom(self):
@@ -4960,7 +6623,7 @@ class App(tk.Tk):
             messagebox.showerror("ffmpeg not found", "Install it with: sudo apt install ffmpeg")
             return
         vaapi = self.v["vaapi_device"].get()
-        if self.v["hw"].get() and not os.path.exists(vaapi):
+        if self._values()["engine"] == "vaapi" and not os.path.exists(vaapi):
             self._set_result("error", f"✖ {vaapi} does not exist. Check `ls /dev/dri` or "
                                       "turn off hardware acceleration.")
             return
@@ -4972,6 +6635,9 @@ class App(tk.Tk):
             self._with_feed(self._test_go)
 
     def _build_test_cam(self, i):
+        return rewrite_inputs(self._build_test_cam_raw(i))
+
+    def _build_test_cam_raw(self, i):
         """Test run of additional camera i on its own: its recorded mode, its zoom, flip, shape and
         box, encoded and thrown away, with a small live picture."""
         v = self._values()
@@ -5008,10 +6674,9 @@ class App(tk.Tk):
         fc.append(self._pv_tail("p0", pw, ph).replace("[p0]fps", "[p0]fps", 1))
         if v["hw"]:
             fc.append("[r0]format=nv12,hwupload[e0]")
-            enc = ["-map", "[e0]", "-c:v", "h264_vaapi"] + (["-low_power", "1"] if v["lowpower"] else []) + [
-                "-qp", str(v["quality"])]
+            enc = ["-map", "[e0]"] + self._enc_opts(v)
         else:
-            enc = ["-map", "[r0]", "-c:v", "libx264", "-preset", "veryfast", "-crf", str(v["quality"])]
+            enc = ["-map", "[r0]"] + self._enc_opts(v)
         return cmd + ["-filter_complex", ";".join(fc)] + enc + [
             "-an", "-t", str(TEST_SECONDS), "-f", "null", "-",
             "-map", "[vp]", "-an", "-pix_fmt", "rgb24", "-t", str(TEST_SECONDS),
@@ -5099,12 +6764,34 @@ class App(tk.Tk):
             for b in (self.btn_start, self.btn_preview, self.btn_test):
                 b.config(state="normal")
             self._refresh_zoom_state()
+        pj = self.postjob
+        if pj:
+            if pj.get("done"):
+                self.postjob = None
+                self._log(pj["msg"])
+                self.lbl_status.config(text="Idle")
+                self.btn_start.config(state="normal")
+                if pj["ok"]:
+                    self.out_path = pj["final"]
+                    self.lbl_saved.config(text="Saved: " + shorten(os.path.basename(pj["final"]), 55))
+            else:
+                self.lbl_status.config(text=f"Encoding the recording… {pj['pct']}%")
+        tp = getattr(self, "twopass", None)
+        if tp and tp.get("done"):
+            self.twopass = None
+            self._log(tp["msg"])
+            self.lbl_status.config(text="Idle")
+            self.btn_start.config(state="normal")
+            if tp["ok"]:
+                self.lbl_saved.config(text="Saved: " + shorten(os.path.basename(tp["path"]), 55))
         f = self.fixing
         if f and f.get("done"):
             self.fixing = None
             self._log(f["msg"])
             self.btn_start.config(state="normal")
             self.lbl_status.config(text="Idle")
+            if self.post_final:
+                self._maybe_post_encode()
             self._set_open_enabled(True)
             if f["ok"]:
                 self.lbl_saved.config(text="Saved: " + shorten(os.path.basename(f["path"]), 55)
@@ -5142,7 +6829,26 @@ class App(tk.Tk):
                 v[k] = DEFAULTS[k]
         if self._solo is not None:  # one camera on its own: no joining, no background, no stream
             v["layout"] = LAYOUT_SIDE
-            v["stream_on"] = False
+            v["stream_on"] = v["hls_on"] = v["dash_on"] = v["whip_on"] = v["vcam_on"] = False
+        # what really encodes, and settings that have to fit together (webm, hardware limits)
+        v["vcam_dev"] = self._vcam_node() if hasattr(self, "vcam_map") else v["vcam_dev"]
+        v["hw_raw"] = bool(v["hw"])
+        v["engine"] = effective_engine(v)
+        v["hw"] = v["engine"] == "vaapi"
+        v["container"], v["codec"], v["acodec"], _notes = container_fix(v)
+        v["capture"] = v["capture"] if v["capture"] in CAPTURE_MODES else CAPTURE_MODES[0]
+        v["raw"] = v["capture"] != CAPTURE_MODES[0]
+        v["post"] = None
+        if v["raw"]:
+            # nothing is encoded while recording: the settings chosen above are kept for afterwards
+            v["post"] = {k: v[k] for k in ("engine", "hw", "container", "codec", "acodec", "abitrate", "rc",
+                                           "quality", "vkbps", "preset", "hwapi", "low_power", "vaapi_device")
+                         if k in v}
+            v["engine"], v["hw"], v["container"], v["two_pass"] = "sw", False, "mkv", False
+            v["stream_on"] = v["hls_on"] = v["dash_on"] = v["whip_on"] = False
+        if (v["one_encode"] and v["container"] != "webm" and v["acodec"] != "AAC" and
+                (self._stream_target(v) or v["hls_on"] or v["dash_on"])):
+            v["acodec"] = "AAC"  # RTMP, HLS and DASH carry AAC: the shared encode uses it
         return v
 
     def _primary_vf(self, v, kind):
@@ -5158,7 +6864,8 @@ class App(tk.Tk):
         if kind != "camera" and not crop and wh and tuple(wh) != src_wh:
             scale_only = f"scale={wh[0]}:{wh[1]}:flags=bilinear"  # a smaller (or even-sized) picture
         cfr = f"fps={v['fps']}" if (kind == "wayland" and not self._keepalive) else ""
-        return ",".join(p for p in (cfr, flip, f"{crop},scale={wh[0]}:{wh[1]}:flags=bilinear" if crop else scale_only) if p)
+        return ",".join(p for p in (cfr, flip, f"{crop},scale={wh[0]}:{wh[1]}:flags=bilinear" if crop else scale_only,
+                                    self._cam_fx(0)) if p)
 
     @staticmethod
     def _stream_target(v):
@@ -5183,26 +6890,73 @@ class App(tk.Tk):
 
     def _stream_enc(self, v):
         """Constant-bitrate H.264 for a live stream, with a keyframe every 2 seconds."""
-        try:
-            k = max(500, min(50000, int(v["stream_kbps"])))
-        except (TypeError, ValueError):
-            k = 4500
-        try:
-            gop = max(1, int(v["fps"]) * 2)
-        except (TypeError, ValueError):
-            gop = 60
-        rate = ["-b:v", f"{k}k", "-maxrate", f"{k}k", "-bufsize", f"{2 * k}k", "-g", str(gop)]
-        if v["hw"]:
-            return (["-c:v", "h264_vaapi"] + (["-low_power", "1"] if v["lowpower"] else []) + rate)
-        return ["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p"] + rate + [
-            "-keyint_min", str(gop), "-sc_threshold", "0"]
+        return video_encoder_args(v, "live", codec="H.264")
 
-    def _enc_opts(self, v):
+    def _enc_opts(self, v, mode="rec"):
         """Encoder options (after the frames have been uploaded for VAAPI)."""
-        if v["hw"]:
-            return (["-c:v", "h264_vaapi"] + (["-low_power", "1"] if v["lowpower"] else []) +
-                    ["-qp", str(v["quality"])])
-        return ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(v["quality"])]
+        if v.get("raw"):
+            return ["-c:v", "copy"] if getattr(self, "_raw_copy", False) else [
+                "-c:v", "rawvideo", "-pix_fmt", "yuv420p"]
+        a = video_encoder_args(v, mode)
+        if v.get("codec") == "H.265 (HEVC)" and v.get("container") in ("mp4", "mov"):
+            a += ["-tag:v", "hvc1"]  # players expect this tag in an mp4
+        return a
+
+    def _container(self):
+        """The file type that is really written (the chosen one made to fit the codec)."""
+        if self.v["capture"].get() != CAPTURE_MODES[0]:
+            return "mkv"
+        return container_fix({"container": self.v["container"].get(), "codec": self.v["codec"].get(),
+                              "acodec": self.v["acodec"].get()})[0]
+
+    @staticmethod
+    def _file_fmt(v):
+        return {"mkv": "matroska", "webm": "webm"}.get(v.get("container"), "mp4")
+
+    def _out_plan(self, v, tracks=False, test=False, make=True):
+        """What goes out besides the file: the live outputs (list of (kind, muxer, target,
+        options)), whether they share the file's encode, the WHIP target and the virtual webcam."""
+        plan = {"nets": [], "share": False, "whip": None, "vcam": None, "why": ""}
+        if test:
+            return plan
+        t = self._stream_target(v)
+        if t:
+            plan["nets"].append(("stream", self._stream_mux(t)[1], t, {}))
+        base = str(v.get("folder") or default_videos_dir())
+        if v.get("hls_on"):
+            folder = (str(v.get("hls_dir")).strip() or os.path.join(base, "live_hls"))
+            fmt, tgt, opt = hls_member(folder, max(1, int(v.get("hls_time") or 2)))
+            plan["nets"].append(("hls", fmt, tgt, opt))
+            if make:
+                os.makedirs(folder, exist_ok=True)
+        if v.get("dash_on") and have_muxer("dash"):
+            folder = (str(v.get("dash_dir")).strip() or os.path.join(base, "live_dash"))
+            fmt, tgt, opt = dash_member(folder, max(1, int(v.get("hls_time") or 2)))
+            plan["nets"].append(("dash", fmt, tgt, opt))
+            if make:
+                os.makedirs(folder, exist_ok=True)
+        url = str(v.get("whip_url", "")).strip()
+        if v.get("whip_on") and url.lower().startswith(("http://", "https://")):
+            if have_muxer("whip"):
+                plan["whip"] = (url, str(v.get("whip_token", "")).strip())
+            else:
+                plan["why"] = "this ffmpeg has no WHIP output (it needs ffmpeg 7.1 or newer)"
+        dev = str(v.get("vcam_dev", "")).strip()
+        if v.get("vcam_on") and dev.startswith("/dev/video"):
+            plan["vcam"] = dev
+        if plan["nets"] and v.get("one_encode"):
+            codec = v.get("codec")
+            if tracks:
+                plan["why"] = "one encode is not used with video tracks"
+            elif v.get("container") == "webm":
+                plan["why"] = "one encode needs an mp4 or mkv file"
+            elif codec not in ("H.264", "H.265 (HEVC)"):
+                plan["why"] = "one encode only works with H.264 or H.265"
+            elif codec != "H.264" and any(m == "flv" for _k, m, _t, _o in plan["nets"]):
+                plan["why"] = "RTMP can only carry H.264"
+            else:
+                plan["share"] = True
+        return plan
 
     def _bg_params(self, idx=None):
         """(arrangement, margin %, gap %, input number of the background picture) of the
@@ -5460,18 +7214,32 @@ class App(tk.Tk):
                 fc.append(f"[p0]fps={PREVIEW_FPS},scale={pw}:{ph}:force_original_aspect_ratio=decrease,"
                           f"pad={pw}:{ph}:(ow-iw)/2:(oh-ih)/2:black,format=rgb24[vp]")
         # live stream: one picture, the joined one or the camera "Controls for"
-        stream = self._stream_target(v) if not test else None
-        sv = None
+        op = self._out_plan(v, tracks, test)
+        nets, share, whip, vcam = op["nets"], op["share"], op["whip"], op["vcam"]
+        own_net = bool(nets) and not share           # live outputs with an encode of their own
+        stream = own_net or bool(whip)
+        any_net_branch = own_net or bool(whip) or bool(vcam)
+        sv = wv = None
         encoded = {}
+        kst = ksel if (separate or tracks) else 0     # the picture the live outputs carry
         for k in range(n if (separate or tracks) else 1):
             src_label = f"r{k}" if (preview and k in taps) else f"m{k}"
-            if stream and k == ksel:
-                fc.append(f"[{src_label}]split=2[sf{k}][ss{k}]")
+            if any_net_branch and k == kst:
+                names = [f"sf{k}"] + (["ss%d" % k] if own_net else []) + (["sw%d" % k] if whip else []) + (
+                    ["sc%d" % k] if vcam else [])
+                fc.append(f"[{src_label}]split={len(names)}" + "".join(f"[{x}]" for x in names))
                 src_label = f"sf{k}"
-                sc = f"scale=-2:{STREAM_HEIGHT[v['stream_res']]}," if v["stream_res"] in STREAM_HEIGHT else ""
-                fc.append(f"[ss{k}]{sc}format=nv12,hwupload[sv]" if v["hw"]
-                          else f"[ss{k}]{sc}format=yuv420p[sv]")
-                sv = "sv"
+                if own_net:
+                    sc = f"scale=-2:{STREAM_HEIGHT[v['stream_res']]}," if v["stream_res"] in STREAM_HEIGHT else ""
+                    fc.append(f"[ss{k}]{sc}format=nv12,hwupload[sv]" if v["hw"]
+                              else f"[ss{k}]{sc}format=yuv420p[sv]")
+                    sv = "sv"
+                if whip:  # WebRTC wants H.264 and Opus, at most 720p is sent
+                    fc.append(f"[sw{k}]scale=-2:'min(720,ih)',format=nv12,hwupload[wv]" if v["hw"] else
+                              f"[sw{k}]scale=-2:'min(720,ih)',format=yuv420p[wv]")
+                    wv = "wv"
+                if vcam:
+                    fc.append(f"[sc{k}]format=yuv420p[vc]")
             if v["hw"]:
                 fc.append(f"[{src_label}]format=nv12,hwupload[e{k}]")
                 encoded[k] = f"e{k}"
@@ -5479,8 +7247,11 @@ class App(tk.Tk):
                 encoded[k] = src_label
         # ---- sound: which output gets which source (see audio_plan)
         plan = self.audio_plan(v, ids, n, separate, tracks, test, any_audio, akeys)
-        if stream and any_audio:
-            plan = plan + [["mix"]]  # the stream gets the mix of the sources
+        if share and any_audio and not plan[kst if (separate and kst < len(plan)) else 0]:
+            plan[kst if (separate and kst < len(plan)) else 0] = ["mix"]
+        n_extra_mix = (1 if own_net else 0) + (1 if whip else 0)
+        if n_extra_mix and any_audio:
+            plan = plan + [["mix"]] * n_extra_mix  # the live outputs get the mix of the sources
         if any_audio:
             mix_needed = any("mix" in outs for outs in plan)
             direct = {}
@@ -5489,30 +7260,51 @@ class App(tk.Tk):
                     if key != "mix":
                         direct[key] = direct.get(key, 0) + 1
             pools = {}
+            mic_fx, master_fx = self._mic_fx(), self._master_fx()
+            duck = (bool(v["duck_on"]) and "mic" in akeys and "sys" in akeys
+                    and (mix_needed or direct.get("sys", 0) > 0))
+            if duck:
+                jm, js = akeys.index("mic"), akeys.index("sys")
             for j, (_src, g) in enumerate(asrc):
                 users = (1 if mix_needed else 0) + direct.get(akeys[j], 0)
                 pools[j] = []
+                if duck and j == jm:
+                    users += 1                    # one more copy steers the ducking
                 if users == 0:
                     continue  # nobody uses this source: leave the input unconnected
                 chain = ([f"volume={g:.2f}"] if abs(g - 1) > 0.001 else []) + [
                     "aresample=async=1:first_pts=0"]
-                fc.append(f"[{base + j}:a]{','.join(chain)}[s{j}]")
+                if mic_fx and akeys[j] != "sys":
+                    chain.append(mic_fx)
+                if duck and j == js:
+                    amt = max(1, min(10, int(v["duck_amt"])))
+                    fc.append(f"[{base + j}:a]{','.join(chain)}[sraw]")
+                    fc.append(f"[sraw][duckkey]sidechaincompress=threshold=0.02:ratio={2 + amt * 2}:"
+                              f"attack=20:release=400:makeup=1[s{j}]")
+                else:
+                    fc.append(f"[{base + j}:a]{','.join(chain)}[s{j}]")
                 if users == 1:
                     pools[j] = [f"s{j}"]
                 else:
                     pools[j] = [f"s{j}_{t}" for t in range(users)]
                     fc.append(f"[s{j}]asplit={users}" + "".join(f"[{nm}]" for nm in pools[j]))
+                if duck and j == jm:
+                    keyl = pools[j].pop()
+                    fc.append(f"[{keyl}]anull[duckkey]")
             tail = ",volumedetect" if test else ""
             labels = {}  # key -> labels, one for every output that uses it
             if mix_needed:
                 m = sum(outs.count("mix") for outs in plan)
                 ins = [pools[j].pop(0) for j in range(len(asrc))]
                 if len(asrc) == 1:
-                    mixed = f"[{ins[0]}]anull{tail}"
+                    mixed = f"[{ins[0]}]anull"
                 else:
                     mixed = ("".join(f"[{nm}]" for nm in ins) +
                              f"amix=inputs={len(asrc)}:duration=longest:normalize=0,"
-                             f"alimiter=limit=0.95:level=disabled{tail}")
+                             f"alimiter=limit=0.95:level=disabled")
+                if master_fx:
+                    mixed += "," + master_fx
+                mixed += tail
                 if m == 1:
                     fc.append(mixed + "[aout]")
                     labels["mix"] = ["aout"]
@@ -5522,13 +7314,17 @@ class App(tk.Tk):
             for key in direct:
                 j = akeys.index(key)
                 labels[key] = [pools[j].pop(0) for _ in range(direct[key])]
+                if master_fx:
+                    for t, lb in enumerate(labels[key]):
+                        fc.append(f"[{lb}]{master_fx}[{lb}_m]")
+                        labels[key][t] = f"{lb}_m"
         tap_out = []
         if not test:
             fc, tap_out = self._tap_graph(fc, ids)
         cmd += ["-filter_complex", ";".join(fc)]
 
         # ---- outputs
-        enc = self._enc_opts(v)
+        enc = self._enc_opts(v, "tee" if share else "rec")
         base_path, ext = os.path.splitext(out_path or "")
         self._out_extras = []
         def sound(outs, first_audio_index=0):
@@ -5537,7 +7333,7 @@ class App(tk.Tk):
             for key in outs:
                 o += ["-map", f"[{labels[key].pop(0)}]"]
                 idx += 1
-            return o + (["-c:a", "aac", "-b:a", v["abitrate"]] if outs else ["-an"])
+            return o + (audio_encoder_args(v) if outs else ["-an"])
 
         if tracks:  # one file, one video track per camera, and sound tracks
             o = []
@@ -5550,26 +7346,49 @@ class App(tk.Tk):
             o += enc
             o += ["-t", str(TEST_SECONDS), "-f", "null", "-"] if test else [out_path]
             cmd += o
-        for k in range(0 if tracks else (n if separate else 1)):
+        n_files = 0 if tracks else (n if separate else 1)
+        for k in range(n_files):
             o = ["-map", f"[{encoded[k]}]"]
             o += sound(plan[k])
             o += enc
             if test:
                 o += ["-t", str(TEST_SECONDS), "-f", "null", "-"]
-            elif k == 0:
-                o.append(out_path)
             else:
-                extra = unique_path(f"{base_path}_cam{ids[k] + 1}{ext}")
-                self._out_extras.append(extra)
-                o.append(extra)
+                if k == 0:
+                    target = out_path
+                else:
+                    target = unique_path(f"{base_path}_cam{ids[k] + 1}{ext}")
+                    self._out_extras.append(target)
+                if share and k == kst:  # one encode: the file and the live outputs from the same packets
+                    members = [tee_member(self._file_fmt(v), target)] + [
+                        tee_member(fmt, tgt, onfail="ignore", **({"select": "v:0,a:0"} if plan[k] else {}), **opt)
+                        for _kind, fmt, tgt, opt in nets]
+                    o += ["-flags", "+global_header", "-f", "tee", "|".join(members)]
+                else:
+                    o.append(target)
             cmd += o
-        if stream:
+        if own_net:  # the live outputs get an encode of their own: constant bitrate, key frame every 2 s
             cmd += ["-map", f"[{sv}]"] + self._stream_enc(v)
             if any_audio:
-                cmd += sound(plan[-1]) + ["-ar", "44100"]
+                cmd += sound(plan[-n_extra_mix]) + ["-ar", "44100"]
             else:
                 cmd += ["-an"]
-            cmd += self._stream_mux(stream) + [stream]
+            if len(nets) == 1:
+                _kind, fmt, tgt, opt = nets[0]
+                cmd += ["-f", fmt] + [x for kv in opt.items() for x in ("-" + kv[0], str(kv[1]))] + [tgt]
+            else:
+                cmd += ["-flags", "+global_header", "-f", "tee", "|".join(
+                    tee_member(fmt, tgt, onfail="ignore", **opt) for _kind, fmt, tgt, opt in nets)]
+        if whip:  # WebRTC: H.264 + Opus, to a WHIP server
+            cmd += ["-map", f"[{wv}]"] + video_encoder_args(v, "live", codec="H.264")
+            cmd += ["-bf", "0"]
+            if any_audio:
+                cmd += ["-map", f"[{labels['mix'].pop(0)}]", "-c:a", "libopus", "-b:a", "128k", "-ar", "48000"]
+            else:
+                cmd += ["-an"]
+            cmd += (["-authorization", whip[1]] if whip[1] else []) + ["-f", "whip", whip[0]]
+        if vcam:  # a virtual webcam: raw frames to the v4l2loopback device
+            cmd += ["-map", "[vc]", "-an", "-pix_fmt", "yuv420p", "-f", "v4l2", vcam]
         if preview:
             cmd += ["-map", "[vp]", "-an", "-pix_fmt", "rgb24"]
             if test:
@@ -5579,12 +7398,17 @@ class App(tk.Tk):
         return cmd
 
     def build_command(self, out_path, preview=False, test=False):
+        return rewrite_inputs(self._build_command_raw(out_path, preview, test))
+
+    def _build_command_raw(self, out_path, preview=False, test=False):
         """Recording command. preview=True adds a second, tiny raw-video output on stdout for the
         live view; test=True runs TEST_SECONDS and discards the output (with a mic level check)."""
         v = self._values()
         self._out_extras = []
         if (self.extra_cams() or self.extra_mics() or v["layout"] == LAYOUT_BG
-                or self._deco_on(0) or (self._stream_target(v) and not test)):
+                or self._deco_on(0) or (not test and (
+                    self._stream_target(v) or v["hls_on"] or v["dash_on"] or v["whip_on"]
+                    or v["vcam_on"]))):
             return self._build_multi(v, out_path, preview, test)
         kind = self.src_kind()
         cmd = ["ffmpeg", "-hide_banner"] + ([] if kind == "wayland" else ["-nostdin"])
@@ -5621,27 +7445,28 @@ class App(tk.Tk):
             if not mix:
                 g = g_mic if mic else g_mon
                 chain = ([f"volume={g:.2f}"] if abs(g - 1) > 0.001 else []) + [tail]
+                chain += [x for x in ((self._mic_fx() if mic else ""), self._master_fx()) if x]
                 cmd += ["-af", ",".join(chain + (["volumedetect"] if test else []))]
             else:
-                fc = (f"[1:a]volume={g_mic:.2f},{tail}[mic];"
+                mfx, xfx = self._mic_fx(), self._master_fx()
+                fc = (f"[1:a]volume={g_mic:.2f},{tail}" + (f",{mfx}" if mfx else "") + "[mic];"
                       f"[2:a]volume={g_mon:.2f},{tail}[sys];"
                       "[mic][sys]amix=inputs=2:duration=longest:normalize=0,"
                       "alimiter=limit=0.95:level=disabled"
+                      + (f",{xfx}" if xfx else "")
                       + (",volumedetect" if test else "") + "[aout]")
                 cmd += ["-filter_complex", fc, "-map", "0:v:0", "-map", "[aout]"]
         zoom_vf = self._primary_vf(v, kind)
         if v["hw"]:
             chain = [c for c in (zoom_vf, "format=nv12", "hwupload") if c]
-            cmd += ["-vf", ",".join(chain), "-c:v", "h264_vaapi"]
-            if v["lowpower"]:
-                cmd += ["-low_power", "1"]
-            cmd += ["-qp", str(v["quality"])]
-        else:
-            if zoom_vf:
-                cmd += ["-vf", zoom_vf]
-            cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(v["quality"])]
+            cmd += ["-vf", ",".join(chain)]
+        elif zoom_vf:
+            cmd += ["-vf", zoom_vf]
+        self._raw_copy = bool(v.get("raw")) and not zoom_vf and not v["hw"]
+        cmd += self._enc_opts(v)
+        self._raw_copy = False
         if any_audio:
-            cmd += ["-c:a", "aac", "-b:a", v["abitrate"]]
+            cmd += audio_encoder_args(v)
         else:
             cmd += ["-an"]
         if test:
@@ -5862,6 +7687,9 @@ class App(tk.Tk):
         return cmd + ["-filter_complex", ";".join(fc), "-map", "[vp]", "-f", "rawvideo", "pipe:1"] + extra
 
     def build_preview_command(self):
+        return rewrite_inputs(self._build_preview_command_raw())
+
+    def _build_preview_command_raw(self):
         """Standalone live preview: a cheap camera mode with the same aspect ratio."""
         cams = self.extra_cams()
         if (cams or self.v["layout"].get() == LAYOUT_BG) and self.v["layout"].get() not in SPLIT_LAYOUTS:
@@ -5916,7 +7744,7 @@ class App(tk.Tk):
         except OSError as e:
             messagebox.showerror("Folder error", str(e))
             return
-        if self.v["hw"].get() and not os.path.exists(self.v["vaapi_device"].get()):
+        if self._values()["engine"] == "vaapi" and not os.path.exists(self.v["vaapi_device"].get()):
             messagebox.showerror("VAAPI device missing",
                                  f"{self.v['vaapi_device'].get()} does not exist.\n"
                                  "Check `ls /dev/dri` or turn off hardware acceleration.")
@@ -5931,7 +7759,12 @@ class App(tk.Tk):
         name = render_name(self.v["template"].get(), self._res_label(),
                            self.v["fps"].get())
         self.out_path = unique_path(os.path.join(
-            folder, f"{name}.{self.v['container'].get()}"))
+            folder, f"{name}.{self._container()}"))
+        self.post_final = None
+        if self.v["capture"].get() == CAPTURE_MODES[2]:
+            pv = self._values()["post"]
+            self.post_final = unique_path(os.path.join(folder, f"{name}.{pv['container']}"))
+            self.out_path = unique_path(os.path.join(folder, f"{name}.raw.mkv"))
         self._stop_preview()  # release the camera before recording
         self._with_feed(self._start_go)
 
@@ -6040,6 +7873,12 @@ class App(tk.Tk):
         self._log("$ " + " ".join(shlex.quote(c) for c in cmd))
         if self._stream_target(self._values()):
             self._log("Live stream on (the key is hidden in this log).")
+        self._start_live_server(self._values())
+        op = self._out_plan(self._values(), self.v["layout"].get() == LAYOUT_TRACKS and bool(self.extra_cams()))
+        if op["why"]:
+            self._log("Note: " + op["why"] + ".")
+        if op["share"]:
+            self._log("One encode feeds the file and the live outputs (tee).")
 
         try:
             self.proc = self._spawn(
@@ -6338,6 +8177,7 @@ class App(tk.Tk):
             self._log(f"ffmpeg exited with code {rc}; no output file was written.")
         self._release(self.proc)
         self.proc = None
+        self._stop_live_server()
         self.frame_reader = None
         self._show_placeholder("Preview off")
         self.btn_preview.config(state="normal")
@@ -6352,11 +8192,56 @@ class App(tk.Tk):
         self._refresh_state()
         if ok:
             self._maybe_fix_sync()
+            if not self.fixing:
+                if self.post_final:
+                    self._maybe_post_encode()
+                else:
+                    self._maybe_two_pass()
         self.rec_screen = False
         if lost:  # the desktop sharing ended by itself
             self.after(150, lambda: self._share_alert(ok, rc))
         else:
             self.share_lost = None
+
+    def _stop_live_server(self):
+        srv = getattr(self, "live_server", None)
+        if srv:
+            srv.stop()
+            self.live_server = None
+
+    def _start_live_server(self, v):
+        self._stop_live_server()
+        if not v["serve_on"]:
+            return
+        base = str(v.get("folder") or default_videos_dir())
+        folders = {}
+        if v["hls_on"]:
+            folders["hls"] = str(v["hls_dir"]).strip() or os.path.join(base, "live_hls")
+        if v["dash_on"]:
+            folders["dash"] = str(v["dash_dir"]).strip() or os.path.join(base, "live_dash")
+        if not folders:
+            return
+        try:
+            self.live_server = LiveServer(v["serve_port"], folders)
+            for k in folders:
+                self._log(f"Serving {k}: http://localhost:{self.live_server.port}/{k}/"
+                          + ("index.m3u8" if k == "hls" else "manifest.mpd"))
+        except OSError as e:
+            self._log(f"Could not start the web server on port {v['serve_port']}: {e}")
+
+    def _maybe_two_pass(self):
+        v = self._values()
+        if not (v["two_pass"] and v["rc"] != RATE_MODES[0] and v["engine"] == "sw"
+                and v["codec"] != "AV1" and self.out_path):
+            return
+        self.twopass = {"done": False}
+        self.lbl_status.config(text="Re-encoding with two passes…")
+        self.btn_start.config(state="disabled")
+
+        def work(job, path, vals):
+            job["ok"], job["msg"], job["path"] = two_pass_encode(path, vals)
+            job["done"] = True
+        threading.Thread(target=work, args=(self.twopass, self.out_path, v), daemon=True).start()
 
     def _maybe_fix_sync(self):
         """Compare when ffmpeg got the first picture and the first sound. This is logged, and
