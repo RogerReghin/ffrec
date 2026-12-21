@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v50"
+APP_VERSION = "v51"
 
 import glob
 import json
@@ -151,6 +151,7 @@ DEFAULTS = {
     "box_c1": "#ffffff", "box_c2": "#ffffff", "box_c3": "#ffffff", "box_c4": "#ffffff",
     "pos1": "full", "pos2": "br", "pos3": "bl", "pos4": "tr",   # picture-in-picture places
     "shape1": "Rectangle", "shape2": "Rectangle", "shape3": "Rectangle", "shape4": "Rectangle",
+    "round1": 18, "round2": 18, "round3": 18, "round4": 18,  # rounded rectangle: corner radius, % of the short side
     "bsize1": "Auto", "bsize2": "Auto", "bsize3": "Auto", "bsize4": "Auto",  # border thickness, px
     "mx1": 0, "mx2": 0, "mx3": 0, "mx4": 0,  # inset moved inside its place, % of its room there
     "my1": 0, "my2": 0, "my3": 0, "my4": 0,
@@ -230,6 +231,8 @@ AUD_KEYS = ("aud1", "aud2", "aud3", "aud4")
 SHAPES = ("Rectangle", "Rounded rectangle", "Ellipse", "Circle")
 SHAPE_KEYS = ("shape1", "shape2", "shape3", "shape4")
 BSIZE_KEYS = ("bsize1", "bsize2", "bsize3", "bsize4")
+ROUND_KEYS = ("round1", "round2", "round3", "round4")
+ROUND_MIN, ROUND_MAX = 1, 50   # corner radius in % of the shorter side (50 = fully round ends)
 MX_KEYS = ("mx1", "mx2", "mx3", "mx4")
 MY_KEYS = ("my1", "my2", "my3", "my4")
 BSIZES = ("Auto",) + tuple(str(x) for x in range(1, 41))
@@ -1174,22 +1177,22 @@ def layout_cells(layout, W, H, n, positions=None, pip_n=3, bg=None):
     return [(_even(W / n), _even(H))] * n  # side by side (and a grid of two)
 
 
-def shape_sdf(shape, w, h):
+def shape_sdf(shape, w, h, corner=18):
     """geq expression: signed distance (pixels, negative inside) to the edge of the shape in a w x h
     picture. Used for the cut-out (mask) and for the outline."""
     cx, cy = w / 2, h / 2
     if shape == "Rounded rectangle":
-        r = max(2, round(min(w, h) * 0.18))
+        r = max(2, min(round(min(w, h) * corner / 100.0), int(min(w, h) // 2)))
         qx = f"(abs(X+0.5-{cx})-{w / 2 - r})"
         qy = f"(abs(Y+0.5-{cy})-{h / 2 - r})"
         return f"(hypot(max({qx},0),max({qy},0))+min(max({qx},{qy}),0)-{r})"
     return f"((hypot((X+0.5-{cx})/{w / 2},(Y+0.5-{cy})/{h / 2})-1)*{min(w, h) / 2})"  # ellipse, circle
 
 
-def shape_masks(label, shape, w, h, t, fps, colour, alpha=1.0, outline=True):
+def shape_masks(label, shape, w, h, t, fps, colour, alpha=1.0, outline=True, corner=18):
     """Filter chains making the pictures [p] shaped: the cut-out and the outline are drawn once and
     repeated (a mask is the same in every frame). Returns (chains, name of the shaped picture)."""
-    sdf = shape_sdf(shape, w, h)
+    sdf = shape_sdf(shape, w, h, corner)
     src = f"nullsrc=s={w}x{h}:r={fps},trim=end_frame=1,format=gray"
     rep = f"loop=-1:1,setpts=N/{fps}/TB"
     ch = [f"{src},geq=lum='255*clip(0.5-{sdf},0,1)',{rep}[m{label}]",
@@ -1778,6 +1781,12 @@ class App(tk.Tk):
             self.v[k] = tk.StringVar(value=old if old in AUDIO_CHOICES else DEFAULTS[k])
         for k in SHAPE_KEYS:
             self.v[k] = tk.StringVar(value=cfg[k] if cfg[k] in SHAPES else "Rectangle")
+        for k in ROUND_KEYS:
+            try:
+                d = int(cfg[k])
+            except (TypeError, ValueError):
+                d = DEFAULTS[k]
+            self.v[k] = tk.IntVar(value=max(ROUND_MIN, min(ROUND_MAX, d)))
         for k in BSIZE_KEYS:
             self.v[k] = tk.StringVar(value=str(cfg[k]) if str(cfg[k]) in BSIZES else "Auto")
         for k in MX_KEYS + MY_KEYS:
@@ -1855,7 +1864,7 @@ class App(tk.Tk):
         for row in self.xcam + self.xmic:
             for var in row.values():
                 var.trace_add("write", lambda *_: self._extras_changed())
-        for k in ("layout",) + BG_KEYS + BOX_KEYS + BOXS_KEYS + POS_KEYS + SHAPE_KEYS + BSIZE_KEYS + MX_KEYS + MY_KEYS + AUD_KEYS:
+        for k in ("layout",) + BG_KEYS + BOX_KEYS + BOXS_KEYS + POS_KEYS + SHAPE_KEYS + ROUND_KEYS + BSIZE_KEYS + MX_KEYS + MY_KEYS + AUD_KEYS:
             self.v[k].trace_add("write", lambda *_: self._extras_changed())
         self.v["pip_grid"].trace_add("write", lambda *_: self._pip_grid_changed())
         self.v["preview_all"].trace_add("write", lambda *_: self._restart_preview())
@@ -2050,6 +2059,7 @@ class App(tk.Tk):
         self.swatches = []
         self.xcam_chk, self.xcam_cb, self.xcam_res, self.xcam_fps = [], [], [], []
         self.cb_boxstyle, self.btn_boxcolor, self.sp_vdelay = [], [], []
+        self.sp_round = []
         self.cb_shape, self.cb_bsize, self.sc_move, self.btn_moverst = [], [], [], []
         self.cb_cam_audio = []
         self.main_use = tk.BooleanVar(value=True)
@@ -2209,7 +2219,7 @@ class App(tk.Tk):
         # ---- Appearance: shape, box, colour and border of each picture, one line per camera
         af2 = ttk.LabelFrame(pg_app, text="Pictures")
         af2.grid(row=0, column=0, sticky="ew", **pad)
-        for j, h in enumerate(("Camera", "Shape", "Box", "Colour", "Border (px)")):
+        for j, h in enumerate(("Camera", "Shape", "Corner (%)", "Box", "Colour", "Border (px)")):
             ttk.Label(af2, text=h, foreground="gray").grid(row=0, column=j, sticky="w", padx=8,
                                                            pady=(6, 2))
         for c in range(4):
@@ -2219,18 +2229,22 @@ class App(tk.Tk):
             cbh = ttk.Combobox(af2, textvariable=self.v[SHAPE_KEYS[c]], values=list(SHAPES),
                                width=16, state="readonly")
             cbh.grid(row=r, column=1, sticky="w", padx=8, pady=4)
+            spr = ttk.Spinbox(af2, from_=ROUND_MIN, to=ROUND_MAX, width=4,
+                              textvariable=self.v[ROUND_KEYS[c]])
+            spr.grid(row=r, column=2, sticky="w", padx=8, pady=4)
+            self.sp_round.append(spr)
             cbs = ttk.Combobox(af2, textvariable=self.v[BOXS_KEYS[c]], values=list(BOX_STYLES),
                                width=11, state="readonly")
-            cbs.grid(row=r, column=2, sticky="w", padx=8, pady=4)
+            cbs.grid(row=r, column=3, sticky="w", padx=8, pady=4)
             cbs.bind("<<ComboboxSelected>>", lambda e, i=c: self._box_touch(i))
             colf = ttk.Frame(af2)
-            colf.grid(row=r, column=3, sticky="w", padx=8, pady=4)
+            colf.grid(row=r, column=4, sticky="w", padx=8, pady=4)
             self._make_swatch(colf, BOX_KEYS[c]).pack(side="left")
             bcol = ttk.Button(colf, text="Colour…", command=lambda k=BOX_KEYS[c]: self._pick_color(k))
             bcol.pack(side="left", padx=(6, 0))
             cbz = ttk.Combobox(af2, textvariable=self.v[BSIZE_KEYS[c]], values=list(BSIZES),
                                width=5, state="readonly")
-            cbz.grid(row=r, column=4, sticky="w", padx=8, pady=4)
+            cbz.grid(row=r, column=5, sticky="w", padx=8, pady=4)
             self.cb_shape.append(cbh)
             self.cb_boxstyle.append(cbs)
             self.btn_boxcolor.append(bcol)
@@ -2978,6 +2992,12 @@ class App(tk.Tk):
     def _shape_of(self, idx):
         return self.v[SHAPE_KEYS[min(idx, 3)]].get()
 
+    def _corner_of(self, idx):
+        try:
+            return max(ROUND_MIN, min(ROUND_MAX, int(self.v[ROUND_KEYS[min(idx, 3)]].get())))
+        except (tk.TclError, ValueError):
+            return DEFAULTS["round1"]
+
     def _border_px(self, idx, cw, ch, k=1.0):
         """Border thickness in pixels of camera idx: its own number, or automatic by the size.
         k scales a chosen size for a smaller picture (the preview)."""
@@ -3264,6 +3284,8 @@ class App(tk.Tk):
                 exists and not busy) else ["disabled"])
             self.cb_shape[i].state(["!disabled", "readonly"] if on else ["disabled"])
             self.cb_bsize[i].state(["!disabled", "readonly"] if on else ["disabled"])
+            self.sp_round[i].state(["!disabled"] if (on and self.v[SHAPE_KEYS[i]].get()
+                                                     == "Rounded rectangle") else ["disabled"])
             movable = on and ((lay == LAYOUT_PIP and self._pos_of(i) != "full")
                               or (lay == LAYOUT_BG and (i == 0 or exists)))
             for sc in self.sc_move[i]:
@@ -5120,7 +5142,8 @@ class App(tk.Tk):
                 colour = "#ffffff"
             chain, last = shape_masks(
                 i, shape, w, h, self._border_px(ids[i], w, h, k), fps, colour[1:],
-                alpha=0.4 if style == "Transparent" else 1.0, outline=style != "None")
+                alpha=0.4 if style == "Transparent" else 1.0, outline=style != "None",
+                corner=self._corner_of(ids[i]))
             fc += chain
             if inset:
                 fc.append(f"[{last}]null[c{i}]")
