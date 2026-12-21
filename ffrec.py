@@ -58,6 +58,8 @@ DEFAULTS = {
     "zoom_mode": ZOOM_CAMERA,   # falls back to digital when the camera has no zoom control
     "zoom_digital": 1.0,
     "zoom_hw": -1,
+    "hw_pan": 0,        # camera pan_absolute (raw camera units)
+    "hw_tilt": 0,       # camera tilt_absolute (raw camera units)
     "pan_x": 0.0,       # digital zoom pan: -1 = left edge, 0 = centre, 1 = right edge
     "pan_y": 0.0,       # -1 = top, 0 = centre, 1 = bottom
     "monitor": False,   # also record the system sound
@@ -307,6 +309,21 @@ def detect_hw_zoom(device):
     except Exception:
         return None
     m = re.search(r"zoom_absolute\s+\S+\s+\(int\)\s*:\s*min=(-?\d+)\s+max=(-?\d+)\s+"
+                  r"step=(\d+)\s+default=(-?\d+)", out)
+    if not m:
+        return None
+    lo, hi, step, dflt = (int(x) for x in m.groups())
+    return (lo, hi, max(1, step), dflt) if hi > lo else None
+
+
+def detect_hw_ctrl(device, name):
+    """(min, max, step, default) of a camera control such as pan_absolute, or None."""
+    try:
+        out = subprocess.run(["v4l2-ctl", "-d", device, "--list-ctrls"], capture_output=True,
+                             text=True, timeout=5).stdout
+    except Exception:
+        return None
+    m = re.search(rf"{name}\s+\S+\s+\(int\)\s*:\s*min=(-?\d+)\s+max=(-?\d+)\s+"
                   r"step=(\d+)\s+default=(-?\d+)", out)
     if not m:
         return None
@@ -686,6 +703,7 @@ class App(tk.Tk):
         self.lines = queue.Queue()
         self.modes = dict(DEFAULT_MODES)
         # zoom state
+        self.hw_pan = {"pan_x": None, "pan_y": None}  # camera pan/tilt ranges, when it has them
         self.hw_zoom = None          # (min, max, step, default) of the camera's zoom control
         self._zoom_busy = False
         self._hw_after = None
@@ -743,6 +761,8 @@ class App(tk.Tk):
             "zoom_mode": tk.StringVar(value=cfg["zoom_mode"]),
             "zoom_digital": tk.DoubleVar(value=cfg["zoom_digital"]),
             "zoom_hw": tk.IntVar(value=cfg["zoom_hw"]),
+            "hw_pan": tk.IntVar(value=cfg["hw_pan"]),
+            "hw_tilt": tk.IntVar(value=cfg["hw_tilt"]),
             "pan_x": tk.DoubleVar(value=cfg["pan_x"]),
             "pan_y": tk.DoubleVar(value=cfg["pan_y"]),
             "monitor": tk.BooleanVar(value=cfg["monitor"]),
@@ -956,6 +976,9 @@ class App(tk.Tk):
         self.lbl_zoom_hint = ttk.Label(zf, text="", foreground="gray",
                                        wraplength=PREVIEW_MAX[0] - 20, justify="left")
         self.lbl_zoom_hint.grid(row=4, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        self.lbl_pan_note = ttk.Label(zf, text="", foreground="#b45309",
+                                      wraplength=PREVIEW_MAX[0] - 20, justify="left")
+        self.lbl_pan_note.grid(row=5, column=0, columnspan=3, sticky="w", pady=(4, 0))
 
         pb = ttk.Frame(pf)
         pb.pack(fill="x", padx=10)
@@ -1185,8 +1208,27 @@ class App(tk.Tk):
     def _hw_mode(self):
         return self.v["zoom_mode"].get() == ZOOM_CAMERA and bool(self.hw_zoom)
 
+    HW_PAN_VAR = {"pan_x": "hw_pan", "pan_y": "hw_tilt"}
+    HW_PAN_CTRL = {"pan_x": "pan_absolute", "pan_y": "tilt_absolute"}
+
     def _on_pan(self, key, value):
         if self._zoom_busy:
+            return
+        if self._hw_mode():
+            rng = self.hw_pan.get(key)
+            if not rng:
+                return
+            step = rng[2]
+            raw = int(round(float(value) / step)) * step
+            raw = max(rng[0], min(rng[1], raw))
+            var = self.v[self.HW_PAN_VAR[key]]
+            if raw == var.get():
+                return
+            var.set(raw)
+            self._show_pan_labels()
+            if self._hw_after:
+                self.after_cancel(self._hw_after)
+            self._hw_after = self.after(80, self._apply_hw_zoom)
             return
         x = round(float(value), 2)
         if abs(x) < 0.04:
@@ -1199,12 +1241,29 @@ class App(tk.Tk):
 
     def _show_pan_labels(self):
         for key, _lb, _sc, lv in self.pan_widgets:
+            if self._hw_mode():
+                if self.hw_pan.get(key):
+                    lv.config(text=str(self.v[self.HW_PAN_VAR[key]].get()))
+                else:
+                    lv.config(text="n/a")
+                continue
             p = float(self.v[key].get())
             names = ("left", "right") if key == "pan_x" else ("top", "bottom")
             lv.config(text="centre" if abs(p) < 0.005 else f"{abs(p) * 100:.0f}% {names[0] if p < 0 else names[1]}")
 
     def _detect_zoom(self):
-        self.hw_zoom = detect_hw_zoom(self.cam_path())
+        dev = self.cam_path()
+        self.hw_zoom = detect_hw_zoom(dev)
+        self.hw_pan = {k: (detect_hw_ctrl(dev, c) if self.hw_zoom else None)
+                       for k, c in self.HW_PAN_CTRL.items()}
+        for k, rng in self.hw_pan.items():
+            var = self.v[self.HW_PAN_VAR[k]]
+            try:
+                cur = int(var.get())
+            except (tk.TclError, ValueError):
+                cur = 0
+            if rng:
+                var.set(cur if rng[0] <= cur <= rng[1] else rng[3])
         modes = [ZOOM_DIGITAL] + ([ZOOM_CAMERA] if self.hw_zoom else [])
         self.cb_zoom_mode["values"] = modes
         want = self._zoom_pref if self._zoom_pref in modes else ZOOM_DIGITAL
@@ -1232,11 +1291,15 @@ class App(tk.Tk):
                 self.zoom_scale.set(self.v["zoom_digital"].get())
             for key, lb, sc, lv in self.pan_widgets:
                 if self._hw_mode():
-                    for w in (lb, sc, lv):
-                        w.grid_remove()
+                    rng = self.hw_pan.get(key)
+                    if rng:
+                        sc.config(from_=rng[0], to=rng[1])
+                        sc.set(self.v[self.HW_PAN_VAR[key]].get())
+                    else:
+                        sc.config(from_=-1.0, to=1.0)
+                        sc.set(0.0)
                 else:
-                    for w in (lb, sc, lv):
-                        w.grid()
+                    sc.config(from_=-1.0, to=1.0)
                     sc.set(self.v[key].get())
         finally:
             self._zoom_busy = False
@@ -1256,12 +1319,24 @@ class App(tk.Tk):
         recording, testing = bool(self.proc), bool(self.test_proc)
         locked = testing or (recording and not self._hw_mode())
         self.zoom_scale.state(["disabled"] if locked else ["!disabled"])
-        pan_locked = testing or recording or self.digital_zoom() <= 1.0
-        for _key, _lb, sc, _lv in self.pan_widgets:
+        for key, _lb, sc, _lv in self.pan_widgets:
+            if self._hw_mode():
+                pan_locked = testing or not self.hw_pan.get(key)
+            else:
+                pan_locked = testing or recording or self.digital_zoom() <= 1.0
             sc.state(["disabled"] if pan_locked else ["!disabled"])
+        if self._hw_mode() and not (self.hw_pan["pan_x"] or self.hw_pan["pan_y"]):
+            self.lbl_pan_note.config(text="This camera does not offer pan/tilt controls, so "
+                                          "the pan sliders are disabled. Use Digital zoom to pan.")
+        elif self._hw_mode() and not (self.hw_pan["pan_x"] and self.hw_pan["pan_y"]):
+            self.lbl_pan_note.config(text="This camera offers only one of pan and tilt.")
+        else:
+            self.lbl_pan_note.config(text="")
         self.cb_zoom_mode.state(["disabled"] if (recording or testing) else ["!disabled"])
         if self._hw_mode():
-            hint = ("Camera zoom is done by the camera itself and can be changed live. The preview "
+            hint = ("Camera zoom (and pan/tilt, when the camera has them) is done by the camera "
+                    "itself and can be changed live. Pan and tilt only move the picture once "
+                    "zoomed in. The preview "
                     "uses the resolution you will record, because cameras zoom less (or not at "
                     "all) at high resolutions: 'Check zoom' tells you.")
         elif recording:
@@ -1307,8 +1382,7 @@ class App(tk.Tk):
             # Switching type starts from "no zoom": the camera goes back to its widest view
             # (even when the new type is digital) and the digital zoom and pan are cleared.
             if self.hw_zoom:
-                self.v["zoom_hw"].set(self.hw_zoom[3])
-                self._send_hw_zoom(self.hw_zoom[3])
+                self._send_hw(self._hw_defaults())
             self.v["zoom_digital"].set(1.0)
             self.v["pan_x"].set(0.0)
             self.v["pan_y"].set(0.0)
@@ -1319,13 +1393,12 @@ class App(tk.Tk):
 
     def _zoom_reset(self):
         if self._hw_mode():
-            self.v["zoom_hw"].set(self.hw_zoom[3])
+            self._send_hw(self._hw_defaults())  # widest view and centred pan/tilt
         else:
             self.v["zoom_digital"].set(1.0)
             self.v["pan_x"].set(0.0)
             self.v["pan_y"].set(0.0)
         self._sync_zoom_ui()
-        self._apply_hw_zoom()
         self._schedule_preview_restart()
 
     def _schedule_preview_restart(self):
@@ -1334,9 +1407,21 @@ class App(tk.Tk):
             self.after_cancel(self._restart_after)
         self._restart_after = self.after(400, self._restart_preview)
 
+    def _hw_defaults(self):
+        """Put the camera values back to 'no zoom, centred'; returns what must be sent."""
+        out = []
+        if self.hw_zoom:
+            self.v["zoom_hw"].set(self.hw_zoom[3])
+            out.append(("zoom_absolute", self.hw_zoom[3]))
+        for k, rng in self.hw_pan.items():
+            if rng:
+                self.v[self.HW_PAN_VAR[k]].set(rng[3])
+                out.append((self.HW_PAN_CTRL[k], rng[3]))
+        return out
+
     def _apply_hw_zoom(self):
-        """Set the camera's own zoom through V4L2; works while the camera is streaming.
-        Anything v4l2-ctl complains about is shown in the log."""
+        """Set the camera's own zoom (and pan/tilt) through V4L2; works while the camera is
+        streaming. Anything v4l2-ctl complains about is shown in the log."""
         self._hw_after = None
         if not self._hw_mode():
             return
@@ -1344,20 +1429,33 @@ class App(tk.Tk):
             val = int(self.v["zoom_hw"].get())
         except (tk.TclError, ValueError):
             return
-        self._send_hw_zoom(val)
+        ctrls = [("zoom_absolute", val)]
+        if val > self.hw_zoom[0]:  # pan and tilt do nothing at the widest view
+            for k, rng in self.hw_pan.items():
+                if rng:
+                    try:
+                        ctrls.append((self.HW_PAN_CTRL[k], int(self.v[self.HW_PAN_VAR[k]].get())))
+                    except (tk.TclError, ValueError):
+                        pass
+        self._send_hw(ctrls)
 
     def _send_hw_zoom(self, val):
+        self._send_hw([("zoom_absolute", val)])
+
+    def _send_hw(self, ctrls):
+        """Send camera controls one after the other (zoom first) in the background."""
         dev = self.cam_path()
 
         def run():
-            try:
-                r = subprocess.run(["v4l2-ctl", "-d", dev, "-c", f"zoom_absolute={val}"],
-                                   capture_output=True, text=True, timeout=5)
-                err = (r.stderr or "").strip()
-                if r.returncode != 0 or err:
-                    self.lines.put(f"Camera zoom: v4l2-ctl said: {err or 'exit code %s' % r.returncode}")
-            except Exception as e:
-                self.lines.put(f"Camera zoom: could not run v4l2-ctl ({e})")
+            for name, val in ctrls:
+                try:
+                    r = subprocess.run(["v4l2-ctl", "-d", dev, "-c", f"{name}={val}"],
+                                       capture_output=True, text=True, timeout=5)
+                    err = (r.stderr or "").strip()
+                    if r.returncode != 0 or err:
+                        self.lines.put(f"Camera {name}: v4l2-ctl said: {err or 'exit code %s' % r.returncode}")
+                except Exception as e:
+                    self.lines.put(f"Camera {name}: could not run v4l2-ctl ({e})")
         threading.Thread(target=run, daemon=True).start()
 
     def _prepare_camera(self):
