@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v25"
+APP_VERSION = "v27"
 
 import glob
 import json
@@ -80,8 +80,10 @@ DEFAULTS = {
     "audio_delay": 0,   # ms: positive delays the audio, negative delays the video
     "auto_sync": False, # measure the audio/video offset and fix it after recording
     "layout": "Side by side",  # how several cameras share the picture (or separate files)
-    "box_on": True,     # draw a box around each camera when several are joined
+    "box_s1": "Solid", "box_s2": "Solid", "box_s3": "Solid", "box_s4": "Solid",
     "box_c1": "#ffffff", "box_c2": "#ffffff", "box_c3": "#ffffff", "box_c4": "#ffffff",
+    "pos1": "full", "pos2": "br", "pos3": "bl", "pos4": "tr",   # picture-in-picture places
+    "camcfg": "{}",     # JSON: zoom, pan, flip, focus, image settings of cameras 2-4
     "xcams": "[]",      # JSON: the additional cameras [{"on": bool, "dev": label}]
     "xmics": "[]",      # JSON: the additional microphones [{"on": bool, "src": label, "gain": %}]
 }
@@ -92,6 +94,17 @@ LAYOUT_SIDE, LAYOUT_STACK, LAYOUT_GRID, LAYOUT_PIP, LAYOUT_SEP, LAYOUT_TRACKS = 
 LAYOUTS = [LAYOUT_SIDE, LAYOUT_STACK, LAYOUT_GRID, LAYOUT_PIP, LAYOUT_SEP, LAYOUT_TRACKS]
 SPLIT_LAYOUTS = (LAYOUT_SEP, LAYOUT_TRACKS)  # the cameras are not joined into one picture
 BOX_KEYS = ("box_c1", "box_c2", "box_c3", "box_c4")
+BOXS_KEYS = ("box_s1", "box_s2", "box_s3", "box_s4")
+BOX_STYLES = ("Solid", "Transparent", "None")
+POS_KEYS = ("pos1", "pos2", "pos3", "pos4")
+PIP_CELLS = ("tl", "tc", "tr", "ml", "mc", "mr", "bl", "bc", "br")  # the 3x3 places of an inset
+PIP_ALL = ("full",) + PIP_CELLS
+PIP_ORDER = ("br", "bl", "tr", "tl", "bc", "tc", "mr", "ml", "mc")  # preference for a free place
+AUTO = "Auto"
+PER_CAM_KEYS = ("zoom_mode", "zoom_digital", "zoom_hw", "hw_pan", "hw_tilt", "pan_x", "pan_y",
+                "flip_h", "flip_v", "autofocus", "focus", "image")
+HW_PAN_CTRL_ALL = {"pan_x": "pan_absolute", "pan_y": "tilt_absolute"}
+HW_FLIP_CTRL_ALL = {"flip_h": "horizontal_flip", "flip_v": "vertical_flip"}
 MAX_EXTRA_CAMS = 3
 MAX_EXTRA_MICS = 3
 
@@ -873,11 +886,13 @@ def _even(x):
     return max(2, int(x) // 2 * 2)
 
 
-def layout_cells(layout, W, H, n):
+def layout_cells(layout, W, H, n, positions=None):
     """(w, h) of the cell of each of the n pictures, inside a canvas of W x H."""
     if layout == LAYOUT_PIP:
         pw = _even(W / 4)
-        return [(_even(W), _even(H))] + [(pw, _even(pw * 9 / 16))] * (n - 1)
+        small = (pw, _even(pw * 9 / 16))
+        pos = positions or (["full"] + ["br"] * (n - 1))
+        return [(_even(W), _even(H)) if pos[i] == "full" else small for i in range(n)]
     if layout == LAYOUT_STACK:
         return [(_even(W), _even(H / n))] * n
     if layout == LAYOUT_GRID and n > 2:
@@ -885,18 +900,35 @@ def layout_cells(layout, W, H, n):
     return [(_even(W / n), _even(H))] * n  # side by side (and a grid of two)
 
 
-def layout_stack(layout, n, cells, W, H):
+def pip_xy(code, W, H, pw, ph, margin=20):
+    """Top-left corner of an inset of pw x ph at the 3x3 place `code` (tl, tc, tr, ml, ...)."""
+    row_c, col_c = code[0], code[1]
+    x = {"l": margin, "c": (int(W) - pw) // 2, "r": int(W) - pw - margin}[col_c]
+    y = {"t": margin, "m": (int(H) - ph) // 2, "b": int(H) - ph - margin}[row_c]
+    return x, y
+
+
+def layout_stack(layout, n, cells, W, H, positions=None, fps=30):
     """Filter text that joins the pictures [c0]..[c{n-1}] into [m0]."""
     ins = "".join(f"[c{i}]" for i in range(n))
     if n == 1:
         return "[c0]null[m0]"
     if layout == LAYOUT_PIP:
-        out, cur = [], "c0"
-        for k in range(1, n):
-            pw, ph = cells[k]
-            x, y = int(W) - pw - 20, int(H) - 20 - ph - (ph + 12) * (k - 1)
-            dst = "m0" if k == n - 1 else f"o{k}"
-            out.append(f"[{cur}][c{k}]overlay={x}:{y}[{dst}]")
+        pos = positions or (["full"] + ["br"] * (n - 1))
+        out = []
+        if "full" in pos:
+            base = pos.index("full")
+            cur = f"c{base}"
+            rest = [i for i in range(n) if i != base]
+        else:  # nobody fills the picture: the insets sit on black
+            out.append(f"color=c=black:s={_even(W)}x{_even(H)}:r={fps}[bg]")
+            cur, rest = "bg", list(range(n))
+        for j, i in enumerate(rest):
+            pw, ph = cells[i]
+            x, y = pip_xy(pos[i], W, H, pw, ph)
+            dst = "m0" if j == len(rest) - 1 else f"o{j}"
+            # the picture is as large as it is (its cell is only a virtual box): centre it there
+            out.append(f"[{cur}][c{i}]overlay={x}+({pw}-w)/2:{y}+({ph}-h)/2[{dst}]")
             cur = dst
         return ";".join(out)
     if layout == LAYOUT_STACK:
@@ -907,24 +939,44 @@ def layout_stack(layout, n, cells, W, H):
     return f"{ins}hstack=inputs={n}[m0]"
 
 
-def pick_mode_for(modes, cell, exact_res=None, fps=30):
-    """(size, fps) of a camera mode: the exact resolution when asked for and present, else the
-    smallest mode that still covers the cell, else the largest one."""
+def pick_mode_for(modes, cell, wanted=None, wanted_fps=None, fps=30, split=False):
+    """(size, fps) of a camera mode. `wanted` / `wanted_fps` are the user's own choice (anything
+    else, or 'Auto', lets the program choose): for a joined picture the smallest mode that is not
+    enlarged to fill its cell; for a separate recording a modest one (about 1280 wide), because several
+    cameras on one USB controller share its bandwidth."""
     if not modes:
         modes = DEFAULT_MODES
-    size = None
-    if exact_res and exact_res in modes:
-        size = exact_res
-    elif exact_res:
-        size = next(iter(modes))  # modes are sorted largest first
-    else:
+    size = wanted if wanted in modes else None
+    if size is None:
         best = None
         for sz in modes:
             mw, mh = (int(x) for x in sz.split("x"))
-            if mw >= cell[0] and mh >= cell[1] and (best is None or mw * mh < best[0]):
+            ok = (mw >= 1280) if split else (mw >= cell[0] or mh >= cell[1])  # no upscaling
+            if ok and (best is None or mw * mh < best[0]):
                 best = (mw * mh, sz)
         size = best[1] if best else next(iter(modes))
-    return size, min(modes[size], key=lambda f: abs(f - fps))
+    rates = modes[size]
+    try:
+        w = int(wanted_fps)
+        if w in rates:
+            return size, w
+    except (TypeError, ValueError):
+        pass
+    return size, min(rates, key=lambda f: abs(f - fps))
+
+
+def detect_caps(dev, screen=False):
+    """What a camera can do by itself: zoom, pan/tilt, flip, auto-focus and manual focus."""
+    if screen:
+        return {"hw_zoom": None, "hw_pan": {"pan_x": None, "pan_y": None},
+                "hw_flip": {"flip_h": False, "flip_v": False}, "hw_af": None, "hw_focus": None}
+    zoom = detect_hw_zoom(dev)
+    af, focus = detect_hw_focus(dev)
+    return {"hw_zoom": zoom,
+            "hw_pan": {k: (detect_hw_ctrl(dev, c) if zoom else None)
+                       for k, c in HW_PAN_CTRL_ALL.items()},
+            "hw_flip": {k: detect_hw_bool(dev, c) for k, c in HW_FLIP_CTRL_ALL.items()},
+            "hw_af": af, "hw_focus": focus}
 
 
 def rational_scale(s):
@@ -980,6 +1032,10 @@ def explain_error(text, hw):
                                      "no usable encoding", "hwupload", "low_power", "/dev/dri")),
          "The hardware encoder failed. Try switching off 'Low-power encoder' or hardware "
          "acceleration, and check the VAAPI device."),
+        ("no space left on device" in t and "video" in t,
+         "Not enough USB bandwidth for all cameras: cameras on the same USB controller share it. "
+         "Lower the resolution or FPS of the cameras (Video tab), or plug them into different "
+         "USB ports (ideally on different controllers; 'lsusb -t' shows which share one)."),
         ("device or resource busy" in t,
          "The camera is busy: another app (browser, Cheese, OBS…) is using it. "
          "Close it and try again."),
@@ -1199,6 +1255,41 @@ def apply_flat_theme(root):
     root.option_add("*TCombobox*Listbox.borderWidth", 0)
 
 
+class ScrollFrame(ttk.Frame):
+    """A frame with a vertical scrollbar: put the content in `.inner`."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.canvas = tk.Canvas(self, bg=BG, highlightthickness=0, bd=0)
+        self.vsb = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=self.vsb.set)
+        self.canvas.grid(row=0, column=0, sticky="nsew")
+        self.vsb.grid(row=0, column=1, sticky="ns")
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(0, weight=1)
+        self.inner = ttk.Frame(self.canvas)
+        self._win = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
+        self.inner.bind("<Configure>",
+                        lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
+        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self._win, width=e.width))
+        for w in (self, self.canvas, self.inner):
+            w.bind("<Enter>", self._grab_wheel)
+            w.bind("<Leave>", self._release_wheel)
+
+    def _grab_wheel(self, _e=None):
+        self.bind_all("<Button-4>", lambda e: self._wheel(-1))
+        self.bind_all("<Button-5>", lambda e: self._wheel(1))
+        self.bind_all("<MouseWheel>", lambda e: self._wheel(-1 if e.delta > 0 else 1))
+
+    def _release_wheel(self, _e=None):
+        for ev in ("<Button-4>", "<Button-5>", "<MouseWheel>"):
+            self.unbind_all(ev)
+
+    def _wheel(self, direction):
+        if self.inner.winfo_reqheight() > self.canvas.winfo_height():
+            self.canvas.yview_scroll(direction * 3, "units")
+
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -1317,11 +1408,31 @@ class App(tk.Tk):
             "audio_delay": tk.IntVar(value=cfg["audio_delay"]),
             "auto_sync": tk.BooleanVar(value=cfg["auto_sync"]),
             "layout": tk.StringVar(value=cfg["layout"] if cfg["layout"] in LAYOUTS else LAYOUTS[0]),
-            "box_on": tk.BooleanVar(value=cfg["box_on"]),
         }
         for k in BOX_KEYS:
             c = str(cfg[k])
             self.v[k] = tk.StringVar(value=c if re.fullmatch(r"#[0-9a-fA-F]{6}", c) else "#ffffff")
+        for k in BOXS_KEYS:
+            self.v[k] = tk.StringVar(value=cfg[k] if cfg[k] in BOX_STYLES else "Solid")
+        for k in POS_KEYS:
+            self.v[k] = tk.StringVar(value=cfg[k] if cfg[k] in PIP_ALL else DEFAULTS[k])
+        # settings of each camera (zoom, pan, flip, focus, image); the variables above always
+        # hold the camera selected under "Controls for", the others wait in self.cams
+        self.ctl = 0
+        self._caps_cache = {}
+        try:
+            saved_cams = json.loads(cfg["camcfg"]) if isinstance(cfg["camcfg"], str) else cfg["camcfg"]
+        except ValueError:
+            saved_cams = {}
+        if not isinstance(saved_cams, dict):
+            saved_cams = {}
+        self.cams = [{"cfg": {k: cfg[k] for k in PER_CAM_KEYS}}]
+        for i in range(1, 4):
+            base = {k: DEFAULTS[k] for k in PER_CAM_KEYS}
+            got = saved_cams.get(str(i))
+            if isinstance(got, dict):
+                base.update({k: got[k] for k in PER_CAM_KEYS if k in got})
+            self.cams.append({"cfg": base})
         self._zoom_pref = cfg["zoom_mode"]  # the zoom type the user wants, when the camera allows it
 
         # additional cameras and microphones (rows of the Video and Audio tabs)
@@ -1341,7 +1452,9 @@ class App(tk.Tk):
             if not dev or dev not in cams_only:
                 dev = cams_only[min(i + 1, len(cams_only) - 1)] if cams_only else ""
             self.xcam.append({"on": tk.BooleanVar(value=bool(d.get("on"))),
-                              "dev": tk.StringVar(value=dev)})
+                              "dev": tk.StringVar(value=dev),
+                              "res": tk.StringVar(value=str(d.get("res", AUTO))),
+                              "fps": tk.StringVar(value=str(d.get("fps", AUTO)))})
         for i in range(MAX_EXTRA_MICS):
             d = xm[i] if i < len(xm) and isinstance(xm[i], dict) else {}
             src = match_label(d.get("src", ""), self.mic_map, DEFAULT_MIC)
@@ -1353,14 +1466,18 @@ class App(tk.Tk):
                               "src": tk.StringVar(value=src),
                               "gain": tk.IntVar(value=max(0, min(200, gain)))})
 
+        self.report_callback_exception = self._callback_error
         self._build_ui()
         for var in self.v.values():
             var.trace_add("write", lambda *_: self._refresh_state())
         for row in self.xcam + self.xmic:
             for var in row.values():
                 var.trace_add("write", lambda *_: self._extras_changed())
-        for k in ("layout", "box_on") + BOX_KEYS:
+        for k in ("layout",) + BOX_KEYS + BOXS_KEYS + POS_KEYS:
             self.v[k].trace_add("write", lambda *_: self._extras_changed())
+        for i, row in enumerate(self.xcam):
+            row["dev"].trace_add("write", lambda *_, i=i: self._cam_device_changed(i))
+            row["res"].trace_add("write", lambda *_, i=i: self._fill_cam_modes(i, fps_only=True))
         self._detect_modes()
         self._detect_zoom()
         self._refresh_state()
@@ -1421,6 +1538,13 @@ class App(tk.Tk):
 
         side = ttk.LabelFrame(pt, text="Camera controls")
         side.grid(row=0, column=1, sticky="ns", padx=(12, 0))
+        ctlf = ttk.Frame(side)
+        ctlf.pack(fill="x", padx=10, pady=(8, 0))
+        ttk.Label(ctlf, text="Controls for").pack(side="left")
+        self.ctl_var = tk.StringVar(value=self._ctl_label(0))
+        self.cb_ctl = ttk.Combobox(ctlf, textvariable=self.ctl_var, state="readonly", width=26)
+        self.cb_ctl.pack(side="left", padx=(8, 0), fill="x", expand=True)
+        self.cb_ctl.bind("<<ComboboxSelected>>", lambda e: self._on_ctl_pick())
         zf = ttk.Frame(side)
         zf.pack(fill="both", expand=True, padx=10, pady=8)
         zf.columnconfigure(1, weight=1)
@@ -1491,7 +1615,11 @@ class App(tk.Tk):
         self.btn_reselect.pack(side="left")
 
         # ================= Video tab: source, additional cameras, and Encoding as a sub group
-        vt = tabs["video"]
+        tabs["video"].columnconfigure(0, weight=1)
+        tabs["video"].rowconfigure(0, weight=1)
+        sf_video = ScrollFrame(tabs["video"])
+        sf_video.grid(row=0, column=0, sticky="nsew")
+        vt = sf_video.inner
         vt.columnconfigure(0, weight=1)
         vf = ttk.LabelFrame(vt, text="Video source")
         vf.grid(row=0, column=0, sticky="ew", **pad)
@@ -1518,41 +1646,94 @@ class App(tk.Tk):
         self.cb_fps.grid(row=2, column=1, sticky="ew", **pad)
 
         # additional cameras
-        xf = ttk.LabelFrame(vt, text="Additional cameras")
+        xf = ttk.LabelFrame(vt, text="Cameras")
         xf.grid(row=1, column=0, sticky="ew", **pad)
-        xf.columnconfigure(1, weight=1)
-        ttk.Label(xf, text="Layout").grid(row=0, column=0, sticky="w", **pad)
-        self.cb_layout = ttk.Combobox(xf, textvariable=self.v["layout"], values=LAYOUTS,
+        xf.columnconfigure(0, weight=1)
+        top = ttk.Frame(xf)
+        top.grid(row=0, column=0, sticky="ew", **pad)
+        ttk.Label(top, text="Layout").pack(side="left")
+        self.cb_layout = ttk.Combobox(top, textvariable=self.v["layout"], values=LAYOUTS,
                                       width=30, state="readonly")
-        self.cb_layout.grid(row=0, column=1, sticky="w", **pad)
-        self.chk_box = ttk.Checkbutton(xf, text="Draw a box around each camera",
-                                       variable=self.v["box_on"])
-        self.chk_box.grid(row=1, column=0, columnspan=2, sticky="w", **pad)
-        ttk.Label(xf, text="Box colour", foreground=MUTED).grid(row=1, column=2, **pad)
-        ttk.Label(xf, text="Camera 1 (main)").grid(row=2, column=0, sticky="w", padx=(30, 8), pady=4)
-        self.lbl_main_cam = ttk.Label(xf, textvariable=self.v["device"], foreground=MUTED)
-        self.lbl_main_cam.grid(row=2, column=1, sticky="w", **pad)
+        self.cb_layout.pack(side="left", padx=(8, 0))
         self.swatches = []
-        sw = self._make_swatch(xf, "box_c1")
-        sw.grid(row=2, column=2, **pad)
-        self.xcam_chk, self.xcam_cb = [], []
-        for i, row in enumerate(self.xcam):
-            chk = ttk.Checkbutton(xf, text=f"Camera {i + 2}", variable=row["on"])
-            chk.grid(row=i + 3, column=0, sticky="w", **pad)
-            cb = ttk.Combobox(xf, textvariable=row["dev"], values=self._camera_labels(),
-                              state="readonly")
-            cb.grid(row=i + 3, column=1, sticky="ew", **pad)
-            self._make_swatch(xf, f"box_c{i + 2}").grid(row=i + 3, column=2, **pad)
-            self.xcam_chk.append(chk)
-            self.xcam_cb.append(cb)
+        self.xcam_chk, self.xcam_cb, self.xcam_res, self.xcam_fps = [], [], [], []
+        self.cb_boxstyle, self.btn_boxcolor = [], []
+        for c in range(4):
+            cfm = ttk.LabelFrame(xf, text="Camera 1 (main)" if c == 0 else f"Camera {c + 1}")
+            cfm.grid(row=1 + c, column=0, sticky="ew", padx=8, pady=4)
+            cfm.columnconfigure(1, weight=1)
+            if c == 0:
+                ttk.Label(cfm, textvariable=self.v["device"]).grid(
+                    row=0, column=0, columnspan=2, sticky="w", **pad)
+            else:
+                row = self.xcam[c - 1]
+                chk = ttk.Checkbutton(cfm, text="Use", variable=row["on"])
+                chk.grid(row=0, column=0, sticky="w", **pad)
+                cb = ttk.Combobox(cfm, textvariable=row["dev"], values=self._camera_labels(),
+                                  state="readonly")
+                cb.grid(row=0, column=1, sticky="ew", **pad)
+                self.xcam_chk.append(chk)
+                self.xcam_cb.append(cb)
+            line = ttk.Frame(cfm)
+            line.grid(row=1, column=0, columnspan=2, sticky="w", padx=8, pady=(0, 6))
+            if c > 0:
+                row = self.xcam[c - 1]
+                ttk.Label(line, text="Resolution").pack(side="left")
+                cbr = ttk.Combobox(line, textvariable=row["res"], values=[AUTO], width=11,
+                                   state="readonly",
+                                   postcommand=lambda i=c - 1: self._fill_cam_modes(i))
+                cbr.pack(side="left", padx=(6, 14))
+                ttk.Label(line, text="FPS").pack(side="left")
+                cbf = ttk.Combobox(line, textvariable=row["fps"], values=[AUTO], width=6,
+                                   state="readonly",
+                                   postcommand=lambda i=c - 1: self._fill_cam_modes(i, fps_only=True))
+                cbf.pack(side="left", padx=(6, 14))
+                self.xcam_res.append(cbr)
+                self.xcam_fps.append(cbf)
+            ttk.Label(line, text="Box").pack(side="left")
+            cbs = ttk.Combobox(line, textvariable=self.v[BOXS_KEYS[c]], values=list(BOX_STYLES),
+                               width=11, state="readonly")
+            cbs.pack(side="left", padx=(6, 8))
+            self._make_swatch(line, BOX_KEYS[c]).pack(side="left")
+            bcol = ttk.Button(line, text="Colour…", command=lambda k=BOX_KEYS[c]: self._pick_color(k))
+            bcol.pack(side="left", padx=(6, 0))
+            self.cb_boxstyle.append(cbs)
+            self.btn_boxcolor.append(bcol)
         self.lbl_multi_note = ttk.Label(
             xf, text="", foreground="gray", wraplength=700, justify="left")
-        self.lbl_multi_note.grid(row=MAX_EXTRA_CAMS + 3, column=0, columnspan=3, sticky="w", **pad)
+        self.lbl_multi_note.grid(row=5, column=0, sticky="w", **pad)
         xf.bind("<Configure>", lambda e: self.lbl_multi_note.config(wraplength=max(200, e.width - 30)))
+
+        # picture-in-picture: a place of its own for every camera
+        pf = ttk.LabelFrame(vt, text="Picture-in-picture places (layout \"Picture-in-picture\")")
+        pf.grid(row=2, column=0, sticky="ew", **pad)
+        self.pos_btns = {}
+        for c in range(4):
+            col = ttk.Frame(pf)
+            col.grid(row=0, column=c, padx=14, pady=8)
+            ttk.Label(col, text=f"Camera {c + 1}").pack()
+            grid = tk.Frame(col, bg=BG)
+            grid.pack(pady=(4, 4))
+            btns = {}
+            for r, rows in enumerate(("t", "m", "b")):
+                for k, colname in enumerate(("l", "c", "r")):
+                    code = rows + colname
+                    b = tk.Button(grid, width=2, height=1, relief="flat", bd=0, text="",
+                                  command=lambda i=c, q=code: self._set_pos(i, q))
+                    b.grid(row=r, column=k, padx=2, pady=2)
+                    btns[code] = b
+            full = tk.Button(col, text="Full picture", relief="flat", bd=0, padx=8, pady=2,
+                             command=lambda i=c: self._set_pos(i, "full"))
+            full.pack(fill="x")
+            btns["full"] = full
+            self.pos_btns[c] = btns
+        ttk.Label(pf, text="One camera can fill the picture; the others sit on it as small insets. "
+                           "Two cameras cannot share a place.", foreground="gray").grid(
+            row=1, column=0, columnspan=4, sticky="w", padx=8, pady=(0, 6))
 
         # Encoding (a sub group of the Video tab)
         ef = ttk.LabelFrame(vt, text="Encoding")
-        ef.grid(row=2, column=0, sticky="ew", **pad)
+        ef.grid(row=3, column=0, sticky="ew", **pad)
         ef.columnconfigure(1, weight=1)
 
         ttk.Checkbutton(ef, text="Hardware acceleration (VAAPI H.264)",
@@ -1747,6 +1928,15 @@ class App(tk.Tk):
         self.geometry(f"{w}x{h}")
 
     # ------------------------------------------------------------ helpers
+    def _callback_error(self, exc, val, tb):
+        import traceback
+        text = "".join(traceback.format_exception(exc, val, tb))
+        try:
+            self._log("Internal error (please report):\n" + text)
+        except Exception:
+            pass
+        sys.stderr.write(text)
+
     def _browse(self):
         d = filedialog.askdirectory(initialdir=self.v["folder"].get())
         if d:
@@ -1863,21 +2053,19 @@ class App(tk.Tk):
         return self._modes_cache[path]
 
     def _make_swatch(self, parent, key):
-        """A small coloured button that opens the colour chooser for one camera's box."""
-        btn = tk.Button(parent, width=4, relief="flat", bd=0, highlightthickness=1,
-                        highlightbackground=BORDER, cursor="hand2",
-                        command=lambda: self._pick_color(key))
-        self.swatches.append((key, btn))
+        """A coloured square that shows (and opens the chooser for) one camera's box colour."""
+        lab = tk.Label(parent, width=3, relief="solid", bd=1, cursor="hand2")
+        self.swatches.append((key, lab))
 
         def paint(*_):
-            c = self.v[key].get()
             try:
-                btn.config(bg=c, activebackground=c)
+                lab.config(bg=self.v[key].get())
             except tk.TclError:
                 pass
         self.v[key].trace_add("write", paint)
+        lab.bind("<Button-1>", lambda e: self._pick_color(key))
         paint()
-        return btn
+        return lab
 
     def _pick_color(self, key):
         from tkinter import colorchooser
@@ -1886,15 +2074,60 @@ class App(tk.Tk):
         if picked and re.fullmatch(r"#[0-9a-fA-F]{6}", picked):
             self.v[key].set(picked.lower())
 
-    def box_filter(self, index, cw, ch):
-        """drawbox for the picture of camera `index` (0 = main), or '' when boxes are off."""
-        if not self.v["box_on"].get():
+    def box_filter(self, idx, cw, ch):
+        """drawbox for the picture of camera number idx (0 = main); '' for 'None'."""
+        style = self.v[BOXS_KEYS[min(idx, 3)]].get()
+        if style == "None":
             return ""
-        c = self.v[BOX_KEYS[min(index, 3)]].get()
+        c = self.v[BOX_KEYS[min(idx, 3)]].get()
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", c):
             c = "#ffffff"
+        alpha = "@0.4" if style == "Transparent" else ""
         t = max(3, min(8, int(round(min(cw, ch) / 90))))
-        return f"drawbox=x=0:y=0:w=iw:h=ih:color=0x{c[1:]}:t={t}"
+        return f"drawbox=x=0:y=0:w=iw:h=ih:color=0x{c[1:]}{alpha}:t={t}"
+
+    # ---- picture-in-picture places: one 3x3 grid per camera, no two cameras on the same place
+    def _pos_of(self, idx):
+        return self.v[POS_KEYS[min(idx, 3)]].get()
+
+    def _fix_positions(self):
+        """Give every camera in use a place of its own (the first free one when it is taken)."""
+        if getattr(self, "_fixing_pos", False):
+            return
+        self._fixing_pos = True
+        try:
+            used = set()
+            for idx in self._ctl_ids():
+                code = self._pos_of(idx)
+                if code in used or code not in PIP_ALL:
+                    code = "full" if ("full" not in used and idx == 0) else next(
+                        (q for q in PIP_ORDER if q not in used), "br")
+                    self.v[POS_KEYS[idx]].set(code)
+                used.add(code)
+        finally:
+            self._fixing_pos = False
+
+    def _set_pos(self, idx, code):
+        taken = {self._pos_of(i) for i in self._ctl_ids() if i != idx}
+        if code in taken or idx not in self._ctl_ids():
+            return
+        self.v[POS_KEYS[idx]].set(code)
+
+    def _refresh_pos_buttons(self, enabled):
+        ids = self._ctl_ids()
+        for idx, btns in self.pos_btns.items():
+            mine = self._pos_of(idx)
+            others = {self._pos_of(i) for i in ids if i != idx}
+            active = enabled and (idx == 0 or bool(self.xcam[idx - 1]["on"].get()))
+            for code, b in btns.items():
+                if code == mine:
+                    b.config(bg=ACCENT, activebackground=ACCENT, fg="#ffffff",
+                             state="normal" if active else "disabled")
+                elif code in others or not active:
+                    b.config(bg=DISABLED_BG, activebackground=DISABLED_BG, fg=DISABLED_FG,
+                             state="disabled")
+                else:
+                    b.config(bg=BTN, activebackground=BTN_HOVER, fg=TEXT, state="normal")
 
     def _on_xgain(self, row, label, value):
         pct = int(round(float(value) / 5.0) * 5)
@@ -1902,14 +2135,64 @@ class App(tk.Tk):
             row["gain"].set(pct)
         label.config(text=f"{pct}%")
 
+    def _resolve_duplicates(self):
+        """One device cannot be two inputs. A ticked camera that is the same device as the main
+        one (or as another ticked camera) is switched to a free camera, or unticked when there
+        is none; this is said in the log instead of silently dropping the camera."""
+        if getattr(self, "_resolving", False):
+            return
+        self._resolving = True
+        try:
+            labels = self._camera_labels()
+            path_of = lambda lab: self.cam_map.get(lab, lab)
+            used = {self.cam_path()}
+            for i, row in enumerate(self.xcam):
+                if not row["on"].get():
+                    continue
+                if path_of(row["dev"].get()) in used:
+                    claimed = set(used) | {path_of(r["dev"].get()) for j, r in enumerate(self.xcam)
+                                           if r["on"].get() and j != i}
+                    free = next((l for l in labels if path_of(l) not in claimed), None)
+                    if free:
+                        row["dev"].set(free)
+                        self._log(f"Camera {i + 2} was the same device as another input; "
+                                  f"switched to {free}.")
+                    else:
+                        row["on"].set(False)
+                        self._log(f"Camera {i + 2} was the same device as another input and "
+                                  f"there is no other camera: switched off.")
+                        continue
+                used.add(path_of(row["dev"].get()))
+        finally:
+            self._resolving = False
+
     def _extras_changed(self):
+        self._resolve_duplicates()
         if (self.v["layout"].get() == LAYOUT_TRACKS and self.extra_cams()
                 and self.v["container"].get() != "mkv"):
             self.v["container"].set("mkv")  # several video tracks need Matroska
             self._log("Layout 'Separate video tracks' needs the mkv container: switched to mkv.")
+        self._fix_positions()
+        self._refresh_ctl_list()
         self._refresh_state()
         if self.preview_proc and not self.proc and not self.test_proc:
             self._schedule_preview_restart()
+
+    def _fill_cam_modes(self, i, fps_only=False):
+        """Fill the resolution and FPS lists of additional camera i from what it supports."""
+        row, cb_res, cb_fps = self.xcam[i], self.xcam_res[i], self.xcam_fps[i]
+        path = self._path_of(i + 1)
+        if not path:
+            return
+        modes = self._modes_for(path)
+        if not fps_only:
+            cb_res["values"] = [AUTO] + list(modes)
+            if row["res"].get() not in cb_res["values"]:
+                row["res"].set(AUTO)
+        rates = modes.get(row["res"].get())
+        cb_fps["values"] = [AUTO] + [str(f) for f in (rates or [])]
+        if row["fps"].get() not in cb_fps["values"]:
+            row["fps"].set(AUTO)
 
     def _detect_modes(self):
         if self.src_kind() != "camera":
@@ -1971,9 +2254,18 @@ class App(tk.Tk):
         lay = self.v["layout"].get()
         joined = any_cam and lay not in SPLIT_LAYOUTS
         self.cb_layout.state(["!disabled", "readonly"] if (any_cam and not busy) else ["disabled"])
-        self.chk_box.state(["!disabled"] if (joined and not busy) else ["disabled"])
-        for _k, btn in self.swatches:
-            btn.config(state="normal" if (joined and not busy) else "disabled")
+        for i in range(4):
+            on = joined and not busy and (i == 0 or bool(self.xcam[i - 1]["on"].get()))
+            self.cb_boxstyle[i].state(["!disabled", "readonly"] if on else ["disabled"])
+            self.btn_boxcolor[i].state(["!disabled"] if on else ["disabled"])
+        for i, row in enumerate(self.xcam):
+            on = bool(row["on"].get()) and not busy
+            self.xcam_res[i].state(["!disabled", "readonly"] if on else ["disabled"])
+            self.xcam_fps[i].state(["!disabled", "readonly"] if on else ["disabled"])
+        try:
+            self._refresh_pos_buttons(lay == LAYOUT_PIP and any_cam and not busy)
+        except tk.TclError:
+            pass
         tracks = any_cam and lay == LAYOUT_TRACKS
         self.cb_container.state(["disabled"] if (tracks or busy) else ["!disabled", "readonly"])
         self.lbl_container_note.config(
@@ -1989,12 +2281,15 @@ class App(tk.Tk):
                         "Video > Video Track. The preview shows the main camera.")
             else:
                 note = ("All cameras are joined into one picture of the selected resolution, each "
-                        "inside a box of the colour chosen above. Zoom, pan, flip and image "
-                        "controls apply to the main camera only.")
-            self.lbl_multi_note.config(text=note)
+                        "inside its own box (colour and style per camera). Zoom, pan, flip, focus "
+                        "and image settings are per camera: pick the camera under 'Controls for' "
+                        "on the Preview tab.")
+            self.lbl_multi_note.config(text=note + "  Cameras on the same USB controller share its "
+                                       "bandwidth: if one fails with 'No space left on device', "
+                                       "lower its resolution or FPS above or use another USB port.")
         else:
-            self.lbl_multi_note.config(text="Tick Camera 2, 3 or 4 to record more than one camera "
-                                            "at the same time.")
+            self.lbl_multi_note.config(text="Tick Use on Camera 2, 3 or 4 to record more than one "
+                                            "camera at the same time.")
         name = render_name(self.v["template"].get(), self.v["res"].get(),
                            self.v["fps"].get())
         self.lbl_preview.config(text=f"→ {name}.{self.v['container'].get()}")
@@ -2053,8 +2348,13 @@ class App(tk.Tk):
                     data[k] = var.get()
                 except tk.TclError:  # e.g. a spinbox left empty or non-numeric
                     data[k] = DEFAULTS[k] if DEFAULTS[k] != "" else ""
-            data["zoom_mode"] = self._zoom_pref  # save the wish, not a temporary fallback
-            data["xcams"] = json.dumps([{"on": bool(r["on"].get()), "dev": r["dev"].get()}
+            self._store_ctl()
+            for k in PER_CAM_KEYS:  # the main camera's settings (the variables may show another)
+                data[k] = self.cams[0]["cfg"][k]
+            data["camcfg"] = json.dumps({str(i): {k: self.cams[i]["cfg"][k] for k in PER_CAM_KEYS}
+                                         for i in range(1, 4)})
+            data["xcams"] = json.dumps([{"on": bool(r["on"].get()), "dev": r["dev"].get(),
+                                         "res": r["res"].get(), "fps": r["fps"].get()}
                                         for r in self.xcam])
             xm = []
             for r in self.xmic:
@@ -2094,6 +2394,7 @@ class App(tk.Tk):
         self.v["device"].set(match_label(cam, self.cam_map, self.cam_labels[0]))
         self._log("Cameras: " + ", ".join(self.cam_labels))
         self._modes_cache.clear()
+        self._caps_cache.clear()
         names = self._camera_labels()
         for row, cb in zip(self.xcam, self.xcam_cb):
             cb["values"] = names
@@ -2130,39 +2431,111 @@ class App(tk.Tk):
             self._log("Microphones: " + (", ".join(names) if names else "none found besides the default"))
 
     def _on_camera_change(self):
+        self._resolve_duplicates()
         self._detect_modes()
-        self._detect_zoom()
+        if self.ctl == 0:
+            self._detect_zoom()
+        self._refresh_ctl_list()
         self._restart_preview()
 
     # ------------------------------------------------------------------ zoom
-    def digital_zoom(self):
-        """Zoom factor applied by an ffmpeg crop filter (1.0 = none)."""
-        if self.v["zoom_mode"].get() == ZOOM_CAMERA and self.hw_zoom:
+    # Every camera has its own zoom, pan, flip, focus and image settings. The variables in self.v
+    # hold those of the camera chosen under "Controls for" (self.ctl); the others are kept in
+    # self.cams. The functions below read any camera's settings, whichever is selected.
+    def _path_of(self, i):
+        if i == 0:
+            return self.cam_path()
+        row = self.xcam[i - 1]
+        label = row["dev"].get()
+        return self.cam_map.get(label, label)
+
+    def _kind_of(self, i):
+        return self.src_kind() if i == 0 else "camera"
+
+    def _cfg(self, i):
+        """Control settings of camera i (a dict)."""
+        if i != self.ctl:
+            return self.cams[i]["cfg"]
+        out = {}
+        for k in PER_CAM_KEYS:
+            try:
+                out[k] = self.v[k].get()
+            except tk.TclError:
+                out[k] = DEFAULTS[k]
+        return out
+
+    def _caps(self, i):
+        """What camera i can do by itself (zoom, pan/tilt, flip, focus)."""
+        if i == self.ctl:
+            return {"hw_zoom": self.hw_zoom, "hw_pan": self.hw_pan, "hw_flip": self.hw_flip,
+                    "hw_af": self.hw_af, "hw_focus": self.hw_focus}
+        screen = self._kind_of(i) != "camera"
+        key = (self._path_of(i), screen)
+        if key not in self._caps_cache:
+            self._caps_cache[key] = detect_caps(key[0], screen)
+        return self._caps_cache[key]
+
+    def _store_ctl(self):
+        """Keep the live values of the selected camera in self.cams."""
+        c = self._cfg(self.ctl)
+        c["zoom_mode"] = self._zoom_pref
+        self.cams[self.ctl]["cfg"] = c
+
+    def _cam_hw(self, i):
+        return self._cfg(i)["zoom_mode"] == ZOOM_CAMERA and bool(self._caps(i)["hw_zoom"])
+
+    def _cam_dzoom(self, i):
+        """Zoom factor of the ffmpeg crop filter for camera i (1.0 = none)."""
+        if self._cam_hw(i):
             return 1.0
         try:
-            z = float(self.v["zoom_digital"].get())
-        except (tk.TclError, ValueError):
+            z = float(self._cfg(i)["zoom_digital"])
+        except (ValueError, TypeError):
             return 1.0
         return min(z, 8.0) if z > 1.0 else 1.0
 
-    def digital_pan(self):
-        """(x, y) pan of the digital zoom, each -1..1 (0 = centre)."""
+    def _cam_dpan(self, i):
+        c = self._cfg(i)
         out = []
         for k in ("pan_x", "pan_y"):
             try:
-                out.append(max(-1.0, min(1.0, float(self.v[k].get()))))
-            except (tk.TclError, ValueError):
+                out.append(max(-1.0, min(1.0, float(c[k]))))
+            except (ValueError, TypeError):
                 out.append(0.0)
         return tuple(out)
 
+    def _cam_crop(self, i):
+        px, py = self._cam_dpan(i)
+        return zoom_crop(self._cam_dzoom(i), px, py)
+
+    def _cam_flip(self, i):
+        """ffmpeg flips of camera i, only for the directions the camera cannot flip itself."""
+        c, caps = self._cfg(i), self._caps(i)
+        parts = []
+        if c["flip_h"] and not caps["hw_flip"]["flip_h"]:
+            parts.append("hflip")
+        if c["flip_v"] and not caps["hw_flip"]["flip_v"]:
+            parts.append("vflip")
+        return ",".join(parts)
+
+    def _cam_view(self, i):
+        """Flip first, then the digital zoom crop, so the pan sliders match what is shown."""
+        return ",".join(p for p in (self._cam_flip(i), self._cam_crop(i)) if p)
+
+    # the same, for the camera selected under "Controls for"
+    def digital_zoom(self):
+        return self._cam_dzoom(self.ctl)
+
+    def digital_pan(self):
+        return self._cam_dpan(self.ctl)
+
     def _crop_filter(self):
-        px, py = self.digital_pan()
-        return zoom_crop(self.digital_zoom(), px, py)
+        return self._cam_crop(self.ctl)
 
     def _hw_mode(self):
-        return self.v["zoom_mode"].get() == ZOOM_CAMERA and bool(self.hw_zoom)
+        return self._cam_hw(self.ctl)
 
-    HW_FLIP_CTRL = {"flip_h": "horizontal_flip", "flip_v": "vertical_flip"}
+    HW_FLIP_CTRL = HW_FLIP_CTRL_ALL
 
     def _flip_on(self, key):
         try:
@@ -2171,17 +2544,53 @@ class App(tk.Tk):
             return False
 
     def _flip_filter(self):
-        """ffmpeg flips, only for the directions the camera cannot flip by itself."""
-        parts = []
-        if self._flip_on("flip_h") and not self.hw_flip["flip_h"]:
-            parts.append("hflip")
-        if self._flip_on("flip_v") and not self.hw_flip["flip_v"]:
-            parts.append("vflip")
-        return ",".join(parts)
+        return self._cam_flip(self.ctl)
 
     def _view_filter(self):
-        """Flip first, then the digital zoom crop, so the pan sliders match what is shown."""
-        return ",".join(p for p in (self._flip_filter(), self._crop_filter()) if p)
+        return self._cam_view(self.ctl)
+
+    # ---- choosing the camera whose controls are shown
+    def _ctl_ids(self):
+        return [0] + [r + 1 for r in self.extra_cam_indices()]
+
+    def _ctl_label(self, i):
+        name = self.v["device"].get() if i == 0 else self.xcam[i - 1]["dev"].get()
+        return f"Camera {i + 1} – {name}"
+
+    def _refresh_ctl_list(self):
+        ids = self._ctl_ids()
+        self.cb_ctl["values"] = [self._ctl_label(i) for i in ids]
+        if self.ctl not in ids:
+            self._select_ctl(0)
+        self.ctl_var.set(self._ctl_label(self.ctl))
+        self.cb_ctl.state(["!disabled", "readonly"] if len(ids) > 1 else ["disabled"])
+
+    def _on_ctl_pick(self):
+        text = self.ctl_var.get()
+        for i in self._ctl_ids():
+            if self._ctl_label(i) == text:
+                self._select_ctl(i)
+                return
+
+    def _select_ctl(self, i):
+        if i == self.ctl:
+            return
+        self._store_ctl()
+        self.ctl = i
+        cfg = self.cams[i]["cfg"]
+        for k in PER_CAM_KEYS:
+            if k != "zoom_mode":
+                self.v[k].set(cfg[k])
+        self._zoom_pref = cfg["zoom_mode"]
+        self._detect_zoom()
+        self.ctl_var.set(self._ctl_label(i))
+
+    def _cam_device_changed(self, i):
+        """The device of an additional camera was changed."""
+        if self.ctl == i + 1:
+            self._detect_zoom()
+        self._fill_cam_modes(i)
+        self._refresh_ctl_list()
 
     def _apply_flip(self):
         """Tell the camera to flip, for the directions it can do itself (both on and off, so
@@ -2203,11 +2612,7 @@ class App(tk.Tk):
         d[name] = int(val)
         self.v["image"].set(json.dumps(d))
 
-    def _apply_image(self):
-        """Send the image settings the user has changed (nothing else is touched)."""
-        saved = self._img_saved()
-        if not saved:
-            return
+    def _image_ctrls(self, saved):
         ctrls = []
         wb_auto = next((n for n in WB_AUTO_NAMES if n in saved), None)
         if wb_auto:
@@ -2218,8 +2623,58 @@ class App(tk.Tk):
             if name == WB_TEMP and wb_auto and saved[wb_auto]:
                 continue  # automatic white balance is on: the temperature is not used
             ctrls.append((name, val))
+        return ctrls
+
+    def _apply_image(self):
+        """Send the image settings the user has changed (nothing else is touched)."""
+        saved = self._img_saved()
+        ctrls = self._image_ctrls(saved) if saved else []
         if ctrls:
             self._send_hw(ctrls)
+
+    def _apply_cam_hw(self, i):
+        """Send all camera-side settings (zoom, pan/tilt, flip, focus, image) of camera i."""
+        if self._kind_of(i) != "camera":
+            return
+        cfg, caps, dev = self._cfg(i), self._caps(i), self._path_of(i)
+        ctrls = []
+        z = caps["hw_zoom"]
+        if cfg["zoom_mode"] == ZOOM_CAMERA and z:
+            try:
+                val = int(cfg["zoom_hw"])
+            except (TypeError, ValueError):
+                val = z[3]
+            if not z[0] <= val <= z[1]:
+                val = z[3]
+            ctrls.append(("zoom_absolute", val))
+            if val > z[0]:
+                for k, rng in caps["hw_pan"].items():
+                    if rng:
+                        try:
+                            pv = int(cfg["hw_pan" if k == "pan_x" else "hw_tilt"])
+                        except (TypeError, ValueError):
+                            pv = rng[3]
+                        ctrls.append((HW_PAN_CTRL_ALL[k], pv if rng[0] <= pv <= rng[1] else rng[3]))
+        for k, ctl_name in HW_FLIP_CTRL_ALL.items():
+            if caps["hw_flip"][k]:
+                ctrls.append((ctl_name, int(bool(cfg[k]))))
+        if caps["hw_af"]:
+            ctrls.append((caps["hw_af"], int(bool(cfg["autofocus"]))))
+        if caps["hw_focus"] and not (caps["hw_af"] and cfg["autofocus"]):
+            lo, hi, _st, dflt = caps["hw_focus"]
+            try:
+                fv = int(cfg["focus"])
+            except (TypeError, ValueError):
+                fv = dflt
+            ctrls.append(("focus_absolute", fv if lo <= fv <= hi else dflt))
+        try:
+            saved = json.loads(cfg["image"] or "{}")
+        except (ValueError, TypeError):
+            saved = {}
+        if isinstance(saved, dict) and saved:
+            ctrls += self._image_ctrls(saved)
+        if ctrls:
+            self._send_hw_to(dev, ctrls)
 
     def _close_image_dialog(self):
         w, self.img_win = self.img_win, None
@@ -2233,7 +2688,7 @@ class App(tk.Tk):
         if self.img_win is not None:
             self.img_win.lift()
             return
-        dev = self.cam_path()
+        dev = self._path_of(self.ctl)
         ctrls = list_ctrls(dev)  # fresh: gives the camera's current values
         saved = self._img_saved()
         win = tk.Toplevel(self)
@@ -2450,13 +2905,12 @@ class App(tk.Tk):
             lv.config(text="centre" if abs(p) < 0.005 else f"{abs(p) * 100:.0f}% {names[0] if p < 0 else names[1]}")
 
     def _detect_zoom(self):
-        dev = self.cam_path()
-        scr = self.src_kind() != "camera"  # a screen has no camera controls
-        self.hw_zoom = None if scr else detect_hw_zoom(dev)
-        self.hw_pan = {k: (detect_hw_ctrl(dev, c) if self.hw_zoom else None)
-                       for k, c in self.HW_PAN_CTRL.items()}
-        self.hw_flip = {k: (False if scr else detect_hw_bool(dev, c)) for k, c in self.HW_FLIP_CTRL.items()}
-        self.hw_af, self.hw_focus = (None, None) if scr else detect_hw_focus(dev)
+        dev = self._path_of(self.ctl)
+        scr = self._kind_of(self.ctl) != "camera"  # a screen has no camera controls
+        caps = detect_caps(dev, scr)
+        self._caps_cache[(dev, scr)] = caps
+        self.hw_zoom, self.hw_pan, self.hw_flip = caps["hw_zoom"], caps["hw_pan"], caps["hw_flip"]
+        self.hw_af, self.hw_focus = caps["hw_af"], caps["hw_focus"]
         if self.img_win is not None:  # it belongs to the previous camera
             self._close_image_dialog()
         if self.hw_focus:
@@ -2582,7 +3036,7 @@ class App(tk.Tk):
         self.lbl_zoom_hint.config(text=hint)
         can_check = self._hw_mode() and not (recording or testing or self.zcheck)
         self.btn_zcheck.state(["!disabled"] if can_check else ["disabled"])
-        if self.src_kind() != "camera":
+        if self._kind_of(self.ctl) != "camera":
             self.lbl_pan_note.config(text="")
             self.lbl_focus_note.config(text="Not available for a screen.")
             self.lbl_zoom_hint.config(text=("Digital zoom crops the screen picture; use the pan "
@@ -2688,10 +3142,13 @@ class App(tk.Tk):
         self._send_hw([("zoom_absolute", val)])
 
     def _send_hw(self, ctrls):
-        """Send camera controls one after the other (zoom first) in the background."""
-        if self.src_kind() != "camera":
+        """Send controls to the camera selected under 'Controls for'."""
+        if self._kind_of(self.ctl) != "camera":
             return
-        dev = self.cam_path()
+        self._send_hw_to(self._path_of(self.ctl), ctrls)
+
+    def _send_hw_to(self, dev, ctrls):
+        """Send camera controls one after the other (zoom first) in the background."""
 
         def run():
             for name, val in ctrls:
@@ -2708,10 +3165,14 @@ class App(tk.Tk):
     def _prepare_camera(self):
         """Before the camera is opened. Many cameras forget their zoom whenever a stream
         starts, so _zoom_guard keeps re-applying it once the stream is running."""
-        self._apply_hw_zoom()
-        self._apply_flip()
-        self._apply_focus()
-        self._apply_image()
+        self._store_ctl()
+        for i, _path in self._active_cams():
+            self._apply_cam_hw(i)
+
+    def _active_cams(self):
+        """[(camera number, device path)] of the cameras a recording opens (screens excluded)."""
+        out = [(0, self.cam_path())] if self.src_kind() == "camera" else []
+        return out + [(r + 1, pth) for r, pth in zip(self.extra_cam_indices(), self.extra_cams())]
 
     ZOOM_RETRY_AT = (1.0, 3.0, 6.0)  # seconds after the camera is opened
 
@@ -2726,13 +3187,12 @@ class App(tk.Tk):
             self._zoom_sched = 0
         elif self._busy_since is None:
             self._busy_since = now
-        if (busy and self._hw_mode() and self._zoom_sched < len(self.ZOOM_RETRY_AT)
+        if (busy and self._zoom_sched < len(self.ZOOM_RETRY_AT)
                 and now - self._busy_since >= self.ZOOM_RETRY_AT[self._zoom_sched]):
             self._zoom_sched += 1
-            self._apply_hw_zoom()
-            self._apply_flip()
-            self._apply_focus()
-            self._apply_image()
+            self._store_ctl()
+            for i, _path in self._active_cams():
+                self._apply_cam_hw(i)
         self.after(200, self._zoom_guard)
 
     def check_zoom(self):
@@ -2747,7 +3207,12 @@ class App(tk.Tk):
         except (tk.TclError, ValueError):
             cur = lo
         target = cur if cur - lo >= (hi - lo) * 0.25 else lo + (hi - lo) // 2
-        dev, res, fps = self.cam_path(), self.v["res"].get(), self.v["fps"].get()
+        dev, res, fps = self._path_of(self.ctl), self.v["res"].get(), self.v["fps"].get()
+        if self.ctl > 0:
+            row = self.xcam[self.ctl - 1]
+            size, rate = pick_mode_for(self._modes_for(dev), (0, 0), wanted=row["res"].get(),
+                                       wanted_fps=row["fps"].get(), fps=int(fps or 30))
+            res, fps = size, str(rate)
         self.zcheck = {"done": False, "res": res}
         for b in (self.btn_start, self.btn_preview, self.btn_test):
             b.config(state="disabled")
@@ -3155,10 +3620,10 @@ class App(tk.Tk):
         """Filters of the main picture: flip, digital zoom (crop + scale) or a plain scale."""
         # digital zoom: crop the centre, then scale back to the chosen size (none at 1.0x)
         wh = self.screen_out() if kind != "camera" else res_wh(v["res"])
-        crop = self._crop_filter() if wh else ""
+        crop = self._cam_crop(0) if wh else ""
         # Crop the centre and scale back up to the chosen size on the CPU. (scale_vaapi would
         # do it on the GPU, but it needs video-processing support many drivers don't have.)
-        flip = self._flip_filter()
+        flip = self._cam_flip(0)
         scale_only = ""
         src_wh = tuple(self._feed_size) if kind == "wayland" else tuple(self.screen_geom()[:2])
         if kind != "camera" and not crop and wh and tuple(wh) != src_wh:
@@ -3173,30 +3638,44 @@ class App(tk.Tk):
                     ["-qp", str(v["quality"])])
         return ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(v["quality"])]
 
-    def _compose_graph(self, pre0, cells, layout, W, H, fps, n, all_fps=False):
-        """Filter chains [0:v]..[n-1:v] -> [m0]: every picture is scaled (keeping its shape) into
-        its cell, then the cells are joined by the layout."""
+    def _compose_graph(self, pres, cells, layout, W, H, fps, ids, positions, all_fps=False):
+        """Filter chains [0:v]..[n-1:v] -> [m0]: every picture gets its own flip/zoom (`pres`),
+        is scaled (keeping its shape) into its cell and boxed, then the cells are joined."""
+        n = len(ids)
         fc = []
         for i in range(n):
             parts = []
             if i > 0 or all_fps:
                 parts.append(f"fps={fps}")
-            if i == 0 and pre0:
-                parts.append(pre0)
+            if pres[i]:
+                parts.append(pres[i])
             cw, ch = cells[i]
-            box = self.box_filter(i, cw, ch) if n > 1 else ""
             parts += [f"scale={cw}:{ch}:force_original_aspect_ratio=decrease", "format=yuv420p"]
+            box = self.box_filter(ids[i], cw, ch) if n > 1 else ""
             if box:
                 parts.append(box)
-            parts += [f"pad={cw}:{ch}:(ow-iw)/2:(oh-ih)/2:black", "setsar=1"]
+            inset = layout == LAYOUT_PIP and n > 1 and positions[i] != "full"
+            if not inset:  # (an inset is overlaid centred in its cell instead: no black bars)
+                parts.append(f"pad={cw}:{ch}:(ow-iw)/2:(oh-ih)/2:black")
+            parts.append("setsar=1")
             fc.append(f"[{i}:v]" + ",".join(parts) + f"[c{i}]")
-        fc.append(layout_stack(layout, n, cells, W, H))
+        fc.append(layout_stack(layout, n, cells, W, H, positions, fps))
         return fc
+
+    def _extra_modes(self, ids, cams, cells, fps, split):
+        """(size, fps) each additional camera is recorded at: its own choice, or automatic."""
+        out = []
+        for k, path in enumerate(cams, start=1):
+            row = self.xcam[ids[k] - 1]
+            out.append(pick_mode_for(self._modes_for(path), cells[k], wanted=row["res"].get(),
+                                     wanted_fps=row["fps"].get(), fps=fps, split=split))
+        return out
 
     def _build_multi(self, v, out_path, preview, test):
         """Recording command with additional cameras and/or microphones."""
         kind = self.src_kind()
         cams = self.extra_cams()
+        ids = self._ctl_ids()  # camera numbers: 0 = main, then the additional ones in use
         layout = v["layout"]
         separate = layout in SPLIT_LAYOUTS and bool(cams)
         tracks = layout == LAYOUT_TRACKS and bool(cams)
@@ -3231,10 +3710,14 @@ class App(tk.Tk):
         wh = self.screen_out() if kind != "camera" else res_wh(v["res"])
         W, H = wh or (1920, 1080)
         n = 1 + len(cams)
-        cells = [(_even(W), _even(H))] * n if (separate or n == 1) else layout_cells(layout, W, H, n)
+        positions = [self._pos_of(i) for i in ids]
+        cells = [(_even(W), _even(H))] * n if (separate or n == 1) else layout_cells(
+            layout, W, H, n, positions)
+        modes = self._extra_modes(ids, cams, cells, fps, separate)
+        sizes = {}
         for k, path in enumerate(cams, start=1):
-            size, rate = pick_mode_for(self._modes_for(path), cells[k],
-                                       exact_res=v["res"] if separate else None, fps=fps)
+            size, rate = modes[k - 1]
+            sizes[k] = size
             cmd += (["-thread_queue_size", "1024"] + v_off + ["-f", "v4l2"] + ts_opts +
                     ["-input_format", "mjpeg", "-video_size", size, "-framerate", str(rate),
                      "-i", path])
@@ -3249,10 +3732,19 @@ class App(tk.Tk):
         if separate or n == 1:
             fc.append(f"[0:v]{zoom_vf or 'null'}[m0]")
         else:
-            fc += self._compose_graph(zoom_vf, cells, layout, W, H, fps, n)
+            pres = [zoom_vf] + [self._cam_view(ids[k]) for k in range(1, n)]
+            fc += self._compose_graph(pres, cells, layout, W, H, fps, ids, positions)
         if separate:
             for k in range(1, n):
-                fc.append(f"[{k}:v]fps={fps},format=yuv420p[m{k}]")
+                chain = [f"fps={fps}"]
+                view = self._cam_view(ids[k])
+                if view:
+                    chain.append(view)
+                    if self._cam_crop(ids[k]):  # the crop makes it smaller: scale back
+                        sw, sh = res_wh(sizes[k])
+                        chain.append(f"scale={sw}:{sh}")
+                chain.append("format=yuv420p")
+                fc.append(f"[{k}:v]{','.join(chain)}[m{k}]")
         main = "m0"
         if preview:
             pw, ph = self._preview_dims()
@@ -3288,7 +3780,7 @@ class App(tk.Tk):
         if tracks:  # one file, one video track per camera
             o = []
             for k in range(n):
-                o += ["-map", f"[{encoded[k]}]", f"-metadata:s:v:{k}", f"title=Camera {k + 1}"]
+                o += ["-map", f"[{encoded[k]}]", f"-metadata:s:v:{k}", f"title=Camera {ids[k] + 1}"]
             if any_audio:
                 o += ["-map", "[aout]", "-c:a", "aac", "-b:a", v["abitrate"]]
             else:
@@ -3308,7 +3800,7 @@ class App(tk.Tk):
             elif k == 0:
                 o.append(out_path)
             else:
-                extra = unique_path(f"{base_path}_cam{k + 1}{ext}")
+                extra = unique_path(f"{base_path}_cam{ids[k] + 1}{ext}")
                 self._out_extras.append(extra)
                 o.append(extra)
             cmd += o
@@ -3403,7 +3895,7 @@ class App(tk.Tk):
         frames travel through the pipe (a 4K desktop would otherwise move ~370 MB/s)."""
         cw, ch, x, y = self.screen_geom()
         if self.src_kind() == "wayland":
-            if want and self.digital_zoom() <= 1.0:
+            if want and self._cam_dzoom(0) <= 1.0:
                 cw, ch = want
             # GStreamer pads every row of an I420 frame to a multiple of 4 bytes, and the chroma
             # rows are half as wide: only a width divisible by 8 gives frames without padding.
@@ -3427,28 +3919,37 @@ class App(tk.Tk):
         v = self._values()
         layout = v["layout"]
         kind = self.src_kind()
-        pw, ph = self._preview_dims()
+        ids = self._ctl_ids()
         n = 1 + len(cams)
-        cells = layout_cells(layout, pw, ph, n)
+        positions = [self._pos_of(i) for i in ids]
+        pw, ph = self._preview_dims()
+        cells = layout_cells(layout, pw, ph, n, positions)
+        try:
+            fps = int(v["fps"])
+        except (TypeError, ValueError):
+            fps = 30
+        wh = self.screen_out() if kind != "camera" else res_wh(v["res"])
+        W, H = wh or (1920, 1080)
+        rec_cells = layout_cells(layout, W, H, n, positions)
+        rec_modes = self._extra_modes(ids, cams, rec_cells, fps, False)
         cmd = (["ffmpeg", "-hide_banner"] + ([] if kind == "wayland" else ["-nostdin"]) +
                ["-loglevel", "warning", "-fflags", "nobuffer"])
         if kind == "camera":
-            try:
-                fps = int(v["fps"])
-            except (TypeError, ValueError):
-                fps = 30
             mode_res, mode_fps = pick_preview_mode(self.modes, v["res"], fps)
-            if self._hw_mode():
+            if self._cam_hw(0):  # the camera's zoom depends on the mode: use the recorded one
                 mode_res, mode_fps = v["res"], fps
             cmd += ["-f", "v4l2", "-input_format", "mjpeg", "-video_size", mode_res,
                     "-framerate", str(mode_fps), "-i", self.cam_path()]
         else:
             cmd += self._video_input(PREVIEW_FPS, want=self._preview_dims())
         for k, path in enumerate(cams, start=1):
-            size, rate = pick_mode_for(self._modes_for(path), cells[k], fps=PREVIEW_FPS)
+            size, rate = rec_modes[k - 1]
+            if not self._cam_hw(ids[k]):
+                size, rate = pick_preview_mode(self._modes_for(path), size, rate)
             cmd += ["-f", "v4l2", "-input_format", "mjpeg", "-video_size", size,
                     "-framerate", str(rate), "-i", path]
-        fc = self._compose_graph(self._view_filter(), cells, layout, pw, ph, PREVIEW_FPS, n,
+        pres = [self._cam_view(ids[k]) for k in range(n)]
+        fc = self._compose_graph(pres, cells, layout, pw, ph, PREVIEW_FPS, ids, positions,
                                  all_fps=True)
         fc.append(f"[m0]scale={pw}:{ph},format=rgb24[vp]")
         return cmd + ["-filter_complex", ";".join(fc), "-map", "[vp]", "-f", "rawvideo", "pipe:1"]
@@ -3460,7 +3961,7 @@ class App(tk.Tk):
             return self._build_preview_multi(cams)
         if self.src_kind() != "camera":
             pw, ph = self._preview_dims()
-            pz = self._view_filter()
+            pz = self._cam_view(0)
             vf = f"fps={PREVIEW_FPS}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
             return (["ffmpeg", "-hide_banner"] + ([] if self.src_kind() == "wayland" else ["-nostdin"])
                     + ["-loglevel", "warning", "-fflags", "nobuffer"]
@@ -3472,13 +3973,13 @@ class App(tk.Tk):
             fps = 30
         res = self.v["res"].get()
         mode_res, mode_fps = pick_preview_mode(self.modes, res, fps)
-        if self._hw_mode():
+        if self._cam_hw(0):
             # The camera's own zoom is not the same amount in every camera mode (many cameras
             # limit or change it at higher resolutions). So with camera zoom the preview opens
             # the exact mode that will be recorded, and shows the zoom you will really get.
             mode_res, mode_fps = res, fps
         pw, ph = preview_size(res, self._box())
-        pz = self._view_filter()
+        pz = self._cam_view(0)
         vf = f"fps={PREVIEW_FPS}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
         return ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "warning",
                 "-fflags", "nobuffer", "-f", "v4l2", "-input_format", "mjpeg",
