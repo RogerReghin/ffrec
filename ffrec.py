@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v39"
+APP_VERSION = "v40"
 
 import glob
 import json
@@ -1652,6 +1652,8 @@ class App(tk.Tk):
         self._detect_modes()
         self._auto_box()
         self._detect_zoom()
+        self._refresh_ctl_list()  # the cameras of the saved settings, under "Controls for"
+        self._extras_changed()    # (also settles places, duplicates and the state of every control)
         self._refresh_state()
         self._log(f"Desktop session: {self.session}." + (
             " Wayland screens are captured through PipeWire (a permission dialog appears the "
@@ -2332,7 +2334,7 @@ class App(tk.Tk):
         if "0" in self.v["box_touched"].get().split(","):
             return
         want = "None" if self._kind_of(0) != "camera" else "Solid"
-        if self.v["box_s1"].get() != want:
+        if self.v["box_s1"].get() in ("Solid", "None") and self.v["box_s1"].get() != want:
             self.v["box_s1"].set(want)
 
     def _shape_of(self, idx):
