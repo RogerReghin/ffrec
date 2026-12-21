@@ -13,6 +13,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+import tempfile
 import threading
 import queue
 import time
@@ -60,6 +61,8 @@ DEFAULTS = {
     "monitor": False,   # also record the system sound
     "mic_gain": 100,    # percent
     "mon_gain": 100,    # percent
+    "audio_delay": 0,   # ms: positive delays the audio, negative delays the video
+    "auto_sync": False, # measure the audio/video offset and fix it after recording
 }
 
 
@@ -171,6 +174,78 @@ def _pactl_sources():
         if m and desc is None:
             desc = m.group(1).strip()
     return found
+
+
+APP_NOISE = re.compile(r"unable to decode APP fields")
+REPEAT_NOISE = re.compile(r"^\s*Last message repeated \d+ times?")
+
+
+def fix_sync(path, delta):
+    """Re-time a finished recording without re-encoding it. delta is how many seconds the audio
+    started after the video: positive delays the audio by that much, negative delays the video.
+    Returns (ok, message). The original is only replaced when the new file was written."""
+    base, ext = os.path.splitext(path)
+    tmp = base + ".syncfix" + ext
+    off = f"{abs(delta):.3f}"
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
+    if delta > 0:
+        cmd += ["-i", path, "-itsoffset", off, "-i", path]
+    else:
+        cmd += ["-itsoffset", off, "-i", path, "-i", path]
+    cmd += ["-map", "0:v:0", "-map", "1:a:0", "-c", "copy", tmp]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        if r.returncode != 0 or not os.path.exists(tmp) or os.path.getsize(tmp) == 0:
+            return False, "Sync fix failed, the original file was kept: " + (r.stderr.strip()[-200:] or "no details")
+        os.replace(tmp, path)
+    except Exception as e:
+        return False, f"Sync fix failed, the original file was kept: {e}"
+    finally:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
+    what = "audio delayed" if delta > 0 else "video delayed"
+    return True, f"Sync fixed without re-encoding ({what} by {abs(delta) * 1000:.0f} ms)."
+
+
+def compare_frames(a, b):
+    """Similarity of two pictures of the same size, 0..1 (SSIM), or None if it can't be measured."""
+    try:
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-i", a, "-i", b, "-lavfi", "ssim",
+                            "-f", "null", "-"], capture_output=True, text=True, timeout=30)
+    except Exception:
+        return None
+    m = re.search(r"All:([\d.]+)", r.stderr)
+    return float(m.group(1)) if m else None
+
+
+def grab_zoom_frame(device, res, fps, out_png, zoom_value, seconds=5):
+    """Capture from the camera for a few seconds with its hardware zoom set to zoom_value
+    (sent again once the stream runs, because cameras may reset it) and keep the last picture.
+    Returns (ffmpeg exit code, its error text)."""
+    ctl = ["v4l2-ctl", "-d", device, "-c", f"zoom_absolute={zoom_value}"]
+
+    def set_zoom():
+        try:
+            subprocess.run(ctl, capture_output=True, timeout=5)
+        except Exception:
+            pass
+
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "v4l2",
+           "-input_format", "mjpeg", "-video_size", res, "-framerate", str(fps), "-i", device,
+           "-vf", "fps=2,scale=320:-2", "-update", "1", "-t", str(seconds), out_png]
+    set_zoom()
+    p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.PIPE, text=True)
+    t0, again = time.time(), [0.4, 1.2, 2.5]
+    while p.poll() is None:
+        if again and time.time() - t0 >= again[0]:
+            again.pop(0)
+            set_zoom()
+        time.sleep(0.05)
+    return p.returncode, p.stderr.read()
 
 
 def default_monitor():
@@ -612,6 +687,11 @@ class App(tk.Tk):
         self._guard_running = False
         self._busy_since = None
         self._last_zoom_apply = 0.0
+        self._zoom_sched = 0
+        self.zcheck = None           # a running "Check zoom": dict, "done" is set when finished
+        self.fixing = None           # a running sync fix after recording
+        self._starts, self._cur_in = {}, None   # first-timestamp of each ffmpeg input (from its log)
+        self._noise_seen = self._noise_noted = False
         # live preview / camera test state
         self.frame_reader = None
         self._photo = None
@@ -660,6 +740,8 @@ class App(tk.Tk):
             "monitor": tk.BooleanVar(value=cfg["monitor"]),
             "mic_gain": tk.IntVar(value=cfg["mic_gain"]),
             "mon_gain": tk.IntVar(value=cfg["mon_gain"]),
+            "audio_delay": tk.IntVar(value=cfg["audio_delay"]),
+            "auto_sync": tk.BooleanVar(value=cfg["auto_sync"]),
         }
         self._zoom_pref = cfg["zoom_mode"]  # the zoom type the user wants, when the camera allows it
 
@@ -762,9 +844,18 @@ class App(tk.Tk):
         self.sc_mon.set(self.v["mon_gain"].get())
 
         ttk.Label(af, text="Quality (AAC bitrate)").grid(row=5, column=0, sticky="w", **pad)
-        self.cb_ab = ttk.Combobox(af, textvariable=self.v["abitrate"],
+        qf = ttk.Frame(af)
+        qf.grid(row=5, column=1, columnspan=2, sticky="w", **pad)
+        self.cb_ab = ttk.Combobox(qf, textvariable=self.v["abitrate"],
                                   values=AUDIO_BITRATES, width=8, state="readonly")
-        self.cb_ab.grid(row=5, column=1, sticky="w", **pad)
+        self.cb_ab.pack(side="left")
+        ttk.Label(qf, text="Audio delay (ms)").pack(side="left", padx=(18, 6))
+        self.sp_delay = ttk.Spinbox(qf, from_=-2000, to=2000, increment=10, width=6,
+                                    textvariable=self.v["audio_delay"])
+        self.sp_delay.pack(side="left")
+        self.chk_sync = ttk.Checkbutton(af, text="Auto-correct audio/video sync after recording",
+                                        variable=self.v["auto_sync"])
+        self.chk_sync.grid(row=6, column=0, columnspan=3, sticky="w", **pad)
 
         # Output
         of = ttk.LabelFrame(root, text="Output")
@@ -853,12 +944,18 @@ class App(tk.Tk):
         self.btn_preview.pack(side="left", padx=(0, 6))
         self.btn_test = ttk.Button(pb, text="✔ Test camera", command=self.test_camera)
         self.btn_test.pack(side="left")
+        self.btn_zcheck = ttk.Button(pb, text="⌕ Check zoom", command=self.check_zoom)
+        self.btn_zcheck.pack(side="left", padx=(6, 0))
         ttk.Checkbutton(pf, text="Show preview while recording", variable=self.v["rec_preview"]).pack(anchor="w", padx=10, pady=(10, 0))
         self.lbl_result = ttk.Label(pf, text="", wraplength=PREVIEW_MAX[0], justify="left")
         self.lbl_result.pack(anchor="w", fill="x", padx=10, pady=10)
 
+        lh = ttk.Frame(rc)
+        lh.pack(fill="x", pady=(8, 0))
+        ttk.Label(lh, text="Log", foreground=MUTED).pack(side="left")
+        ttk.Button(lh, text="Clear log", command=self.clear_log).pack(side="right")
         logf = ttk.Frame(rc)
-        logf.pack(fill="both", expand=True, pady=(8, 0))
+        logf.pack(fill="both", expand=True, pady=(4, 0))
         self.log = tk.Text(logf, height=10, width=56, state="disabled", wrap="word",
                            font=("monospace", 9), relief="flat", borderwidth=0,
                            padx=8, pady=6, bg=self.log_colors[0], fg=self.log_colors[1],
@@ -923,9 +1020,50 @@ class App(tk.Tk):
         self.chk_mon.state(["!disabled"] if free else ["disabled"])
         mon_on = free and bool(self.v["monitor"].get())
         self.sc_mon.state(["!disabled"] if mon_on else ["disabled"])
+        self.sp_delay.state(["!disabled"] if free else ["disabled"])
+        self.chk_sync.state(["!disabled"] if free else ["disabled"])
         name = render_name(self.v["template"].get(), self.v["res"].get(),
                            self.v["fps"].get())
         self.lbl_preview.config(text=f"→ {name}.{self.v['container'].get()}")
+
+    def clear_log(self):
+        """Empty the log window (works at any time, also while recording)."""
+        self.log.config(state="normal")
+        self.log.delete("1.0", "end")
+        self.log.config(state="disabled")
+
+    def _drain_lines(self):
+        try:
+            while True:
+                self.lines.get_nowait()
+        except queue.Empty:
+            pass
+
+    def _is_noise(self, line):
+        """Hide the harmless 'unable to decode APP fields' warnings that some cameras cause, and
+        the 'Last message repeated N times' line that follows them; say so once in the log."""
+        if APP_NOISE.search(line):
+            self._noise_seen = True
+            if not self._noise_noted:
+                self._noise_noted = True
+                self._log("Note: this camera sends MJPEG frames with extra data ffmpeg can't read "
+                          "('unable to decode APP fields'). It is harmless and hidden from this log.")
+            return True
+        if self._noise_seen and REPEAT_NOISE.match(line):
+            return True
+        self._noise_seen = False
+        return False
+
+    def _track_start(self, line):
+        """Remember the 'start:' time ffmpeg prints for each input (used for the sync check)."""
+        m = re.match(r"\s*Input #(\d+),", line)
+        if m:
+            self._cur_in = int(m.group(1))
+            return
+        m = re.search(r"Duration:.*start:\s*(-?[\d.]+)", line)
+        if m and self._cur_in is not None:
+            self._starts[self._cur_in] = float(m.group(1))
+            self._cur_in = None
 
     def _log(self, text):
         self.log.config(state="normal")
@@ -1060,7 +1198,8 @@ class App(tk.Tk):
         self.zoom_scale.state(["disabled"] if locked else ["!disabled"])
         self.cb_zoom_mode.state(["disabled"] if (recording or testing) else ["!disabled"])
         if self._hw_mode():
-            hint = "Camera zoom is done by the camera itself and can be changed live, even while recording."
+            hint = ("Camera zoom is done by the camera itself and can be changed live. Some "
+                    "cameras ignore it at high resolutions: 'Check zoom' tells you.")
         elif recording:
             hint = "Digital zoom is fixed while recording; it applies the next time you start."
         else:
@@ -1068,6 +1207,8 @@ class App(tk.Tk):
                     "starts. It is heavy at 4K, so check the speed with 'Test camera'."
                     + ("" if self.hw_zoom else " (This camera has no zoom control of its own.)"))
         self.lbl_zoom_hint.config(text=hint)
+        can_check = self._hw_mode() and not (recording or testing or self.zcheck)
+        self.btn_zcheck.state(["!disabled"] if can_check else ["disabled"])
         self._refresh_state()  # runs at the same moments (start/stop/test), so the audio
                                # controls lock and unlock together with the zoom
 
@@ -1114,7 +1255,8 @@ class App(tk.Tk):
         self._restart_after = self.after(400, self._restart_preview)
 
     def _apply_hw_zoom(self):
-        """Set the camera's own zoom through V4L2; works while the camera is streaming."""
+        """Set the camera's own zoom through V4L2; works while the camera is streaming.
+        Anything v4l2-ctl complains about is shown in the log."""
         self._hw_after = None
         if not self._hw_mode():
             return
@@ -1122,13 +1264,17 @@ class App(tk.Tk):
             val = int(self.v["zoom_hw"].get())
         except (tk.TclError, ValueError):
             return
-        cmd = ["v4l2-ctl", "-d", self.cam_path(), "-c", f"zoom_absolute={val}"]
+        dev = self.cam_path()
 
         def run():
             try:
-                subprocess.run(cmd, capture_output=True, timeout=5)
-            except Exception:
-                pass
+                r = subprocess.run(["v4l2-ctl", "-d", dev, "-c", f"zoom_absolute={val}"],
+                                   capture_output=True, text=True, timeout=5)
+                err = (r.stderr or "").strip()
+                if r.returncode != 0 or err:
+                    self.lines.put(f"Camera zoom: v4l2-ctl said: {err or 'exit code %s' % r.returncode}")
+            except Exception as e:
+                self.lines.put(f"Camera zoom: could not run v4l2-ctl ({e})")
         threading.Thread(target=run, daemon=True).start()
 
     def _prepare_camera(self):
@@ -1136,46 +1282,81 @@ class App(tk.Tk):
         starts, so _zoom_guard keeps re-applying it once the stream is running."""
         self._apply_hw_zoom()
 
-    def _zoom_guard(self):
-        """While the camera is in use, keep sending it the requested hardware zoom.
+    ZOOM_RETRY_AT = (1.0, 3.0, 6.0)  # seconds after the camera is opened
 
-        Many cameras reset their zoom when a stream starts, after ffmpeg has opened the camera.
-        The value can NOT be read back to check for that: the Linux UVC driver keeps a cached
-        copy of every control and keeps reporting the value we set even after the camera has
-        reset itself. So the zoom is simply sent again and again: every half second while the
-        camera is starting up (the first 12 s), then every 3 s. Sending the same value twice
-        changes nothing, so this is harmless once the zoom has taken effect."""
+    def _zoom_guard(self):
+        """Some cameras reset their zoom when a stream starts. So the zoom is sent again a few
+        times shortly after the camera is opened, spaced out. (Sending it continuously could keep
+        restarting the camera's own zoom movement, so it is not done.)"""
         busy = bool(self.proc or self.preview_proc or self.test_proc)
         now = time.time()
         if not busy:
             self._busy_since = None
-            self._last_zoom_apply = 0.0
+            self._zoom_sched = 0
         elif self._busy_since is None:
             self._busy_since = now
-        if busy and self._hw_mode() and not self._guard_running:
-            interval = 0.5 if now - self._busy_since < 12 else 3.0
-            if now - self._last_zoom_apply >= interval:
-                try:
-                    want = int(self.v["zoom_hw"].get())
-                except (tk.TclError, ValueError):
-                    want = None
-                if want is not None:
-                    if self._last_zoom_apply == 0.0:
-                        self._log(f"Camera zoom {want}: re-applied while the camera is in use")
-                    self._last_zoom_apply = now
-                    self._guard_running = True
-                    threading.Thread(target=self._guard_worker, args=(self.cam_path(), want),
-                                     daemon=True).start()
+        if (busy and self._hw_mode() and self._zoom_sched < len(self.ZOOM_RETRY_AT)
+                and now - self._busy_since >= self.ZOOM_RETRY_AT[self._zoom_sched]):
+            self._zoom_sched += 1
+            self._apply_hw_zoom()
         self.after(200, self._zoom_guard)
 
-    def _guard_worker(self, dev, want):
+    def check_zoom(self):
+        """Find out whether the camera really applies hardware zoom at the selected resolution:
+        take a picture at the widest zoom and one zoomed in, and compare them."""
+        if (not self._hw_mode()) or self.proc or self.test_proc or self.zcheck:
+            return
+        self._stop_preview()
+        lo, hi, _step, _dflt = self.hw_zoom
         try:
-            subprocess.run(["v4l2-ctl", "-d", dev, "-c", f"zoom_absolute={want}"],
-                           capture_output=True, timeout=3)
-        except Exception:
-            pass
+            cur = int(self.v["zoom_hw"].get())
+        except (tk.TclError, ValueError):
+            cur = lo
+        target = cur if cur - lo >= (hi - lo) * 0.25 else lo + (hi - lo) // 2
+        dev, res, fps = self.cam_path(), self.v["res"].get(), self.v["fps"].get()
+        self.zcheck = {"done": False, "res": res}
+        for b in (self.btn_start, self.btn_preview, self.btn_test):
+            b.config(state="disabled")
+        self._show_placeholder("Checking zoom…")
+        self._set_result("info", f"Checking hardware zoom at {res} (about 15 seconds)…")
+        self._refresh_zoom_state()
+        threading.Thread(target=self._zoom_check_worker,
+                         args=(self.zcheck, dev, res, fps, lo, target, cur), daemon=True).start()
+
+    def _zoom_check_worker(self, job, dev, res, fps, lo, target, restore):
+        level, msg = "error", "Zoom check failed."
+        tmp = tempfile.mkdtemp(prefix="ffrec_zoom_")
+        try:
+            wide, near = os.path.join(tmp, "wide.png"), os.path.join(tmp, "zoomed.png")
+            rc, err = grab_zoom_frame(dev, res, fps, wide, lo)
+            if rc == 0:
+                rc, err = grab_zoom_frame(dev, res, fps, near, target)
+            if rc != 0 or not (os.path.exists(wide) and os.path.exists(near)):
+                level, msg = "error", "✖ " + explain_error(err, False)
+            else:
+                sim = compare_frames(wide, near)
+                if sim is None:
+                    level, msg = "error", "✖ The two pictures could not be compared."
+                elif sim >= 0.97:
+                    level = "warn"
+                    msg = (f"⚠ The camera ignored hardware zoom at {res}: the picture did not "
+                           f"change (similarity {sim:.2f}). Many cameras disable zoom at 4K. Try "
+                           "a lower resolution, or use Digital zoom. (If the camera was looking "
+                           "at a plain wall, point it at something with detail and check again.)")
+                else:
+                    level = "ok"
+                    msg = (f"✔ Hardware zoom works at {res}: the picture changes with the zoom "
+                           f"(similarity {sim:.2f}).")
+        except Exception as e:
+            level, msg = "error", f"✖ Zoom check failed: {e}"
         finally:
-            self._guard_running = False
+            shutil.rmtree(tmp, ignore_errors=True)
+            try:  # put the camera back to the zoom the user had chosen
+                subprocess.run(["v4l2-ctl", "-d", dev, "-c", f"zoom_absolute={restore}"],
+                               capture_output=True, timeout=5)
+            except Exception:
+                pass
+        job.update(level=level, msg=msg, done=True)
 
     # ----------------------------------------------- live preview and test
     def _show_placeholder(self, text):
@@ -1332,7 +1513,27 @@ class App(tk.Tk):
         self.btn_start.config(state="normal")
 
     def _check_aux(self):
-        """Called every 200 ms: notice when the preview or the test process has ended."""
+        """Called every 200 ms: notice when the preview or the test process has ended, and
+        when a zoom check or a sync fix running in the background has finished."""
+        z = self.zcheck
+        if z and z.get("done"):
+            self.zcheck = None
+            self._set_result(z["level"], z["msg"])
+            self._log("Zoom check: " + z["msg"])
+            self._show_placeholder("Preview off")
+            for b in (self.btn_start, self.btn_preview, self.btn_test):
+                b.config(state="normal")
+            self._refresh_zoom_state()
+        f = self.fixing
+        if f and f.get("done"):
+            self.fixing = None
+            self._log(f["msg"])
+            self.btn_start.config(state="normal")
+            self.lbl_status.config(text="Idle")
+            self._set_open_enabled(True)
+            if f["ok"]:
+                self.lbl_saved.config(text="Saved: " + shorten(os.path.basename(f["path"]), 55)
+                                      + f"  (sync {f['delta'] * 1000:+.0f} ms)")
         p = self.preview_proc
         if p and p.poll() is not None:  # preview died by itself, usually an error
             self.preview_err_thread.join(timeout=0.5)
@@ -1359,18 +1560,31 @@ class App(tk.Tk):
     def build_command(self, out_path, preview=False, test=False):
         """Recording command. preview=True adds a second, tiny raw-video output on stdout for the
         live view; test=True runs TEST_SECONDS and discards the output (with a mic level check)."""
-        v = {k: var.get() for k, var in self.v.items()}
+        v = {}
+        for k, var in self.v.items():
+            try:
+                v[k] = var.get()
+            except tk.TclError:  # a spinbox left empty or non-numeric
+                v[k] = DEFAULTS[k]
         cmd = ["ffmpeg", "-hide_banner", "-nostdin"]
         if v["hw"]:
             cmd += ["-vaapi_device", v["vaapi_device"]]
-        cmd += ["-thread_queue_size", "1024", "-f", "v4l2", "-input_format", "mjpeg",
-                "-video_size", v["res"], "-framerate", str(v["fps"]),
-                "-i", self.cam_path()]
+        # manual audio/video offset: positive delays the audio, negative delays the video
+        delay = max(-5000, min(5000, int(v["audio_delay"]))) / 1000.0
+        v_off = ["-itsoffset", f"{-delay:.3f}"] if delay < 0 else []
+        a_off = ["-itsoffset", f"{delay:.3f}"] if delay > 0 else []
+        # absolute camera timestamps make the camera's start time comparable with the audio's
+        ts_opts = ["-ts", "mono2abs"] if (v["audio"] and v["auto_sync"]) else []
+        cmd += (["-thread_queue_size", "1024"] + v_off + ["-f", "v4l2"] + ts_opts +
+                ["-input_format", "mjpeg", "-video_size", v["res"], "-framerate", str(v["fps"]),
+                 "-i", self.cam_path()])
         mix = bool(v["audio"] and v["monitor"])
         if v["audio"]:
-            cmd += ["-thread_queue_size", "1024", "-f", "pulse", "-i", self.mic_source()]
+            cmd += (["-thread_queue_size", "1024"] + a_off +
+                    ["-f", "pulse", "-i", self.mic_source()])
             if mix:  # the system sound: the monitor of the default output
-                cmd += ["-thread_queue_size", "1024", "-f", "pulse", "-i", default_monitor()]
+                cmd += (["-thread_queue_size", "1024"] + a_off +
+                        ["-f", "pulse", "-i", default_monitor()])
             g_mic = max(0, min(200, int(v["mic_gain"]))) / 100
             g_mon = max(0, min(200, int(v["mon_gain"]))) / 100
             tail = "aresample=async=1:first_pts=0"
@@ -1440,7 +1654,7 @@ class App(tk.Tk):
 
     # ---------------------------------------------------------- recording
     def start(self):
-        if self.proc or self.test_proc:
+        if self.proc or self.test_proc or self.zcheck or self.fixing:
             return
         if not shutil.which("ffmpeg"):
             messagebox.showerror("ffmpeg not found", "Install it with: sudo apt install ffmpeg")
@@ -1466,6 +1680,10 @@ class App(tk.Tk):
         self._save_config()
         self._stop_preview()  # release the camera before recording
         self._prepare_camera()
+        self._drain_lines()
+        self.clear_log()  # every recording starts with a fresh log
+        self._starts, self._cur_in = {}, None
+        self._noise_seen = self._noise_noted = False
         self._log("$ " + " ".join(shlex.quote(c) for c in cmd))
 
         try:
@@ -1584,7 +1802,10 @@ class App(tk.Tk):
                 line = self.lines.get_nowait()
                 if "time=" in line and "speed=" in line:
                     last_stat = line
+                elif self._is_noise(line):
+                    continue
                 else:
+                    self._track_start(line)
                     self._log(line)
         except queue.Empty:
             pass
@@ -1631,6 +1852,34 @@ class App(tk.Tk):
         self._refresh_zoom_state()
         self.cb_res.state(["!disabled", "readonly"])
         self.cb_fps.state(["!disabled", "readonly"])
+        if ok:
+            self._maybe_fix_sync()
+
+    def _maybe_fix_sync(self):
+        """Compare when ffmpeg got the first picture and the first sound. This is logged, and
+        corrected afterwards (without re-encoding) when the auto-correct switch is on."""
+        if not (self.v["audio"].get() and self.v["auto_sync"].get()):
+            return
+        v0, a0 = self._starts.get(0), self._starts.get(1)
+        if v0 is None or a0 is None:
+            self._log("Sync check: ffmpeg did not report the start time of the inputs.")
+            return
+        delta = a0 - v0
+        if abs(delta) > 10:
+            self._log("Sync check skipped: the camera and audio clocks cannot be compared here.")
+            return
+        self._log(f"Sync check: the audio started {delta * 1000:+.0f} ms after the video.")
+        if abs(delta) < 0.02:
+            return
+        self.fixing = {"done": False, "path": self.out_path, "delta": delta}
+        self.btn_start.config(state="disabled")
+        self._set_open_enabled(False)
+        self.lbl_status.config(text="Fixing audio/video sync…")
+        threading.Thread(target=self._fix_worker, args=(self.fixing,), daemon=True).start()
+
+    def _fix_worker(self, job):
+        ok, msg = fix_sync(job["path"], job["delta"])
+        job.update(ok=ok, msg=msg, done=True)
 
     def _on_close(self):
         if self.proc and self.proc.poll() is None:
