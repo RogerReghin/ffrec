@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v34"
+APP_VERSION = "v35"
 
 import glob
 import json
@@ -29,22 +29,30 @@ from tkinter import filedialog, messagebox, ttk
 import tkinter.font as tkfont
 
 CONFIG_FILE = os.path.expanduser("~/.config/ffrec.json")   # the single settings file of v31 and older
-PROFILES_FILE = os.path.expanduser("~/.config/ffrec/profiles.json")
-DEFAULT_PROFILE = "Default"
+PRESETS_FILE = os.path.expanduser("~/.config/ffrec/presets.json")
+DEFAULT_PRESET = "Default"
+
+
+OLD_PROFILES_FILE = os.path.expanduser("~/.config/ffrec/profiles.json")  # v32 - v34 called them profiles
+
+
+def _read_presets(path, key):
+    try:
+        with open(path) as f:
+            data = json.load(f)
+        presets = data[key]
+        if isinstance(presets, dict) and presets and all(isinstance(x, dict) for x in presets.values()):
+            return {"current": str(data.get("current", "")), "presets": dict(presets)}
+    except Exception:
+        pass
+    return None
 
 
 def load_store():
-    """{'current': name, 'profiles': {name: settings dict}}. The first time, the settings of the
-    older single file become the 'Default' profile."""
-    store = None
-    try:
-        with open(PROFILES_FILE) as f:
-            data = json.load(f)
-        profs = data["profiles"]
-        if isinstance(profs, dict) and all(isinstance(x, dict) for x in profs.values()):
-            store = {"current": str(data.get("current", DEFAULT_PROFILE)), "profiles": dict(profs)}
-    except Exception:
-        store = None
+    """{'current': name, 'presets': {name: settings dict}}. There is always at least one preset.
+    The first time, the presets of v32-v34 (called profiles) or the older single settings file
+    become the presets."""
+    store = _read_presets(PRESETS_FILE, "presets") or _read_presets(OLD_PROFILES_FILE, "profiles")
     if store is None:
         old = {}
         try:
@@ -52,28 +60,28 @@ def load_store():
                 old = json.load(f)
         except Exception:
             pass
-        store = {"current": DEFAULT_PROFILE, "profiles": {DEFAULT_PROFILE: old if isinstance(old, dict) else {}}}
-    store["profiles"].setdefault(DEFAULT_PROFILE, {})
-    if store["current"] not in store["profiles"]:
-        store["current"] = DEFAULT_PROFILE
+        store = {"current": DEFAULT_PRESET,
+                 "presets": {DEFAULT_PRESET: old if isinstance(old, dict) else {}}}
+    if store["current"] not in store["presets"]:
+        store["current"] = sorted_presets(store)[0]
     return store
 
 
 def save_store(store):
-    os.makedirs(os.path.dirname(PROFILES_FILE), exist_ok=True)
-    tmp = PROFILES_FILE + ".tmp"
+    os.makedirs(os.path.dirname(PRESETS_FILE), exist_ok=True)
+    tmp = PRESETS_FILE + ".tmp"
     with open(tmp, "w") as f:
         json.dump(store, f, indent=2)
-    os.replace(tmp, PROFILES_FILE)
+    os.replace(tmp, PRESETS_FILE)
 
 
-def sorted_profiles(store):
-    return sorted(store["profiles"], key=lambda n: (n.casefold(), n))
+def sorted_presets(store):
+    return sorted(store["presets"], key=lambda n: (n.casefold(), n))
 
 
-def unique_profile_name(store, base):
+def unique_preset_name(store, base):
     """base, or base followed by 2, 3, ... when that name is taken (compared without case)."""
-    taken = {n.casefold() for n in store["profiles"]}
+    taken = {n.casefold() for n in store["presets"]}
     if base.casefold() not in taken:
         return base
     k = 2
@@ -1449,8 +1457,8 @@ class App(tk.Tk):
 
         cfg = dict(DEFAULTS)
         self.store = load_store()
-        self.profile = self.store["current"]
-        cfg.update(self.store["profiles"][self.profile])
+        self.preset = self.store["current"]
+        cfg.update(self.store["presets"][self.preset])
         try:
             save_store(self.store)  # (the first run turns the old settings file into 'Default')
         except OSError:
@@ -1605,20 +1613,20 @@ class App(tk.Tk):
         self.columnconfigure(0, weight=1)
         self.rowconfigure(1, weight=1)
 
-        # ---- the profile in use, always visible at the top
+        # ---- the preset in use, always visible at the top
         hdr = ttk.Frame(self, style="Status.TFrame", padding=(14, 7))  # same colour as the status bar
         hdr.grid(row=0, column=0, sticky="ew")
-        self.lbl_profile = ttk.Label(hdr, text="", style="Status.TLabel", font=self._bold_font)
-        self.lbl_profile.pack(side="left")
+        self.lbl_preset = ttk.Label(hdr, text="", style="Status.TLabel", font=self._bold_font)
+        self.lbl_preset.pack(side="left")
         ttk.Separator(self, orient="horizontal").grid(row=0, column=0, sticky="sew")
-        self._show_profile_name()
+        self._show_preset_name()
 
-        # ---- tabs: Preview (main), Video (with Encoding), Audio, Output, Profiles, Log
+        # ---- tabs: Preview (main), Video (with Encoding), Audio, Output, Presets, Log
         self.nb = ttk.Notebook(self)
         self.nb.grid(row=1, column=0, sticky="nsew", padx=10, pady=(6, 0))
         tabs = {}
         for key, title in (("preview", "Preview"), ("video", "Video"), ("audio", "Audio"),
-                           ("output", "Output"), ("profiles", "Profiles"), ("log", "Log")):
+                           ("output", "Output"), ("presets", "Presets"), ("log", "Log")):
             f = ttk.Frame(self.nb, padding=10)
             self.nb.add(f, text=title)
             tabs[key] = f
@@ -2012,7 +2020,7 @@ class App(tk.Tk):
         sb.grid(row=0, column=1, sticky="ns")
 
         self.locked_widgets = [self.cb_device, self.cb_res, self.cb_fps]
-        self._build_profiles_tab(tabs["profiles"])
+        self._build_presets_tab(tabs["presets"])
 
         # ================= Controls, always visible under the tabs
         cf = ttk.Frame(self)
@@ -2593,30 +2601,30 @@ class App(tk.Tk):
                 xm.append({"on": bool(r["on"].get()), "src": r["src"].get(), "gain": g,
                            "delay": dl})
             data["xmics"] = json.dumps(xm)
-            # only this profile's part of the file changes (the file is read again: it may have
-            # been changed by profile actions meanwhile)
+            # only this preset's part of the file changes (the file is read again: it may have
+            # been changed by preset actions meanwhile)
             store = load_store()
-            store["profiles"][self.profile] = data
-            store["current"] = self.profile
+            store["presets"][self.preset] = data
+            store["current"] = self.preset
             self.store = store
             save_store(store)
         except Exception:
             pass
 
-    # ------------------------------------------------------------------ profiles
-    def _show_profile_name(self):
-        self.lbl_profile.config(text=f"Current profile: {self.profile}")
+    # ------------------------------------------------------------------ presets
+    def _show_preset_name(self):
+        self.lbl_preset.config(text=f"Current preset: {self.preset}")
 
-    def _build_profiles_tab(self, pt):
+    def _build_presets_tab(self, pt):
         pt.columnconfigure(0, weight=1)
         pt.rowconfigure(1, weight=1)
         top = ttk.Frame(pt)
         top.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         top.columnconfigure(0, weight=1)
-        ttk.Label(top, text="Profiles keep a complete set of settings under a name.",
+        ttk.Label(top, text="Presets keep a complete set of settings under a name.",
                   foreground="gray").grid(row=0, column=0, sticky="w")
-        self.btn_newprof = ttk.Button(top, text="＋ Create new profile",
-                                      command=self._profile_new)
+        self.btn_newprof = ttk.Button(top, text="＋ Create new preset",
+                                      command=self._preset_new)
         self.btn_newprof.grid(row=0, column=1, sticky="e")
         box = ttk.Frame(pt)
         box.grid(row=1, column=0, sticky="nsew")
@@ -2630,7 +2638,7 @@ class App(tk.Tk):
                foreground=[("selected", TEXT)])
         self.prof_tree = ttk.Treeview(box, style="Prof.Treeview", columns=("name", "menu"),
                                       show="headings", selectmode="browse")
-        self.prof_tree.heading("name", text="Profile", anchor="w")
+        self.prof_tree.heading("name", text="Preset", anchor="w")
         self.prof_tree.heading("menu", text="")
         self.prof_tree.column("name", anchor="w", stretch=True, minwidth=160)
         self.prof_tree.column("menu", anchor="center", width=56, stretch=False, minwidth=56)
@@ -2641,15 +2649,15 @@ class App(tk.Tk):
         sb.grid(row=0, column=1, sticky="ns")
         self.prof_tree.bind("<Button-1>", self._prof_click)
         self.prof_tree.bind("<Double-Button-1>", self._prof_double)
-        self.prof_tree.bind("<Return>", lambda e: self._profile_load())
+        self.prof_tree.bind("<Return>", lambda e: self._preset_load())
         self.prof_tree.bind("<F2>", lambda e: self._prof_rename_selected())
-        ttk.Label(pt, text="Double-click a profile to load it (the app restarts with it). "
+        ttk.Label(pt, text="Double-click a preset to load it (the app restarts with it). "
                            "Click ⋮ for Rename, Clone and Delete.",
                   foreground="gray").grid(row=2, column=0, sticky="w", pady=(8, 0))
         self.prof_menu = tk.Menu(self, tearoff=0)
         self.prof_menu.add_command(label="Rename", command=self._prof_rename_selected)
-        self.prof_menu.add_command(label="Clone", command=self._profile_clone)
-        self.prof_menu.add_command(label="Delete", command=self._profile_delete)
+        self.prof_menu.add_command(label="Clone", command=self._preset_clone)
+        self.prof_menu.add_command(label="Delete", command=self._preset_delete)
         self._prof_edit = None
         self._prof_refresh()
 
@@ -2658,11 +2666,11 @@ class App(tk.Tk):
         t = self.prof_tree
         t.delete(*t.get_children())
         self.store = load_store()
-        for name in sorted_profiles(self.store):
-            cur = name == self.profile
+        for name in sorted_presets(self.store):
+            cur = name == self.preset
             t.insert("", "end", iid=name, values=((f"{name}   (in use)" if cur else name), "⋮"),
                      tags=("current",) if cur else ())
-        pick = select if select in self.store["profiles"] else self.profile
+        pick = select if select in self.store["presets"] else self.preset
         if t.exists(pick):
             t.selection_set(pick)
             t.see(pick)
@@ -2683,10 +2691,9 @@ class App(tk.Tk):
             return "break"
 
     def _prof_popup(self, name, x, y):
-        default = name.casefold() == DEFAULT_PROFILE.casefold()
-        self.prof_menu.entryconfigure("Rename", state="disabled" if default else "normal")
+        only = len(self.store["presets"]) < 2  # the last preset cannot be deleted
         self.prof_menu.entryconfigure(
-            "Delete", state="disabled" if (default or name == self.profile) else "normal")
+            "Delete", state="disabled" if (only or name == self.preset) else "normal")
         try:
             self.prof_menu.tk_popup(x, y)
         finally:
@@ -2696,7 +2703,7 @@ class App(tk.Tk):
         row = self.prof_tree.identify_row(e.y)
         if row and self.prof_tree.identify_column(e.x) == "#1":
             self.prof_tree.selection_set(row)
-            self._profile_load()
+            self._preset_load()
             return "break"
 
     def _prof_selected(self):
@@ -2704,44 +2711,44 @@ class App(tk.Tk):
         return sel[0] if sel else None
 
     # ---- create / clone
-    def _profile_new(self):
+    def _preset_new(self):
         store = load_store()
-        name = unique_profile_name(store, "New profile")
-        store["profiles"][name] = {}  # empty: every setting at its default
+        name = unique_preset_name(store, "New preset")
+        store["presets"][name] = {}  # empty: every setting at its default
         save_store(store)
         self._prof_refresh(select=name)
         self._prof_rename(name)  # let the user type the real name right away
 
-    def _profile_clone(self):
+    def _preset_clone(self):
         src = self._prof_selected()
         if not src:
             return
-        if src == self.profile:
+        if src == self.preset:
             self._save_config()  # the clone gets what is on screen now
         store = load_store()
-        name = unique_profile_name(store, f"Clone of {src}")
-        store["profiles"][name] = json.loads(json.dumps(store["profiles"][src]))
+        name = unique_preset_name(store, f"Clone of {src}")
+        store["presets"][name] = json.loads(json.dumps(store["presets"][src]))
         save_store(store)
         self._prof_refresh(select=name)
 
     # ---- delete
-    def _profile_delete(self):
+    def _preset_delete(self):
         name = self._prof_selected()
         if not name:
             return
-        if name.casefold() == DEFAULT_PROFILE.casefold():
-            messagebox.showinfo("Delete profile", "The Default profile cannot be deleted.")
+        if len(load_store()["presets"]) < 2:
+            messagebox.showinfo("Delete preset", "The last preset cannot be deleted.")
             return
-        if name == self.profile:
-            messagebox.showinfo("Delete profile", "This profile is in use. Load another profile "
+        if name == self.preset:
+            messagebox.showinfo("Delete preset", "This preset is in use. Load another preset "
                                 "first, then delete it.")
             return
-        if not messagebox.askyesno("Delete profile",
-                                   f"Delete the profile \"{name}\" and all its settings?\n\n"
+        if not messagebox.askyesno("Delete preset",
+                                   f"Delete the preset \"{name}\" and all its settings?\n\n"
                                    "This cannot be undone.", icon="warning", default="no"):
             return
         store = load_store()
-        store["profiles"].pop(name, None)
+        store["presets"].pop(name, None)
         save_store(store)
         self._prof_refresh()
 
@@ -2752,9 +2759,6 @@ class App(tk.Tk):
             self._prof_rename(name)
 
     def _prof_rename(self, name):
-        if name.casefold() == DEFAULT_PROFILE.casefold():
-            messagebox.showinfo("Rename profile", "The Default profile cannot be renamed.")
-            return
         self._prof_cancel_edit()
         t = self.prof_tree
         t.see(name)
@@ -2796,42 +2800,42 @@ class App(tk.Tk):
         if new == old:
             return
         store = load_store()
-        clash = any(n.casefold() == new.casefold() and n != old for n in store["profiles"])
+        clash = any(n.casefold() == new.casefold() and n != old for n in store["presets"])
         if not new or len(new) > 60 or clash:
             messagebox.showwarning(
-                "Rename profile",
+                "Rename preset",
                 "The name cannot be empty." if not new else
                 "That name is too long (60 characters at most)." if len(new) > 60 else
-                f"A profile named \"{new}\" already exists.")
+                f"A preset named \"{new}\" already exists.")
             self._prof_refresh(select=old)
             self._prof_rename(old)
             return
-        if old == self.profile:
+        if old == self.preset:
             self._save_config()  # what is on screen goes under the new name
             store = load_store()
-        store["profiles"][new] = store["profiles"].pop(old)
+        store["presets"][new] = store["presets"].pop(old)
         if store["current"] == old:
             store["current"] = new
         save_store(store)
-        if old == self.profile:
-            self.profile = new
-            self._show_profile_name()
+        if old == self.preset:
+            self.preset = new
+            self._show_preset_name()
         self._prof_refresh(select=new)
 
-    # ---- load: the app restarts with the chosen profile
-    def _profile_load(self):
+    # ---- load: the app restarts with the chosen preset
+    def _preset_load(self):
         name = self._prof_selected()
         if not name:
             return
-        if name == self.profile:
+        if name == self.preset:
             return
         if self._prof_busy() or self.test_proc and self.test_proc.poll() is None:
-            messagebox.showinfo("Load profile", "Stop the recording or test first, then load "
-                                "the profile.")
+            messagebox.showinfo("Load preset", "Stop the recording or test first, then load "
+                                "the preset.")
             return
-        self._save_config()  # the profile being left keeps its latest settings
+        self._save_config()  # the preset being left keeps its latest settings
         store = load_store()
-        if name not in store["profiles"]:
+        if name not in store["presets"]:
             self._prof_refresh()
             return
         store["current"] = name
@@ -2839,7 +2843,7 @@ class App(tk.Tk):
         self._restart()
 
     def _restart(self):
-        """Close everything, then start the program again (it opens the profile now marked current)."""
+        """Close everything, then start the program again (it opens the preset now marked current)."""
         self._stop_preview()
         if self.test_proc and self.test_proc.poll() is None:
             self.test_proc.kill()
