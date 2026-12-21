@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v54"
+APP_VERSION = "v55"
 
 import glob
 import json
@@ -83,6 +83,7 @@ def sorted_presets(store):
 def unique_preset_name(store, base):
     """base, or base followed by 2, 3, ... when that name is taken (compared without case)."""
     taken = {n.casefold() for n in store["presets"]}
+    base = base[:PRESET_NAME_MAX - 6]
     if base.casefold() not in taken:
         return base
     k = 2
@@ -248,6 +249,7 @@ HW_APIS = ("VAAPI", "NVENC")
 RATE_MODES = ("Quality (CRF / QP)", "Bitrate (VBR)", "Bitrate (CBR)")
 ENC_PRESETS = ("ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow")
 AUDIO_CODECS = ("AAC", "Opus", "FLAC", "MP3")
+PRESET_NAME_MAX = 255
 CONTAINERS = ["mp4", "mkv", "webm"]
 CAPTURE_MODES = ["Encode while recording", "Raw to disk, no encoding", "Record raw, encode afterwards"]
 SW_ENCODERS = {"H.264": ("libx264",), "H.265 (HEVC)": ("libx265",),
@@ -5175,7 +5177,7 @@ class App(tk.Tk):
 
     # ------------------------------------------------------------------ presets
     def _show_preset_name(self):
-        self.lbl_preset.config(text=f"Current preset: {self.preset}")
+        self.lbl_preset.config(text="Current preset: " + shorten(self.preset, 90))
 
     def _build_presets_tab(self, pt):
         pt.columnconfigure(0, weight=1)
@@ -5363,11 +5365,11 @@ class App(tk.Tk):
             return
         store = load_store()
         clash = any(n.casefold() == new.casefold() and n != old for n in store["presets"])
-        if not new or len(new) > 60 or clash:
+        if not new or len(new) > PRESET_NAME_MAX or clash:
             messagebox.showwarning(
                 "Rename preset",
                 "The name cannot be empty." if not new else
-                "That name is too long (60 characters at most)." if len(new) > 60 else
+                f"That name is too long ({PRESET_NAME_MAX} characters at most)." if len(new) > PRESET_NAME_MAX else
                 f"A preset named \"{new}\" already exists.")
             self._prof_refresh(select=old)
             self._prof_rename(old)
