@@ -1,2 +1,69 @@
 # ffrec
-An Linux/Python UI for using ffmpeg to record cameras and screens with audio. 
+
+A Linux/Python UI for using ffmpeg to record cameras and screens with audio.
+
+ffrec is one Python file (`ffrec.py`, Tkinter) that builds and runs ffmpeg commands for you. It was
+made on Zorin OS 18 (Ubuntu 24.04, GNOME on Wayland) with a USB webcam, and keeps a flat, plain look.
+
+## What it does
+
+- **Sources:** V4L2 cameras (MJPEG, or YUYV/NV12 for cameras such as phone-webcam apps and HDMI
+  capture cards), screens and windows (X11 or Wayland through the PipeWire portal), test pictures,
+  network cameras and video files, and capture cards that ffmpeg can detect.
+- **Up to four cameras at once**, joined (side by side, stacked, grid, picture-in-picture,
+  background image), written as separate files, or as separate video tracks. Per-camera zoom
+  (camera's own or digital), pan/tilt, flip, crop, borders and shapes, and a test button for each.
+- **Sound:** up to four microphones plus the system sound, per-source volume, a mixer per camera,
+  ducking, and sound effects (high/low pass, noise reduction, gate, compressor, limiter, EQ, loudness).
+- **Picture effects**, per camera or on the whole video: colour, curves, LUT, denoise, sharpen, blur,
+  lens correction, vignette, text, clock, logo, green screen and more, with presets and a compare switch.
+- **Encoding:** H.264, HEVC, VP9 and AV1 in software, VAAPI or NVENC; quality, VBR or CBR rate control;
+  optional two-pass. Three capture modes: encode while recording, raw to disk with no encoding, or
+  record raw and encode afterwards.
+- **Outputs:** record and stream with one encode (tee muxer), RTMP/SRT/RTSP, HLS and DASH (with an
+  optional local web server), a virtual webcam (v4l2loopback) and WHIP (needs ffmpeg 7.1 or newer).
+- **Presets** that save every setting, and file names built from tokens: `{res} {fps} {timestamp}
+  {date} {time} {preset} {cam1}..{cam4} {mic1}..{mic4}` and strftime codes.
+
+## Requirements
+
+Ubuntu 24.04 or similar, with:
+
+```
+sudo apt install python3 python3-tk ffmpeg v4l-utils pulseaudio-utils x11-xserver-utils
+```
+
+PipeWire or PulseAudio for sound, VAAPI drivers if you want hardware encoding, and
+`v4l2loopback` for the virtual webcam. A GStreamer install is used for the Wayland screen share.
+
+## Run
+
+```
+python3 ffrec.py
+```
+
+## Tests
+
+```
+tests/run_all.sh
+```
+
+The suite drives the real interface under Xvfb with synthetic cameras and microphones (it needs
+`xvfb`, `python3.12` with Tk and ffmpeg). It runs every earlier check each time, so a change cannot
+quietly break something that worked.
+
+## AppImage
+
+`packaging/build_appimage.sh` builds a self-contained `ffrec.vNN.appimage` (Python, Tk, GTK, ffmpeg,
+GStreamer and the helper tools inside). See the comments in the script for what it needs.
+
+## Versions
+
+Every version is one commit (v1 to the latest), so `git log` and `git diff` show what changed.
+See `CHANGELOG.md`.
+
+## Notes
+
+- Hardware zoom: many cameras ignore their own zoom at high resolutions such as 4K. Lower the
+  resolution or use Digital zoom.
+- No licence has been chosen yet.

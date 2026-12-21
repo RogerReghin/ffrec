@@ -1,0 +1,4 @@
+*.appimage
+AppDir/
+__pycache__/
+packaging/tools/
