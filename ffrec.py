@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v56"
+APP_VERSION = "v57"
 
 import glob
 import json
@@ -1152,6 +1152,14 @@ def rewrite_inputs(cmd):
     options they need: the camera options in front of them (-f v4l2, -input_format, -video_size,
     -framerate) are dropped or replaced."""
     out, i = list(cmd), 0
+    for k in range(len(out) - 1):          # cameras that have no MJPEG are read in their own format
+        if out[k] == "-i" and out[k + 1] in CAM_FORMAT and CAM_FORMAT[out[k + 1]] != "mjpeg":
+            for m in range(k - 1, -1, -1):
+                if out[m] == "-i":
+                    break
+                if out[m] == "-input_format" and out[m + 1] == "mjpeg":
+                    out[m + 1] = CAM_FORMAT[out[k + 1]]
+                    break
     while i < len(out) - 1:
         if out[i] == "-i" and isinstance(out[i + 1], str) and re.match(r"(lavfi|url|dev):", out[i + 1]):
             kind, _, rest = out[i + 1].partition(":")
@@ -1204,6 +1212,9 @@ def rewrite_inputs(cmd):
     return out
 
 
+HIDDEN_CAMS = set()   # /dev/videoN nodes ffrec writes to (virtual webcam output)
+
+
 def list_cameras():
     return _list_v4l2_cameras() + list_extra_inputs()
 
@@ -1242,8 +1253,8 @@ def _list_v4l2_cameras():
                     capture = f.read().strip() == "0"
             except OSError:
                 capture = True
-        if capture and is_loopback(node):
-            capture = False  # a virtual camera we write to, not a camera to record
+        if capture and node in HIDDEN_CAMS and is_loopback(node):
+            capture = False  # the virtual camera ffrec itself writes to: not a camera to record
         if capture and not (bus and any(n == name and b == bus for n, b, _ in found)):
             found.append((name or base, bus, node))
     counts = {}
@@ -1514,6 +1525,11 @@ def zoom_crop(z, px=0.0, py=0.0):
             f"trunc((iw-ow)*{fx:.4f}/2)*2:trunc((ih-oh)*{fy:.4f}/2)*2")
 
 
+V4L2_RAW_FORMATS = {"YUYV": "yuyv422", "NV12": "nv12", "YU12": "yuv420p", "UYVY": "uyvy422",
+                    "YV12": "yuv420p", "RGB3": "rgb24", "BGR3": "bgr24", "H264": "h264"}
+CAM_FORMAT = {}    # /dev/videoN -> the ffmpeg input_format that camera is read with
+
+
 def detect_modes(device):
     """Return {'3840x2160': [30, 15], ...} for the MJPG format, or {} on failure."""
     try:
@@ -1522,6 +1538,7 @@ def detect_modes(device):
     except Exception:
         return {}
     modes, fmt, size = {}, None, None
+    allm = {}
     for line in out.splitlines():
         m = re.search(r"\[\d+\]: '(\w+)'", line)
         if m:
@@ -1532,11 +1549,17 @@ def detect_modes(device):
             size = m.group(1)
             continue
         m = re.search(r"\(([\d.]+) fps\)", line)
-        if m and fmt == "MJPG" and size:
+        if m and fmt and size:
             fps = int(round(float(m.group(1))))
-            lst = modes.setdefault(size, [])
+            lst = allm.setdefault(fmt, {}).setdefault(size, [])
             if fps not in lst:
                 lst.append(fps)
+    # MJPG when the camera has it; otherwise the first uncompressed format we can read (phone
+    # webcam apps such as Iriun, and many virtual cameras, only offer YUYV / NV12 / YU12)
+    pick = "MJPG" if "MJPG" in allm else next((f for f in V4L2_RAW_FORMATS if f in allm), None)
+    modes = allm.get(pick, {})
+    if pick:
+        CAM_FORMAT[device] = V4L2_RAW_FORMATS.get(pick, "mjpeg")
 
     def pixels(s):
         w, h = s.split("x")
@@ -5557,6 +5580,12 @@ class App(tk.Tk):
 
     # ------------------------------------------- cameras and microphones
     def _scan_devices(self):
+        HIDDEN_CAMS.clear()
+        try:
+            if getattr(self, "v", None) and self.v["vcam_on"].get() and self._vcam_node():
+                HIDDEN_CAMS.add(self._vcam_node())
+        except (tk.TclError, KeyError, AttributeError):
+            pass
         cams = list_cameras()
         screens = list_screens(self.session, (self.winfo_screenwidth(), self.winfo_screenheight()))
         self.cam_map = dict(cams + screens) or {"/dev/video0": "/dev/video0"}
