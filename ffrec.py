@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v55"
+APP_VERSION = "v56"
 
 import glob
 import json
@@ -2468,44 +2468,65 @@ def apply_flat_theme(root):
     root.option_add("*TCombobox*Listbox.borderWidth", 0)
 
 
-def audio_test_run(inputs, filters, seconds=5):
-    """Record `seconds` from the given ffmpeg input, apply the filters, and report. Returns
-    {ok, msg, raw, proc}: the two wav files are kept in a temp folder for playback."""
+def _loudness(path):
+    q = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", path, "-af",
+                        "ebur128=peak=true,silencedetect=n=-50dB:d=0.5", "-f", "null", "-"],
+                       capture_output=True, text=True, timeout=60).stderr
+    lufs = re.findall(r"I:\s+(-?[\d.]+|-inf) LUFS", q)
+    peak = re.findall(r"Peak:\s+(-?[\d.]+|-inf) dBFS", q)
+    return (lufs[-1] if lufs else "?", peak[-1] if peak else "?", len(re.findall(r"silence_start", q)))
+
+
+def audio_record(inputs, seconds=5):
+    """Record from an ffmpeg audio input into a temporary wav. Returns (path, message)."""
     import tempfile
     d = tempfile.mkdtemp(prefix="ffrec_atest_")
-    raw, proc = os.path.join(d, "raw.wav"), os.path.join(d, "proc.wav")
+    raw = os.path.join(d, "raw.wav")
     try:
         r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"] + inputs +
                            ["-t", str(seconds), "-ac", "2", "-ar", "48000", raw],
                            capture_output=True, text=True, timeout=seconds + 25)
-        if r.returncode or not os.path.exists(raw):
-            return {"ok": False, "msg": "Could not record: " + (r.stderr.strip().splitlines() or ["?"])[-1]}
-        af = filters or "anull"
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return None, str(e)
+    if r.returncode or not os.path.exists(raw):
+        return None, "Could not record: " + (r.stderr.strip().splitlines() or ["?"])[-1]
+    return raw, ""
+
+
+def audio_apply(raw, filters, name="proc.wav"):
+    """Run the recorded sound through the filters (as many times as wanted). Returns a dict with
+    ok, msg, proc and the levels before/after."""
+    proc = os.path.join(os.path.dirname(raw), name)
+    af = filters or "anull"
+    try:
         r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", raw, "-af", af, proc],
                            capture_output=True, text=True, timeout=60)
         if r.returncode:
             return {"ok": False, "msg": "The effects failed: " + (r.stderr.strip().splitlines() or ["?"])[-1]}
-        def stats(path):
-            q = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", path, "-af",
-                                "ebur128=peak=true,silencedetect=n=-50dB:d=0.5", "-f", "null", "-"],
-                               capture_output=True, text=True, timeout=60).stderr
-            lufs = re.findall(r"I:\s+(-?[\d.]+) LUFS", q)
-            peak = re.findall(r"Peak:\s+(-?[\d.]+|-inf) dBFS", q)
-            sil = len(re.findall(r"silence_start", q))
-            return (lufs[-1] if lufs else "?", peak[-1] if peak else "?", sil)
-        a, b = stats(raw), stats(proc)
-        msg = (f"Original: {a[0]} LUFS, peak {a[1]} dBFS, {a[2]} silent parts.   "
-               f"With effects: {b[0]} LUFS, peak {b[1]} dBFS, {b[2]} silent parts.")
-        return {"ok": True, "msg": msg, "raw": raw, "proc": proc, "before": a, "after": b}
+        a, b = _loudness(raw), _loudness(proc)
     except (OSError, subprocess.TimeoutExpired) as e:
         return {"ok": False, "msg": str(e)}
+    msg = (f"Original: {a[0]} LUFS, peak {a[1]} dBFS, {a[2]} silent parts.   "
+           f"With effects: {b[0]} LUFS, peak {b[1]} dBFS, {b[2]} silent parts.")
+    return {"ok": True, "msg": msg, "raw": raw, "proc": proc, "before": a, "after": b, "filters": filters}
+
+
+def audio_test_run(inputs, filters, seconds=5):
+    raw, err = audio_record(inputs, seconds)
+    if not raw:
+        return {"ok": False, "msg": err}
+    return audio_apply(raw, filters)
 
 
 def audio_play(path):
+    """Start playing a wav; returns the process (so it can be stopped) or None."""
     for cmd in (["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", path], ["paplay", path]):
         if shutil.which(cmd[0]):
-            subprocess.run(cmd, timeout=60)
-            return
+            try:
+                return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except OSError:
+                return None
+    return None
 
 
 class EffectStack(ttk.Frame):
@@ -3620,9 +3641,9 @@ class App(tk.Tk):
         fpic.columnconfigure(0, weight=1)
         ph = ttk.Frame(fpic)
         ph.grid(row=0, column=0, sticky="ew")
-        ttk.Label(ph, text="Camera").pack(side="left")
+        ttk.Label(ph, text="Apply to").pack(side="left")
         self.fx_cam_var = tk.StringVar()
-        self.cb_fxcam = ttk.Combobox(ph, textvariable=self.fx_cam_var, state="readonly", width=34)
+        self.cb_fxcam = ttk.Combobox(ph, textvariable=self.fx_cam_var, state="readonly", width=38)
         self.cb_fxcam.pack(side="left", padx=(6, 12))
         self.cb_fxcam.bind("<<ComboboxSelected>>", lambda e: self._fx_cam_pick())
         ttk.Checkbutton(ph, text="Compare: show without effects", variable=self.v["fx_bypass"]).pack(side="left")
@@ -3665,15 +3686,33 @@ class App(tk.Tk):
         ttk.Spinbox(dk, from_=1, to=10, width=4, textvariable=self.v["duck_amt"]).pack(side="left")
         tf = ttk.LabelFrame(fsnd, text="Test the sound")
         tf.grid(row=3, column=0, sticky="ew", pady=(8, 0))
-        self.btn_atest = ttk.Button(tf, text="● Record 5 s from the microphone and compare", command=self.audio_test)
-        self.btn_atest.pack(side="left", padx=8, pady=6)
-        self.btn_aplay_o = ttk.Button(tf, text="▶ Original", command=lambda: self._audio_play("raw"), state="disabled")
-        self.btn_aplay_o.pack(side="left", padx=(0, 6))
-        self.btn_aplay_e = ttk.Button(tf, text="▶ With effects", command=lambda: self._audio_play("proc"), state="disabled")
+        tf.columnconfigure(1, weight=1)
+        ttk.Label(tf, text="Sound to test").grid(row=0, column=0, sticky="w", padx=8, pady=(6, 2))
+        self.atest_src = tk.StringVar(value=self.v["asource"].get())
+        self.cb_atest_src = ttk.Combobox(tf, textvariable=self.atest_src, state="readonly", width=48,
+                                         postcommand=self._atest_sources)
+        self.cb_atest_src.grid(row=0, column=1, sticky="w", padx=4, pady=(6, 2))
+        row2 = ttk.Frame(tf)
+        row2.grid(row=1, column=0, columnspan=2, sticky="w", padx=8, pady=4)
+        self.btn_atest = ttk.Button(row2, text="● 1. Record 5 s", command=self.audio_test)
+        self.btn_atest.pack(side="left")
+        self.btn_aplay_o = ttk.Button(row2, text="▶ 2. Original", command=lambda: self._audio_play("raw"), state="disabled")
+        self.btn_aplay_o.pack(side="left", padx=(10, 6))
+        self.btn_aplay_e = ttk.Button(row2, text="▶ 3. With the effects now in the list",
+                                      command=lambda: self._audio_play("proc"), state="disabled")
         self.btn_aplay_e.pack(side="left")
+        self.btn_astop = ttk.Button(row2, text="■ Stop", command=self._audio_stop, state="disabled")
+        self.btn_astop.pack(side="left", padx=(10, 0))
+        ttk.Label(tf, foreground="gray", wraplength=700, justify="left",
+                  text="Record once. The recording is kept: change the effects as often as you like and "
+                       "press step 3 again, it is processed again every time from the same recording "
+                       "(microphone effects and final-mix effects both apply, unless the Compare box is "
+                       "ticked). Speak or play something while it records.").grid(
+            row=2, column=0, columnspan=2, sticky="w", padx=8, pady=(0, 6))
         self.lbl_atest = ttk.Label(fsnd, text="", foreground="gray", wraplength=720, justify="left")
         self.lbl_atest.grid(row=4, column=0, sticky="w", pady=(4, 0))
         self._atest = {}
+        self._aplayer = None
         self._fx_refresh_cams()
 
         # ================= Output tab
@@ -4721,36 +4760,51 @@ class App(tk.Tk):
         except (ValueError, tk.TclError):
             return {}
 
+    WHOLE_LABEL = "Whole video (the complete layout)"
+
     def _fx_cam(self):
+        """The target of the list on screen: a camera number (0-3) or "all" for the whole video."""
+        t = getattr(self, "_fx_cam_idx", 0)
+        if t == "all":
+            return "all"
         try:
-            return int(getattr(self, "_fx_cam_idx", 0))
+            return int(t)
         except (TypeError, ValueError):
             return 0
 
+    def _fx_key(self):
+        t = self._fx_cam()
+        return "all" if t == "all" else str(min(t, 3))
+
     def _vfx_load(self):
-        return self._vfx_dict().get(str(min(self._fx_cam(), 3)), [])
+        return self._vfx_dict().get(self._fx_key(), [])
 
     def _vfx_save(self, stack):
         d = self._vfx_dict()
-        d[str(min(self._fx_cam(), 3))] = stack
+        d[self._fx_key()] = stack
         self.v["vfx"].set(json.dumps(d))
 
-    def _fx_refresh_cams(self):
+    def _fx_targets(self):
         ids = self._ctl_ids()
-        labels = [self._ctl_label(i) for i in ids]
-        self.cb_fxcam["values"] = labels
-        if self._fx_cam() not in ids:
+        return [("all", self.WHOLE_LABEL)] + [(i, self._ctl_label(i)) for i in ids]
+
+    def _fx_refresh_cams(self):
+        if not hasattr(self, "cb_fxcam"):
+            return
+        tg = self._fx_targets()
+        self.cb_fxcam["values"] = [l for _, l in tg]
+        if self._fx_cam() not in [t for t, _ in tg]:
             self._fx_cam_idx = 0
-        self.fx_cam_var.set(self._ctl_label(self._fx_cam()))
+            self.fx_video.reload()
+        self.fx_cam_var.set(dict(tg)[self._fx_cam()])
 
     def _fx_cam_pick(self):
-        ids = self._ctl_ids()
-        labels = [self._ctl_label(i) for i in ids]
-        try:
-            self._fx_cam_idx = ids[labels.index(self.fx_cam_var.get())]
-        except ValueError:
-            self._fx_cam_idx = 0
+        for t, l in self._fx_targets():
+            if l == self.fx_cam_var.get():
+                self._fx_cam_idx = t
+                break
         self.fx_video.reload()
+        self._fx_changed()
 
     def _afx_load(self):
         try:
@@ -4798,6 +4852,34 @@ class App(tk.Tk):
             fps = 30
         return fx_chain(VFX, stack, {"w": w, "h": h, "fps": fps})
 
+    def _whole_fx(self, w, h, fps=None):
+        """Filters of the effects that act on the finished picture (the complete layout)."""
+        try:
+            if self.v["fx_bypass"].get():
+                return ""
+            stack = self._vfx_dict().get("all")
+            fps = fps or int(float(self.v["fps"].get()))
+        except (tk.TclError, ValueError):
+            return ""
+        return fx_chain(VFX, stack, {"w": int(w), "h": int(h), "fps": fps}) if stack else ""
+
+    def _view_final(self, i):
+        """The camera's own view plus the whole-video effects: for pictures that are the final
+        picture all by themselves (one camera, or separate files)."""
+        w, h = self._cam_size(i)
+        return ",".join(p for p in (self._cam_view(i), self._whole_fx(w, h)) if p)
+
+    def _wrap_whole(self, fc, ks, w, h, fps=None):
+        """Put the whole-video effects after the finished picture(s) [m<k>] of the graph."""
+        fx = self._whole_fx(w, h, fps)
+        if not fx:
+            return fc
+        for k in ks:
+            pat = re.compile(r"\[m%d\]" % k)
+            fc = [pat.sub(f"[m{k}pre]", x) for x in fc]
+            fc.append(f"[m{k}pre]{fx}[m{k}]")
+        return fc
+
     def _mic_fx(self):
         try:
             if self.v["afx_bypass"].get():
@@ -4814,23 +4896,33 @@ class App(tk.Tk):
         except (ValueError, tk.TclError):
             return ""
 
+    def _atest_sources(self):
+        names = list(self.mic_map) + ["System sound (what the computer is playing)"]
+        self.cb_atest_src["values"] = names
+
+    def _atest_input(self):
+        label = self.atest_src.get()
+        if label.startswith("System sound"):
+            return ["-f", "pulse", "-i", default_monitor()], "the system sound"
+        return ["-f", "pulse", "-i", self.mic_map.get(label, "default")], label
+
     def audio_test(self):
-        """Record a few seconds from the microphone, process them with the effects, and report
-        loudness and silence before and after; the two files can be played back."""
+        """Step 1: record a few seconds from the chosen source; it is kept for steps 2 and 3."""
         if self.proc or self.test_proc:
+            self.lbl_atest.config(text="Stop the recording first: the sound device is in use.", foreground="#b45309")
             return
+        self._audio_stop()
+        inputs, shown = self._atest_input()
         self.btn_atest.config(state="disabled")
-        self.lbl_atest.config(text="Recording 5 seconds: speak now…", foreground="#b45309")
-        src = self.mic_source()
-        mic_fx, master_fx = self._mic_fx(), self._master_fx()
-        job = self._atest
+        for b in (self.btn_aplay_o, self.btn_aplay_e):
+            b.config(state="disabled")
+        self.lbl_atest.config(text=f"Recording 5 seconds from {shown}: speak or play something now…",
+                              foreground="#b45309")
+        job = self._atest = {"done": False}
 
         def work():
-            res = audio_test_run(["-f", "pulse", "-i", src], ",".join(p for p in (mic_fx, master_fx) if p))
-            job["res"] = res
+            job["raw"], job["err"] = audio_record(inputs, 5)
             job["done"] = True
-        job.clear()
-        job["done"] = False
         threading.Thread(target=work, daemon=True).start()
         self.after(300, self._audio_test_poll)
 
@@ -4840,18 +4932,59 @@ class App(tk.Tk):
             self.after(300, self._audio_test_poll)
             return
         self.btn_atest.config(state="normal")
-        r = job["res"]
-        if not r["ok"]:
-            self.lbl_atest.config(text="✖ " + r["msg"], foreground="#b91c1c")
+        if not job.get("raw"):
+            self.lbl_atest.config(text="✖ " + job.get("err", "?"), foreground="#b91c1c")
             return
         for b in (self.btn_aplay_o, self.btn_aplay_e):
             b.config(state="normal")
-        self.lbl_atest.config(text=r["msg"], foreground="gray")
+        self.lbl_atest.config(text="Recorded. Press ▶ Original, or ▶ With the effects to hear them.",
+                              foreground="gray")
+
+    def _audio_filters(self):
+        parts = [x for x in (self._mic_fx(), self._master_fx()) if x]
+        return ",".join(parts)
 
     def _audio_play(self, which):
-        r = self._atest.get("res")
-        if r and r.get(which):
-            threading.Thread(target=audio_play, args=(r[which],), daemon=True).start()
+        raw = self._atest.get("raw")
+        if not raw:
+            return
+        self._audio_stop()
+        path = raw
+        if which == "proc":
+            filters = self._audio_filters()
+            if not filters:
+                self.lbl_atest.config(
+                    text="No sound effect is switched on (or Compare is ticked): this is the same as the original.",
+                    foreground="#b45309")
+            res = audio_apply(raw, filters)
+            if not res["ok"]:
+                self.lbl_atest.config(text="✖ " + res["msg"], foreground="#b91c1c")
+                return
+            path = res["proc"]
+            names = [AFX[x["f"]]["label"] for stack in (self._json_list("afx_mic"), self._json_list("afx_master"))
+                     for x in stack if x.get("on") and x.get("f") in AFX]
+            self.lbl_atest.config(text=("Applied: " + (", ".join(names) or "nothing") + ".   " + res["msg"]),
+                                  foreground="gray")
+        self._aplayer = audio_play(path)
+        self.btn_astop.config(state="normal" if self._aplayer else "disabled")
+        if not self._aplayer:
+            self.lbl_atest.config(text="Nothing to play the sound with (ffplay or paplay is needed).",
+                                  foreground="#b91c1c")
+
+    def _json_list(self, key):
+        try:
+            d = json.loads(self.v[key].get() or "[]")
+            return d if isinstance(d, list) else []
+        except (ValueError, tk.TclError):
+            return []
+
+    def _audio_stop(self):
+        p = getattr(self, "_aplayer", None)
+        if p and p.poll() is None:
+            p.terminate()
+        self._aplayer = None
+        if hasattr(self, "btn_astop"):
+            self.btn_astop.config(state="disabled")
 
     def _pick_dir(self, var):
         d = filedialog.askdirectory(initialdir=var.get() or self.v["folder"].get())
@@ -5637,6 +5770,7 @@ class App(tk.Tk):
         if self.ctl not in ids:
             self._select_ctl(0)
         self.ctl_var.set(self._ctl_label(self.ctl))
+        self._fx_refresh_cams()
         self.cb_ctl.state(["!disabled", "readonly"] if len(ids) > 1 else ["disabled"])
 
     def _on_ctl_pick(self):
@@ -7200,6 +7334,7 @@ class App(tk.Tk):
                     fc += chains
                 else:
                     fc.append(f"[{k}:v]{','.join(chain)}[m{k}]")
+        fc = self._wrap_whole(fc, range(n) if (separate or tracks) else [0], W, H, fps)
         # the preview shows camera "Controls for" when the cameras are recorded separately, or all
         # of them in a grid
         ksel = ids.index(self.ctl) if ((separate or tracks) and self.ctl in ids) else 0
@@ -7458,7 +7593,7 @@ class App(tk.Tk):
                       + (f",{xfx}" if xfx else "")
                       + (",volumedetect" if test else "") + "[aout]")
                 cmd += ["-filter_complex", fc, "-map", "0:v:0", "-map", "[aout]"]
-        zoom_vf = self._primary_vf(v, kind)
+        zoom_vf = ",".join(p for p in (self._primary_vf(v, kind), self._whole_fx(*self._cam_size(0))) if p)
         if v["hw"]:
             chain = [c for c in (zoom_vf, "format=nv12", "hwupload") if c]
             cmd += ["-vf", ",".join(chain)]
@@ -7593,7 +7728,7 @@ class App(tk.Tk):
                 cmd += ["-f", "v4l2", "-input_format", "mjpeg", "-video_size", mode_res,
                         "-framerate", str(mode_fps), "-i", path]
                 src_wh[k] = (res_wh(mode_res), res_wh(res)[0])
-            view = self._cam_view(i)
+            view = self._view_final(i)
             if v["preview_all"] or n == 1 or k == (ids.index(self.ctl) if self.ctl in ids else 0):
                 if self._deco_on(i) and src_wh.get(k) and src_wh[k][0]:
                     (sw, sh), rw = src_wh[k]
@@ -7629,7 +7764,7 @@ class App(tk.Tk):
         if self._cam_hw(c):  # the camera's own zoom depends on the mode: use the recorded one
             mode_res, mode_fps = res, fps
         pw, ph = preview_size(res, self._box())
-        pz = self._cam_view(c)
+        pz = self._view_final(c)
         vf = f"fps={PREVIEW_FPS}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
         head = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "warning",
                 "-fflags", "nobuffer", "-f", "v4l2", "-input_format", "mjpeg",
@@ -7684,6 +7819,7 @@ class App(tk.Tk):
         srcs = [src0] + [tuple(int(x) for x in rec_modes[k][0].split("x")) for k in range(n - 1)]
         fc = self._compose_graph(pres, cells, layout, pw, ph, PREVIEW_FPS, ids, positions,
                                  all_fps=True, srcs=srcs, ref_w=W, bg_idx=bg_idx)
+        fc = self._wrap_whole(fc, [0], pw, ph, PREVIEW_FPS)
         fc.append(f"[m0]scale={pw}:{ph},format=rgb24[vp]")
         fc, extra = self._tap_graph(fc, ids)
         return cmd + ["-filter_complex", ";".join(fc), "-map", "[vp]", "-f", "rawvideo", "pipe:1"] + extra
@@ -7703,7 +7839,7 @@ class App(tk.Tk):
             return self._build_preview_single(self.ctl)  # separate files / tracks: the selected camera
         if self.src_kind() != "camera":
             pw, ph = self._preview_dims()
-            pz = self._cam_view(0)
+            pz = self._view_final(0)
             vf = f"fps={PREVIEW_FPS}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
             head = (["ffmpeg", "-hide_banner"] + ([] if self.src_kind() == "wayland" else ["-nostdin"])
                     + ["-loglevel", "warning", "-fflags", "nobuffer"]
@@ -7723,7 +7859,7 @@ class App(tk.Tk):
             # the exact mode that will be recorded, and shows the zoom you will really get.
             mode_res, mode_fps = res, fps
         pw, ph = preview_size(res, self._box())
-        pz = self._cam_view(0)
+        pz = self._view_final(0)
         vf = f"fps={PREVIEW_FPS}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
         head = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "warning",
                 "-fflags", "nobuffer", "-f", "v4l2", "-input_format", "mjpeg",
