@@ -51,6 +51,7 @@ DEFAULTS = {
     "template": "rec_{res}_{fps}fps_{timestamp}",
     "container": "mp4",
     "stop_delay": 5,
+    "rec_preview": True,
 }
 
 
@@ -125,6 +126,172 @@ def unique_path(path):
     while os.path.exists(f"{base}_{n}{ext}"):
         n += 1
     return f"{base}_{n}{ext}"
+
+
+# ------------------------------------------------------ preview / camera test
+PREVIEW_MAX = (480, 270)  # size of the preview box in pixels
+PREVIEW_FPS = 10          # frames per second sent to the preview (cheap on the CPU)
+TEST_SECONDS = 5          # length of the camera test
+
+STATUS_COLORS = {
+    False: {"ok": "#26a269", "warn": "#c64600", "error": "#c01c28", "info": "gray"},
+    True: {"ok": "#8ff0a4", "warn": "#ffa348", "error": "#ff7b63", "info": "gray"},
+}
+
+
+def preview_size(res):
+    """Even-sized (w, h) that fits PREVIEW_MAX and keeps the aspect ratio of `res`."""
+    try:
+        w, h = (int(x) for x in res.split("x"))
+    except ValueError:
+        return PREVIEW_MAX
+    scale = min(PREVIEW_MAX[0] / w, PREVIEW_MAX[1] / h)
+    return max(2, int(w * scale) // 2 * 2), max(2, int(h * scale) // 2 * 2)
+
+
+def pick_preview_mode(modes, res, fps):
+    """Cheap camera mode for the standalone live preview: the smallest mode with the same
+    aspect ratio as the selected one (same field of view) and a width of at least 640."""
+    try:
+        w, h = (int(x) for x in res.split("x"))
+    except ValueError:
+        return res, fps
+    best = None
+    for size, fps_list in modes.items():
+        mw, mh = (int(x) for x in size.split("x"))
+        if mw * h == mh * w and mw >= 640 and (best is None or mw * mh < best[0]):
+            best = (mw * mh, size, fps_list)
+    if not best:
+        return res, fps
+    return best[1], min(best[2], key=lambda f: abs(f - 30))
+
+
+class FrameReader(threading.Thread):
+    """Reads raw RGB frames from ffmpeg's stdout and keeps only the newest one.
+    It always drains the pipe: if nobody read it, ffmpeg would block and stall a recording."""
+
+    def __init__(self, stream, width, height):
+        super().__init__(daemon=True)
+        self.stream, self.w, self.h = stream, width, height
+        self.size = width * height * 3
+        self._lock = threading.Lock()
+        self._frame = None
+
+    def run(self):
+        try:
+            while True:
+                data = self.stream.read(self.size)
+                if len(data) < self.size:
+                    break
+                with self._lock:
+                    self._frame = data
+        except Exception:
+            pass
+        try:  # keep draining so ffmpeg can never block on a full pipe
+            while self.stream.read(65536):
+                pass
+        except Exception:
+            pass
+
+    def take(self):
+        with self._lock:
+            frame, self._frame = self._frame, None
+        return frame
+
+
+def explain_error(text, hw):
+    """Short human explanation for a failed ffmpeg run, based on its output."""
+    t = text.lower()
+    rules = [
+        (hw and any(k in t for k in ("vaapi", "va display", "device creation failed",
+                                     "no usable encoding", "hwupload", "low_power", "/dev/dri")),
+         "The hardware encoder failed. Try switching off 'Low-power encoder' or hardware "
+         "acceleration, and check the VAAPI device."),
+        ("device or resource busy" in t,
+         "The camera is busy: another app (browser, Cheese, OBS…) is using it. "
+         "Close it and try again."),
+        ("permission denied" in t,
+         "No permission to open the device. Add your user to the 'video' group and log in again."),
+        ("not a video capture device" in t,
+         "This /dev/video node is not a capture device. Try the next /dev/videoN."),
+        ("no such file or directory" in t,
+         "A device was not found. Check the Camera field and the USB connection."),
+        (bool(re.search(r"\[pulse[^\]]*\][^\n]*(refused|no such|fail|error)", t)),
+         "Could not open the audio source. Check the Source field ('default') or list "
+         "sources with: pactl list short sources"),
+        ("invalid argument" in t,
+         "The camera rejected this resolution/FPS. Press 'Detect modes' and pick a listed mode."),
+    ]
+    for cond, msg in rules:
+        if cond:
+            return msg
+    tail = [l for l in text.splitlines() if l.strip() and "speed=" not in l][-3:]
+    return "ffmpeg failed:\n" + "\n".join(tail) if tail else "ffmpeg failed (no details)."
+
+
+def analyze_test(rc, text, res, want_fps, with_audio, hw):
+    """Turn the output of the test run into (level, message); level is ok, warn or error."""
+    if rc != 0:
+        return "error", "✖ " + explain_error(text, hw)
+
+    stats = [l for l in text.splitlines() if "frame=" in l and "time=" in l]
+    frames, secs, speed, dropped = 0, 0.0, None, 0
+    if stats:
+        last = stats[-1]
+        m = re.search(r"frame=\s*(\d+)", last)
+        frames = int(m.group(1)) if m else 0
+        m = re.search(r"time=(\d+):(\d+):([\d.]+)", last)
+        if m:
+            secs = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+        m = re.search(r"speed=\s*([\d.]+)x", last)
+        speed = float(m.group(1)) if m else None
+        m = re.search(r"drop=\s*(\d+)", last)
+        dropped = int(m.group(1)) if m else 0
+    if frames == 0:
+        return "error", "✖ No frames received from the camera.\n" + explain_error(text, hw)
+
+    level, notes, extra = "ok", [], []
+
+    def warn(msg):
+        nonlocal level
+        level = "warn"
+        notes.append("• " + msg)
+
+    got = frames / secs if secs > 0 else 0.0
+    m = re.search(r"changed the video from (\S+) to (\S+)", text)
+    if m:
+        warn(f"The camera doesn't support {m.group(1)} here; it delivered {m.group(2)} instead.")
+    m = re.search(r"changed the time per frame from (\d+)/(\d+) to (\d+)/(\d+)", text)
+    fps_changed = bool(m and int(m.group(3)))
+    if fps_changed:
+        new_fps = int(m.group(4)) / int(m.group(3))
+        warn(f"The camera can't do {want_fps} fps at this resolution; it switched to {new_fps:g} fps.")
+    elif got < 0.9 * want_fps:
+        warn(f"Only {got:.1f} fps arrived (wanted {want_fps}). Low light makes many webcams "
+             "slow down; also try a USB 3 port without a hub.")
+    if speed is not None and speed < 0.95:
+        warn(f"Encoding runs at {speed:.2f}x real time, so a recording would fall behind. "
+             "Lower the resolution/FPS or use hardware acceleration.")
+    if dropped:
+        warn(f"{dropped} frames were dropped.")
+
+    if with_audio:
+        m = re.search(r"max_volume:\s*(-?[\d.]+) dB", text)
+        if not m:
+            warn("No audio level was reported. Check the audio Source.")
+        else:
+            peak = float(m.group(1))
+            if peak < -55:
+                warn(f"The microphone looks silent (peak {peak:.0f} dB). Check the Source, "
+                     "the mute switch, and speak during the test.")
+            else:
+                extra.append(f"Microphone OK (peak {peak:.0f} dB)")
+
+    head = "✔ Camera works" if level == "ok" else "⚠ Camera works, with warnings"
+    stat = f"Received {got:.1f} fps"
+    if speed is not None:
+        stat += f" · encoder speed {speed:.2f}x"
+    return level, "\n".join([f"{head}: {res} @ {want_fps} fps", stat] + extra + notes)
 
 
 # ---------------------------------------------------------------- flat theme
@@ -253,12 +420,12 @@ def gnome_settings():
 def apply_theme(root):
     """Use sv-ttk (rounded, libadwaita-like) following the GNOME light/dark setting and system
     font; fall back to the built-in flat theme if sv-ttk is not installed.
-    Returns (field_bg, text_fg, border) colors for the plain tk log widget."""
+    Returns (field_bg, text_fg, border, is_dark) for the plain tk widgets."""
     try:
         import sv_ttk
     except ImportError:
         apply_flat_theme(root)
-        return FIELD, TEXT, BORDER
+        return FIELD, TEXT, BORDER, False
 
     dark, family, size = gnome_settings()
     sv_ttk.set_theme("dark" if dark else "light", root)
@@ -281,7 +448,7 @@ def apply_theme(root):
                     f.configure(size=body)
 
     ttk.Style(root).configure("Danger.TButton", foreground=danger)
-    return field, fg, border
+    return field, fg, border, dark
 
 
 class App(tk.Tk):
@@ -298,6 +465,16 @@ class App(tk.Tk):
         self.stopping = False
         self.lines = queue.Queue()
         self.modes = dict(DEFAULT_MODES)
+        # live preview / camera test state
+        self.frame_reader = None
+        self._photo = None
+        self.preview_proc = None
+        self.preview_err = []
+        self.preview_err_thread = None
+        self.test_proc = None
+        self.test_err = []
+        self.test_err_thread = None
+        self.test_t0 = 0.0
 
         cfg = dict(DEFAULTS)
         try:
@@ -323,6 +500,7 @@ class App(tk.Tk):
             "template": tk.StringVar(value=cfg["template"]),
             "container": tk.StringVar(value=cfg["container"]),
             "stop_delay": tk.IntVar(value=cfg["stop_delay"]),
+            "rec_preview": tk.BooleanVar(value=cfg["rec_preview"]),
         }
 
         self._build_ui()
@@ -332,6 +510,7 @@ class App(tk.Tk):
         self._refresh_state()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(200, self._poll)
+        self.after(100, self._tick_preview)
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self):
@@ -348,7 +527,8 @@ class App(tk.Tk):
         self.cb_device = ttk.Combobox(vf, textvariable=self.v["device"],
                                       values=list_video_devices(), width=18)
         self.cb_device.grid(row=0, column=1, sticky="ew", **pad)
-        self.cb_device.bind("<<ComboboxSelected>>", lambda e: self._detect_modes())
+        self.cb_device.bind("<<ComboboxSelected>>",
+                            lambda e: (self._detect_modes(), self._restart_preview()))
         ttk.Button(vf, text="Detect modes", command=self._detect_modes).grid(
             row=0, column=2, **pad)
 
@@ -356,7 +536,8 @@ class App(tk.Tk):
         self.cb_res = ttk.Combobox(vf, textvariable=self.v["res"], width=18,
                                    state="readonly")
         self.cb_res.grid(row=1, column=1, sticky="ew", **pad)
-        self.cb_res.bind("<<ComboboxSelected>>", lambda e: self._update_fps_list())
+        self.cb_res.bind("<<ComboboxSelected>>",
+                         lambda e: (self._update_fps_list(), self._restart_preview()))
 
         ttk.Label(vf, text="FPS").grid(row=2, column=0, sticky="w", **pad)
         self.cb_fps = ttk.Combobox(vf, textvariable=self.v["fps"], width=18,
@@ -444,9 +625,32 @@ class App(tk.Tk):
         self.lbl_status = ttk.Label(cf, text="Idle")
         self.lbl_status.pack(side="left", padx=12)
 
-        logf = ttk.Frame(root)
-        logf.grid(row=5, column=0, sticky="ew", **pad)
-        self.log = tk.Text(logf, height=8, width=80, state="disabled", wrap="word",
+        # Right column: live preview, camera test and log
+        rc = ttk.Frame(root)
+        rc.grid(row=0, column=1, rowspan=5, sticky="nsew", padx=8, pady=4)
+
+        pf = ttk.LabelFrame(rc, text="Camera preview")
+        pf.pack(fill="x")
+        box = tk.Frame(pf, width=PREVIEW_MAX[0], height=PREVIEW_MAX[1], bg="#111111")
+        box.pack(padx=10, pady=10)
+        box.pack_propagate(False)
+        self.preview_label = tk.Label(box, text="Preview off", bg="#111111", fg="#8a8a8a", bd=0)
+        self.preview_label.place(relx=0.5, rely=0.5, anchor="center")
+
+        pb = ttk.Frame(pf)
+        pb.pack(fill="x", padx=10)
+        self.btn_preview = ttk.Button(pb, text="▶ Live preview", command=self.toggle_preview)
+        self.btn_preview.pack(side="left", padx=(0, 6))
+        self.btn_test = ttk.Button(pb, text="✔ Test camera", command=self.test_camera)
+        self.btn_test.pack(side="left")
+        ttk.Checkbutton(pf, text="Show preview while recording", variable=self.v["rec_preview"],
+                        style="Switch.TCheckbutton").pack(anchor="w", padx=10, pady=(10, 0))
+        self.lbl_result = ttk.Label(pf, text="", wraplength=PREVIEW_MAX[0], justify="left")
+        self.lbl_result.pack(anchor="w", fill="x", padx=10, pady=10)
+
+        logf = ttk.Frame(rc)
+        logf.pack(fill="both", expand=True, pady=(8, 0))
+        self.log = tk.Text(logf, height=10, width=56, state="disabled", wrap="word",
                            font=("monospace", 9), relief="flat", borderwidth=0,
                            padx=8, pady=6, bg=self.log_colors[0], fg=self.log_colors[1],
                            insertbackground=self.log_colors[1], highlightthickness=1,
@@ -518,8 +722,183 @@ class App(tk.Tk):
         except Exception:
             pass
 
+    # ----------------------------------------------- live preview and test
+    def _show_placeholder(self, text):
+        self._photo = None
+        self.preview_label.config(image="", text=text)
+
+    def _set_result(self, level, text):
+        self.lbl_result.config(text=text,
+                               foreground=STATUS_COLORS[bool(self.log_colors[3])][level])
+
+    def _tick_preview(self):
+        r = self.frame_reader
+        if r:
+            frame = r.take()
+            if frame is not None:
+                try:
+                    self._photo = tk.PhotoImage(
+                        data=b"P6 %d %d 255\n" % (r.w, r.h) + frame, format="PPM")
+                    self.preview_label.config(image=self._photo, text="")
+                except tk.TclError:
+                    pass
+        self.after(70, self._tick_preview)
+
+    def _collect_stderr(self, proc, sink):
+        """Collect ffmpeg's stderr lines into `sink` (last 400) in a background thread."""
+        def run():
+            fd = proc.stderr.fileno()
+            buf = b""
+            while True:
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    break
+                buf += chunk
+                parts = re.split(rb"[\r\n]", buf)
+                buf = parts.pop()
+                for part in parts:
+                    if part.strip():
+                        sink.append(part.decode("utf-8", "replace"))
+                del sink[:-400]
+            if buf.strip():
+                sink.append(buf.decode("utf-8", "replace"))
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        return t
+
+    def toggle_preview(self):
+        if self.preview_proc:
+            self._stop_preview()
+        else:
+            self._start_preview()
+
+    def _start_preview(self):
+        if self.proc or self.test_proc or self.preview_proc:
+            return
+        if not shutil.which("ffmpeg"):
+            messagebox.showerror("ffmpeg not found", "Install it with: sudo apt install ffmpeg")
+            return
+        cmd = self.build_preview_command()
+        self._log("$ " + " ".join(shlex.quote(c) for c in cmd))
+        try:
+            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 stdin=subprocess.DEVNULL)
+        except OSError as e:
+            messagebox.showerror("Failed to start ffmpeg", str(e))
+            return
+        pw, ph = preview_size(self.v["res"].get())
+        self.preview_proc = p
+        self.preview_err = []
+        self.preview_err_thread = self._collect_stderr(p, self.preview_err)
+        self.frame_reader = FrameReader(p.stdout, pw, ph)
+        self.frame_reader.start()
+        self.btn_preview.config(text="■ Stop preview")
+        self._show_placeholder("Starting camera…")
+        self._set_result("info", "")
+
+    def _stop_preview(self):
+        p, self.preview_proc = self.preview_proc, None
+        if p and p.poll() is None:
+            p.send_signal(signal.SIGINT)
+            try:
+                p.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+        if p or self.frame_reader:
+            self.frame_reader = None
+            self._show_placeholder("Preview off")
+        self.btn_preview.config(text="▶ Live preview")
+
+    def _restart_preview(self):
+        if self.preview_proc and not self.proc and not self.test_proc:
+            self._stop_preview()
+            self._start_preview()
+
+    def test_camera(self):
+        """Run the real recording pipeline for a few seconds and report what happened."""
+        if self.proc or self.test_proc:
+            return
+        if not shutil.which("ffmpeg"):
+            messagebox.showerror("ffmpeg not found", "Install it with: sudo apt install ffmpeg")
+            return
+        vaapi = self.v["vaapi_device"].get()
+        if self.v["hw"].get() and not os.path.exists(vaapi):
+            self._set_result("error", f"✖ {vaapi} does not exist. Check `ls /dev/dri` or "
+                                      "turn off hardware acceleration.")
+            return
+        self._stop_preview()
+        cmd = self.build_command(None, preview=True, test=True)
+        self._log("$ " + " ".join(shlex.quote(c) for c in cmd))
+        try:
+            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 stdin=subprocess.DEVNULL)
+        except OSError as e:
+            messagebox.showerror("Failed to start ffmpeg", str(e))
+            return
+        pw, ph = preview_size(self.v["res"].get())
+        self.test_proc = p
+        self.test_err = []
+        self.test_t0 = time.time()
+        self.test_err_thread = self._collect_stderr(p, self.test_err)
+        self.frame_reader = FrameReader(p.stdout, pw, ph)
+        self.frame_reader.start()
+        self.btn_test.config(state="disabled", text="Testing…")
+        self.btn_preview.config(state="disabled")
+        self.btn_start.config(state="disabled")
+        self._show_placeholder("Starting camera…")
+        self._set_result("info", "Testing camera…")
+
+    def _test_finished(self, rc):
+        self.test_err_thread.join(timeout=1)
+        text = "\n".join(self.test_err)
+        try:
+            want = int(self.v["fps"].get())
+        except ValueError:
+            want = 30
+        level, msg = analyze_test(rc, text, self.v["res"].get(), want,
+                                  bool(self.v["audio"].get()), bool(self.v["hw"].get()))
+        self._set_result(level, msg)
+        self._log("Camera test: " + msg.replace("\n", " | "))
+        if level == "error":
+            for line in self.test_err[-6:]:
+                self._log(line)
+        self.test_proc = None
+        self.frame_reader = None  # the last picture stays on screen
+        if self._photo is None:
+            self._show_placeholder("No picture")
+        self.btn_test.config(state="normal", text="✔ Test camera")
+        self.btn_preview.config(state="normal")
+        self.btn_start.config(state="normal")
+
+    def _check_aux(self):
+        """Called every 200 ms: notice when the preview or the test process has ended."""
+        p = self.preview_proc
+        if p and p.poll() is not None:  # preview died by itself, usually an error
+            self.preview_err_thread.join(timeout=0.5)
+            text = "\n".join(self.preview_err)
+            for line in self.preview_err[-5:]:
+                self._log(line)
+            self.preview_proc = None
+            self.frame_reader = None
+            self.btn_preview.config(text="▶ Live preview")
+            self._show_placeholder("Preview stopped")
+            self._set_result("error", "✖ " + explain_error(text, False))
+        t = self.test_proc
+        if t:
+            elapsed = time.time() - self.test_t0
+            if t.poll() is None:
+                if elapsed > TEST_SECONDS + 20:
+                    t.kill()
+                else:
+                    self._set_result("info", f"Testing camera… {elapsed:.0f}s")
+            else:
+                self._test_finished(t.returncode)
+
     # ------------------------------------------------------------ command
-    def build_command(self, out_path):
+    def build_command(self, out_path, preview=False, test=False):
+        """Recording command. preview=True adds a second, tiny raw-video output on stdout for the
+        live view; test=True runs TEST_SECONDS and discards the output (with a mic level check)."""
         v = {k: var.get() for k, var in self.v.items()}
         cmd = ["ffmpeg", "-hide_banner", "-nostdin"]
         if v["hw"]:
@@ -528,8 +907,9 @@ class App(tk.Tk):
                 "-video_size", v["res"], "-framerate", str(v["fps"]),
                 "-i", v["device"]]
         if v["audio"]:
+            af = "aresample=async=1:first_pts=0" + (",volumedetect" if test else "")
             cmd += ["-thread_queue_size", "1024", "-f", "pulse", "-i", v["asource"],
-                    "-af", "aresample=async=1:first_pts=0"]
+                    "-af", af]
         if v["hw"]:
             cmd += ["-vf", "format=nv12,hwupload", "-c:v", "h264_vaapi"]
             if v["lowpower"]:
@@ -541,12 +921,37 @@ class App(tk.Tk):
             cmd += ["-c:a", "aac", "-b:a", v["abitrate"]]
         else:
             cmd += ["-an"]
-        cmd.append(out_path)
+        if test:
+            cmd += ["-t", str(TEST_SECONDS), "-f", "null", "-"]
+        else:
+            cmd.append(out_path)
+        if preview:
+            pw, ph = preview_size(v["res"])
+            cmd += ["-an", "-vf", f"fps={PREVIEW_FPS},scale={pw}:{ph}", "-pix_fmt", "rgb24"]
+            if test:
+                cmd += ["-t", str(TEST_SECONDS)]
+            cmd += ["-f", "rawvideo", "pipe:1"]
         return cmd
+
+    def build_preview_command(self):
+        """Standalone live preview: a cheap camera mode with the same aspect ratio."""
+        try:
+            fps = int(self.v["fps"].get())
+        except ValueError:
+            fps = 30
+        res = self.v["res"].get()
+        mode_res, mode_fps = pick_preview_mode(self.modes, res, fps)
+        pw, ph = preview_size(res)
+        return ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "warning",
+                "-fflags", "nobuffer", "-f", "v4l2", "-input_format", "mjpeg",
+                "-video_size", mode_res, "-framerate", str(mode_fps),
+                "-i", self.v["device"].get(),
+                "-vf", f"fps={PREVIEW_FPS},scale={pw}:{ph}", "-pix_fmt", "rgb24",
+                "-f", "rawvideo", "pipe:1"]
 
     # ---------------------------------------------------------- recording
     def start(self):
-        if self.proc:
+        if self.proc or self.test_proc:
             return
         if not shutil.which("ffmpeg"):
             messagebox.showerror("ffmpeg not found", "Install it with: sudo apt install ffmpeg")
@@ -567,16 +972,24 @@ class App(tk.Tk):
                            self.v["fps"].get())
         self.out_path = unique_path(os.path.join(
             folder, f"{name}.{self.v['container'].get()}"))
-        cmd = self.build_command(self.out_path)
+        want_preview = bool(self.v["rec_preview"].get())
+        cmd = self.build_command(self.out_path, preview=want_preview)
         self._save_config()
+        self._stop_preview()  # release the camera before recording
         self._log("$ " + " ".join(shlex.quote(c) for c in cmd))
 
         try:
-            self.proc = subprocess.Popen(cmd, stderr=subprocess.PIPE,
-                                         stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+            self.proc = subprocess.Popen(
+                cmd, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE if want_preview else subprocess.DEVNULL)
         except OSError as e:
             messagebox.showerror("Failed to start ffmpeg", str(e))
             return
+        if want_preview:
+            pw, ph = preview_size(self.v["res"].get())
+            self.frame_reader = FrameReader(self.proc.stdout, pw, ph)
+            self.frame_reader.start()
+            self._show_placeholder("Starting camera…")
 
         self.stopping = False
         self.start_time = time.time()
@@ -584,6 +997,8 @@ class App(tk.Tk):
         self.btn_start.config(state="disabled")
         self.btn_stop.config(state="normal")
         self.btn_open.config(state="disabled")
+        self.btn_preview.config(state="disabled")
+        self.btn_test.config(state="disabled")
         for w in self.locked_widgets:
             w.state(["disabled"])
 
@@ -647,6 +1062,7 @@ class App(tk.Tk):
                     self._log(line)
         except queue.Empty:
             pass
+        self._check_aux()
 
         if self.proc:
             if last_stat and not self.stopping:
@@ -677,6 +1093,10 @@ class App(tk.Tk):
             self.lbl_status.config(text="Failed — see log")
             self._log(f"ffmpeg exited with code {rc}; no output file was written.")
         self.proc = None
+        self.frame_reader = None
+        self._show_placeholder("Preview off")
+        self.btn_preview.config(state="normal")
+        self.btn_test.config(state="normal")
         self.btn_start.config(state="normal")
         self.btn_stop.config(state="disabled")
         self.cb_device.state(["!disabled"])
@@ -693,6 +1113,9 @@ class App(tk.Tk):
                 self.proc.wait(timeout=15)
             except subprocess.TimeoutExpired:
                 self.proc.terminate()
+        self._stop_preview()
+        if self.test_proc and self.test_proc.poll() is None:
+            self.test_proc.kill()
         self._save_config()
         self.destroy()
 
