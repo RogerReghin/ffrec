@@ -13,6 +13,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import queue
@@ -58,6 +59,7 @@ DEFAULTS = {
     "zoom_mode": ZOOM_CAMERA,   # falls back to digital when the camera has no zoom control
     "zoom_digital": 1.0,
     "zoom_hw": -1,
+    "tray_hide": True,   # hide the window to the system tray while recording the desktop
     "portal_token": "",  # lets the Wayland screen-sharing permission be remembered
     "image": "{}",      # JSON: image controls the user changed (brightness, ...) -> value
     "autofocus": True,  # camera auto-focus on/off
@@ -713,6 +715,98 @@ def feeder_cmd(feed, fps):
     return cmd
 
 
+# --------------------------------------------------------------------- system tray
+# The tray icon lives in its own small process (GTK + AppIndicator), because GTK and Tk do not
+# share one process well. It talks to ffrec through plain text lines:
+#   helper -> ffrec:  READY | FAIL <why> | stop | show
+#   ffrec -> helper:  label <text>   (shown in the menu);  closing stdin makes it quit
+TRAY_CODE = r"""
+import sys
+try:
+    import gi
+    gi.require_version("Gtk", "3.0")
+    try:
+        gi.require_version("AyatanaAppIndicator3", "0.1")
+        from gi.repository import AyatanaAppIndicator3 as AI
+    except (ValueError, ImportError):
+        gi.require_version("AppIndicator3", "0.1")
+        from gi.repository import AppIndicator3 as AI
+    from gi.repository import Gtk, GLib, Gio
+except Exception as e:
+    print("FAIL missing GTK/AppIndicator bindings (%s). Install: sudo apt install "
+          "gir1.2-ayatanaappindicator3-0.1 gir1.2-gtk-3.0" % e, flush=True)
+    sys.exit(2)
+try:   # is anything on the desktop actually showing tray icons?
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    r = bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                      "NameHasOwner", GLib.Variant("(s)", ("org.kde.StatusNotifierWatcher",)),
+                      None, Gio.DBusCallFlags.NONE, 3000, None)
+    if not r.unpack()[0]:
+        print("FAIL this desktop shows no tray icons. On GNOME, enable the 'AppIndicator and "
+              "KStatusNotifierItem Support' extension.", flush=True)
+        sys.exit(3)
+except Exception:
+    pass
+icon_dir, icon_name = sys.argv[1], sys.argv[2]
+ind = AI.Indicator.new_with_path("ffrec-recording", icon_name,
+                                 AI.IndicatorCategory.APPLICATION_STATUS, icon_dir)
+ind.set_status(AI.IndicatorStatus.ACTIVE)
+ind.set_title("ffrec is recording")
+menu = Gtk.Menu()
+info = Gtk.MenuItem(label="Recording")
+info.set_sensitive(False)
+stop = Gtk.MenuItem(label="■  Stop recording")
+stop.connect("activate", lambda *_: print("stop", flush=True))
+show = Gtk.MenuItem(label="Show ffrec window")
+show.connect("activate", lambda *_: print("show", flush=True))
+for item in (info, stop, show):
+    menu.append(item)
+menu.show_all()
+ind.set_menu(menu)
+buf = [""]
+def on_stdin(fd, cond):
+    chunk = sys.stdin.buffer.raw.read(4096) if hasattr(sys.stdin, "buffer") else b""
+    if not chunk:
+        Gtk.main_quit()
+        return False
+    buf[0] += chunk.decode("utf-8", "replace")
+    while "\n" in buf[0]:
+        line, buf[0] = buf[0].split("\n", 1)
+        if line.startswith("label "):
+            info.set_label(line[6:])
+    return True
+GLib.io_add_watch(sys.stdin.fileno(), GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP, on_stdin)
+print("READY", flush=True)
+Gtk.main()
+"""
+
+
+def write_tray_icon(directory, name="ffrec-rec"):
+    """A red recording dot as a PNG (written with plain zlib, no imaging library needed)."""
+    import struct
+    import zlib
+    size = 48
+    rows = []
+    c = (size - 1) / 2
+    for y in range(size):
+        row = bytearray([0])
+        for x in range(size):
+            d = ((x - c) ** 2 + (y - c) ** 2) ** 0.5
+            a = 255 if d <= 20 else (int(255 * (21.5 - d) / 1.5) if d < 21.5 else 0)
+            row += bytes((220, 38, 38, max(0, min(255, a))))
+        rows.append(bytes(row))
+    raw = b"".join(rows)
+
+    def chunk(tag, data):
+        body = tag + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xffffffff)
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+    os.makedirs(directory, exist_ok=True)
+    with open(os.path.join(directory, name + ".png"), "wb") as f:
+        f.write(png)
+
+
 class FrameReader(threading.Thread):
     """Reads raw RGB frames from ffmpeg's stdout and keeps only the newest one.
     It always drains the pipe: if nobody read it, ffmpeg would block and stall a recording."""
@@ -977,6 +1071,12 @@ class App(tk.Tk):
         # zoom state
         self.session = session_type()  # 'wayland' or 'x11': decides how the screen is captured
         self._feed_size = None         # size of the frames the Wayland feeder sends
+        self.tray = None               # the system-tray helper process, while recording
+        self.tray_ready = False
+        self.tray_hidden = False       # is the main window hidden because of the tray?
+        self.tray_events = queue.Queue()
+        self._tray_t0 = 0.0
+        self._tray_label_t = 0.0
         self._keepalive = False        # can the PipeWire source repeat frames of a still desktop?
         self._token_backup = None      # the remembered sharing choice, while a new one is asked for
         self.feed = None               # a granted Wayland screen-sharing stream, until it is used
@@ -1048,6 +1148,7 @@ class App(tk.Tk):
             "zoom_digital": tk.DoubleVar(value=cfg["zoom_digital"]),
             "zoom_hw": tk.IntVar(value=cfg["zoom_hw"]),
             "portal_token": tk.StringVar(value=cfg["portal_token"]),
+            "tray_hide": tk.BooleanVar(value=cfg["tray_hide"]),
             "image": tk.StringVar(value=cfg["image"]),
             "autofocus": tk.BooleanVar(value=cfg["autofocus"]),
             "focus": tk.IntVar(value=cfg["focus"]),
@@ -1205,6 +1306,10 @@ class App(tk.Tk):
         ttk.Spinbox(of, from_=0, to=60, width=6,
                     textvariable=self.v["stop_delay"]).grid(
             row=4, column=1, sticky="w", **pad)
+        self.chk_tray = ttk.Checkbutton(
+            of, text="When recording the desktop, hide this window to the system tray",
+            variable=self.v["tray_hide"])
+        self.chk_tray.grid(row=5, column=0, columnspan=3, sticky="w", **pad)
 
         # Controls
         cf = ttk.Frame(root)
@@ -2507,6 +2612,7 @@ class App(tk.Tk):
     def _check_aux(self):
         """Called every 200 ms: notice when the preview or the test process has ended, and
         when a zoom check or a sync fix running in the background has finished."""
+        self._tray_tick()
         j = self._feed_job
         if j and j.get("done"):
             self._feed_ready(j)
@@ -2722,6 +2828,95 @@ class App(tk.Tk):
         self._stop_preview()  # release the camera before recording
         self._with_feed(self._start_go)
 
+    # ---- system tray while recording the desktop
+    def _tray_start(self):
+        """Start the tray icon; the window is hidden as soon as the icon is confirmed to be there."""
+        self._tray_stop()
+        icon_dir = os.path.join(tempfile.gettempdir(), f"ffrec-tray-{os.getuid()}")
+        try:
+            write_tray_icon(icon_dir)
+            p = subprocess.Popen([sys.executable, "-c", TRAY_CODE, icon_dir, "ffrec-rec"],
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE)
+        except OSError as e:
+            self._log(f"System tray: could not start ({e}). The window stays open.")
+            return
+        self.tray, self.tray_ready, self._tray_t0 = p, False, time.time()
+        threading.Thread(target=self._tray_reader, args=(p,), daemon=True).start()
+
+    def _tray_reader(self, p):
+        for raw in p.stdout:
+            self.tray_events.put(raw.decode("utf-8", "replace").strip())
+
+    def _tray_tick(self):
+        """Called every 200 ms: handle what the tray helper said, and watch that it is alive."""
+        p = self.tray
+        try:
+            while True:
+                ev = self.tray_events.get_nowait()
+                if p is None:
+                    continue
+                if ev == "READY":
+                    self.tray_ready = True
+                    if self.proc and not self.tray_hidden:
+                        self.withdraw()
+                        self.tray_hidden = True
+                        self._log("Recording in the background: use the tray icon to stop.")
+                elif ev.startswith("FAIL"):
+                    self._log("System tray: " + ev[5:] + " The window stays open.")
+                    self._tray_stop()
+                    p = None
+                elif ev == "stop":
+                    self.stop()
+                elif ev == "show":
+                    self._tray_show_window()
+        except queue.Empty:
+            pass
+        p = self.tray
+        if not p:
+            return
+        if p.poll() is not None:  # the helper died: never leave the user without a Stop button
+            err = [l for l in (p.stderr.read() or b"").decode("utf-8", "replace").strip().splitlines()
+                   if l.strip() and "WARNING" not in l]
+            self._log("System tray stopped" + (": " + err[-1] if err else "") + ". Window restored.")
+            self._tray_stop()
+        elif not self.tray_ready and time.time() - self._tray_t0 > 8:
+            self._log("System tray did not start in time. The window stays open.")
+            self._tray_stop()
+        elif self.tray_ready and time.time() - self._tray_label_t >= 1.0:
+            self._tray_label_t = time.time()
+            try:
+                p.stdin.write(("label " + self.lbl_status.cget("text").replace("\n", " ") + "\n").encode())
+                p.stdin.flush()
+            except (OSError, ValueError):
+                pass
+
+    def _tray_show_window(self):
+        self.deiconify()
+        self.lift()
+        try:
+            self.focus_force()
+        except tk.TclError:
+            pass
+
+    def _tray_stop(self):
+        """Remove the tray icon and bring the window back."""
+        p, self.tray = self.tray, None
+        self.tray_ready = False
+        if p is not None:
+            try:
+                p.stdin.close()
+            except (OSError, ValueError):
+                pass
+            try:
+                p.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+        if self.tray_hidden:
+            self.tray_hidden = False
+            self._tray_show_window()
+
     def _start_go(self):
         if self.proc or self.test_proc:
             return
@@ -2748,6 +2943,8 @@ class App(tk.Tk):
             self.frame_reader.start()
             self._show_placeholder("Starting camera…")
 
+        if self.v["tray_hide"].get() and self.src_kind() != "camera":
+            self._tray_start()
         self.stopping = False
         self.lbl_saved.config(text="")
         self.start_time = time.time()
@@ -2878,6 +3075,7 @@ class App(tk.Tk):
         self.after(200, self._poll)
 
     def _finished(self, rc):
+        self._tray_stop()  # remove the tray icon, show the window again
         elapsed = time.time() - self.start_time
         ok = os.path.exists(self.out_path or "") and os.path.getsize(self.out_path) > 0
         if ok:
@@ -2946,6 +3144,7 @@ class App(tk.Tk):
             self.test_proc.kill()
         self._release(self.test_proc)
         self._release(self.proc)
+        self._tray_stop()
         self._save_config()
         self.destroy()
 
