@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v24"
+APP_VERSION = "v25"
 
 import glob
 import json
@@ -1893,7 +1893,7 @@ class App(tk.Tk):
         c = self.v[BOX_KEYS[min(index, 3)]].get()
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", c):
             c = "#ffffff"
-        t = max(2, int(round(min(cw, ch) / 200)))
+        t = max(3, min(8, int(round(min(cw, ch) / 90))))
         return f"drawbox=x=0:y=0:w=iw:h=ih:color=0x{c[1:]}:t={t}"
 
     def _on_xgain(self, row, label, value):
