@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v51"
+APP_VERSION = "v52"
 
 import glob
 import json
@@ -151,7 +151,7 @@ DEFAULTS = {
     "box_c1": "#ffffff", "box_c2": "#ffffff", "box_c3": "#ffffff", "box_c4": "#ffffff",
     "pos1": "full", "pos2": "br", "pos3": "bl", "pos4": "tr",   # picture-in-picture places
     "shape1": "Rectangle", "shape2": "Rectangle", "shape3": "Rectangle", "shape4": "Rectangle",
-    "round1": 18, "round2": 18, "round3": 18, "round4": 18,  # rounded rectangle: corner radius, % of the short side
+    "round1": 18.0, "round2": 18.0, "round3": 18.0, "round4": 18.0,  # rounded rectangle: corner radius, % of the short side
     "bsize1": "Auto", "bsize2": "Auto", "bsize3": "Auto", "bsize4": "Auto",  # border thickness, px
     "mx1": 0, "mx2": 0, "mx3": 0, "mx4": 0,  # inset moved inside its place, % of its room there
     "my1": 0, "my2": 0, "my3": 0, "my4": 0,
@@ -232,7 +232,7 @@ SHAPES = ("Rectangle", "Rounded rectangle", "Ellipse", "Circle")
 SHAPE_KEYS = ("shape1", "shape2", "shape3", "shape4")
 BSIZE_KEYS = ("bsize1", "bsize2", "bsize3", "bsize4")
 ROUND_KEYS = ("round1", "round2", "round3", "round4")
-ROUND_MIN, ROUND_MAX = 1, 50   # corner radius in % of the shorter side (50 = fully round ends)
+ROUND_MIN, ROUND_MAX = 0.01, 50.0   # corner radius in % of the shorter side (50 = fully round ends), 2 decimals
 MX_KEYS = ("mx1", "mx2", "mx3", "mx4")
 MY_KEYS = ("my1", "my2", "my3", "my4")
 BSIZES = ("Auto",) + tuple(str(x) for x in range(1, 41))
@@ -1182,9 +1182,10 @@ def shape_sdf(shape, w, h, corner=18):
     picture. Used for the cut-out (mask) and for the outline."""
     cx, cy = w / 2, h / 2
     if shape == "Rounded rectangle":
-        r = max(2, min(round(min(w, h) * corner / 100.0), int(min(w, h) // 2)))
-        qx = f"(abs(X+0.5-{cx})-{w / 2 - r})"
-        qy = f"(abs(Y+0.5-{cy})-{h / 2 - r})"
+        r = max(1.0, min(round(min(w, h) * corner / 100.0, 2), min(w, h) / 2.0))
+        r = f"{r:g}"
+        qx = f"(abs(X+0.5-{cx})-{w / 2 - float(r)})"
+        qy = f"(abs(Y+0.5-{cy})-{h / 2 - float(r)})"
         return f"(hypot(max({qx},0),max({qy},0))+min(max({qx},{qy}),0)-{r})"
     return f"((hypot((X+0.5-{cx})/{w / 2},(Y+0.5-{cy})/{h / 2})-1)*{min(w, h) / 2})"  # ellipse, circle
 
@@ -1783,10 +1784,10 @@ class App(tk.Tk):
             self.v[k] = tk.StringVar(value=cfg[k] if cfg[k] in SHAPES else "Rectangle")
         for k in ROUND_KEYS:
             try:
-                d = int(cfg[k])
+                d = float(cfg[k])
             except (TypeError, ValueError):
                 d = DEFAULTS[k]
-            self.v[k] = tk.IntVar(value=max(ROUND_MIN, min(ROUND_MAX, d)))
+            self.v[k] = tk.DoubleVar(value=round(max(ROUND_MIN, min(ROUND_MAX, d)), 2))
         for k in BSIZE_KEYS:
             self.v[k] = tk.StringVar(value=str(cfg[k]) if str(cfg[k]) in BSIZES else "Auto")
         for k in MX_KEYS + MY_KEYS:
@@ -1933,16 +1934,12 @@ class App(tk.Tk):
         pb.grid(row=1, column=0, sticky="ew", pady=(10, 0))
         self.btn_preview = ttk.Button(pb, text="▶ Live preview", command=self.toggle_preview)
         self.btn_preview.pack(side="left", padx=(0, 6))
-        self.btn_test = ttk.Button(pb, text="✔ Test camera", command=self.test_camera)
-        self.btn_test.pack(side="left")
         detf = ttk.Frame(pb)  # like "Open video": the main action, and a menu with the other windows
         detf.pack(side="left", padx=(6, 0))
         self.btn_detach = ttk.Button(detf, text="⧉ Detach preview", command=self.toggle_detach)
         self.btn_detach.pack(side="left")
         self.btn_detach_more = ttk.Button(detf, text="▾", width=2, command=self._detach_menu)
         self.btn_detach_more.pack(side="left", padx=(2, 0))
-        self.btn_zcheck = ttk.Button(pb, text="⌕ Check zoom", command=self.check_zoom)
-        self.btn_zcheck.pack(side="left", padx=(6, 0))
         optf = ttk.Frame(left)
         optf.grid(row=2, column=0, sticky="w", pady=(8, 0))
         ttk.Checkbutton(optf, text="Show preview while recording",
@@ -2033,6 +2030,12 @@ class App(tk.Tk):
         self.btn_reselect = ttk.Button(row12, text="🖵 Choose what to share…",
                                        command=self.reselect_screen)
         self.btn_reselect.pack(side="left")
+        row13 = ttk.Frame(zf)  # the checks of the camera chosen under "Controls for"
+        row13.grid(row=13, column=0, columnspan=3, sticky="w", pady=(10, 0))
+        self.btn_test = ttk.Button(row13, text="✔ Test camera", command=self.test_camera)
+        self.btn_test.pack(side="left")
+        self.btn_zcheck = ttk.Button(row13, text="⌕ Check zoom", command=self.check_zoom)
+        self.btn_zcheck.pack(side="left", padx=(6, 0))
 
         # ================= Video tab: source, additional cameras, and Encoding as a sub group
         tabs["video"].columnconfigure(0, weight=1)
@@ -2229,8 +2232,8 @@ class App(tk.Tk):
             cbh = ttk.Combobox(af2, textvariable=self.v[SHAPE_KEYS[c]], values=list(SHAPES),
                                width=16, state="readonly")
             cbh.grid(row=r, column=1, sticky="w", padx=8, pady=4)
-            spr = ttk.Spinbox(af2, from_=ROUND_MIN, to=ROUND_MAX, width=4,
-                              textvariable=self.v[ROUND_KEYS[c]])
+            spr = ttk.Spinbox(af2, from_=ROUND_MIN, to=ROUND_MAX, increment=0.5, format="%.2f",
+                              width=6, textvariable=self.v[ROUND_KEYS[c]])
             spr.grid(row=r, column=2, sticky="w", padx=8, pady=4)
             self.sp_round.append(spr)
             cbs = ttk.Combobox(af2, textvariable=self.v[BOXS_KEYS[c]], values=list(BOX_STYLES),
@@ -2245,13 +2248,16 @@ class App(tk.Tk):
             cbz = ttk.Combobox(af2, textvariable=self.v[BSIZE_KEYS[c]], values=list(BSIZES),
                                width=5, state="readonly")
             cbz.grid(row=r, column=5, sticky="w", padx=8, pady=4)
+            cbz.bind("<<ComboboxSelected>>", lambda e, i=c: self._box_touch(i))
             self.cb_shape.append(cbh)
             self.cb_boxstyle.append(cbs)
             self.btn_boxcolor.append(bcol)
             self.cb_bsize.append(cbz)
-        ttk.Label(pg_app, text="Shapes and boxes are used when two or more cameras are joined in one "
-                               "picture. A circle crops the picture to its middle square; Auto "
-                               "border follows the picture size.", foreground="gray",
+        ttk.Label(pg_app, text="A shape and a border can be set for every camera, in any layout. In a "
+                               "single camera or in separate files a look is only drawn once you "
+                               "choose one. A circle crops the picture to its middle square (the "
+                               "recorded video is then square); Corner is the rounding in % of the "
+                               "short side, with decimals; Auto border follows the picture size.", foreground="gray",
                   wraplength=700, justify="left").grid(row=1, column=0, sticky="w", **pad)
 
         # ---- Encoding
@@ -2992,9 +2998,58 @@ class App(tk.Tk):
     def _shape_of(self, idx):
         return self.v[SHAPE_KEYS[min(idx, 3)]].get()
 
+    def _deco_on(self, idx):
+        """Is the look (shape, box) of a picture that is not part of a joined picture wanted? Not
+        until the user chose one: a shape, or a box style/colour/size by hand."""
+        if self._shape_of(idx) != "Rectangle":
+            return True
+        return (str(min(idx, 3)) in self.v["box_touched"].get().split(",")
+                and self.v[BOXS_KEYS[min(idx, 3)]].get() != "None")
+
+    def _deco(self, src, dst, idx, w, h, fps, k=1.0):
+        """Filter chains giving the picture [src] (exactly w x h) the shape and box of camera idx, as
+        [dst]. Returns (chains, (w, h) of the result: a circle is cut to its middle square)."""
+        shape = self._shape_of(idx)
+        tag = f"d{dst}"
+        if shape == "Rectangle":
+            box = self.box_filter(idx, w, h, k)
+            return [f"[{src}]{box or 'null'}[{dst}]"], (w, h)
+        parts = []
+        if shape == "Circle":
+            w = h = _even(min(w, h))
+            parts.append(f"crop={w}:{h}")
+        parts += ["format=yuv420p", "setsar=1"]
+        style = self.v[BOXS_KEYS[min(idx, 3)]].get()
+        colour = self.v[BOX_KEYS[min(idx, 3)]].get()
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", colour):
+            colour = "#ffffff"
+        fc = [f"[{src}]" + ",".join(parts) + f"[p{tag}]"]
+        chain, last = shape_masks(tag, shape, w, h, self._border_px(idx, w, h, k), fps, colour[1:],
+                                  alpha=0.4 if style == "Transparent" else 1.0,
+                                  outline=style != "None", corner=self._corner_of(idx))
+        fc += chain
+        fc.append(f"color=c=black:s={w}x{h}:r={fps}[bk{tag}]")
+        fc.append(f"[bk{tag}][{last}]overlay=0:0:shortest=1,format=yuv420p[{dst}]")
+        return fc, (w, h)
+
+    def _pv_one(self, idx, pre, pw, ph, rec_w):
+        """filter_complex for a preview of one picture [0:v]: `pre` (flip, zoom, scale to pw x ph)
+        and then its shape and box, the border sized as in a recording rec_w wide."""
+        fc = [f"[0:v]{pre}[b0]"]
+        chains, _sz = self._deco("b0", "m0", idx, _even(pw), _even(ph), PREVIEW_FPS,
+                                 k=pw / float(max(1, rec_w)))
+        fc += chains
+        fc.append(self._pv_tail("m0", pw, ph))
+        return ["-filter_complex", ";".join(fc), "-map", "[vp]", "-f", "rawvideo", "pipe:1"]
+
+    def _pv_tail(self, label, pw, ph):
+        """Last steps of a preview picture: any size, fitted into the preview's pw x ph."""
+        return (f"[{label}]fps={PREVIEW_FPS},scale={pw}:{ph}:force_original_aspect_ratio=decrease,"
+                f"pad={pw}:{ph}:(ow-iw)/2:(oh-ih)/2:black,format=rgb24[vp]")
+
     def _corner_of(self, idx):
         try:
-            return max(ROUND_MIN, min(ROUND_MAX, int(self.v[ROUND_KEYS[min(idx, 3)]].get())))
+            return round(max(ROUND_MIN, min(ROUND_MAX, float(self.v[ROUND_KEYS[min(idx, 3)]].get()))), 2)
         except (tk.TclError, ValueError):
             return DEFAULTS["round1"]
 
@@ -3276,7 +3331,7 @@ class App(tk.Tk):
         self.cb_bg_size.state(["!disabled", "readonly"] if bg_on else ["disabled"])
         for i in range(4):
             exists = i == 0 or bool(self.xcam[i - 1]["on"].get())
-            on = joined and not busy and exists
+            on = not busy and exists  # the look of a picture can be set in every layout
             self.cb_boxstyle[i].state(["!disabled", "readonly"] if on else ["disabled"])
             self.sp_vdelay[i].state(["!disabled"] if (exists and not busy) else ["disabled"])
             self.btn_boxcolor[i].state(["!disabled"] if on else ["disabled"])
@@ -3286,7 +3341,7 @@ class App(tk.Tk):
             self.cb_bsize[i].state(["!disabled", "readonly"] if on else ["disabled"])
             self.sp_round[i].state(["!disabled"] if (on and self.v[SHAPE_KEYS[i]].get()
                                                      == "Rounded rectangle") else ["disabled"])
-            movable = on and ((lay == LAYOUT_PIP and self._pos_of(i) != "full")
+            movable = on and joined and ((lay == LAYOUT_PIP and self._pos_of(i) != "full")
                               or (lay == LAYOUT_BG and (i == 0 or exists)))
             for sc in self.sc_move[i]:
                 sc.state(["!disabled"] if movable else ["disabled"])
@@ -5249,7 +5304,12 @@ class App(tk.Tk):
         zoom_vf = self._primary_vf(v, kind)
         fc = []
         if separate or (n == 1 and not bgl):
-            fc.append(f"[0:v]{zoom_vf or 'null'}[m0]")
+            if self._deco_on(ids[0]):  # shape and box of a picture that is not joined
+                fc.append(f"[0:v]{zoom_vf or 'null'}[b0]")
+                chains, _sz = self._deco("b0", "m0", ids[0], _even(W), _even(H), fps)
+                fc += chains
+            else:
+                fc.append(f"[0:v]{zoom_vf or 'null'}[m0]")
         else:
             pres = [zoom_vf] + [self._cam_view(ids[k]) for k in range(1, n)]
             srcs = [src0] + [tuple(int(x) for x in sizes[k].split("x")) for k in range(1, n)]
@@ -5265,7 +5325,13 @@ class App(tk.Tk):
                         sw, sh = res_wh(sizes[k])
                         chain.append(f"scale={sw}:{sh}")
                 chain.append("format=yuv420p")
-                fc.append(f"[{k}:v]{','.join(chain)}[m{k}]")
+                if self._deco_on(ids[k]):
+                    fc.append(f"[{k}:v]{','.join(chain)}[b{k}]")
+                    sw, sh = res_wh(sizes[k])
+                    chains, _sz = self._deco(f"b{k}", f"m{k}", ids[k], _even(sw), _even(sh), fps)
+                    fc += chains
+                else:
+                    fc.append(f"[{k}:v]{','.join(chain)}[m{k}]")
         # the preview shows camera "Controls for" when the cameras are recorded separately, or all
         # of them in a grid
         ksel = ids.index(self.ctl) if ((separate or tracks) and self.ctl in ids) else 0
@@ -5279,7 +5345,8 @@ class App(tk.Tk):
                 fc += self._grid_filters([f"t{k}" for k in range(n)], pw, ph)
             else:
                 fc.append(f"[m{ksel}]split=2[r{ksel}][p0]")
-                fc.append(f"[p0]fps={PREVIEW_FPS},scale={pw}:{ph},format=rgb24[vp]")
+                fc.append(f"[p0]fps={PREVIEW_FPS},scale={pw}:{ph}:force_original_aspect_ratio=decrease,"
+                          f"pad={pw}:{ph}:(ow-iw)/2:(oh-ih)/2:black,format=rgb24[vp]")
         # live stream: one picture, the joined one or the camera "Controls for"
         stream = self._stream_target(v) if not test else None
         sv = None
@@ -5405,7 +5472,7 @@ class App(tk.Tk):
         v = self._values()
         self._out_extras = []
         if (self.extra_cams() or self.extra_mics() or v["layout"] == LAYOUT_BG
-                or (self._stream_target(v) and not test)):
+                or self._deco_on(0) or (self._stream_target(v) and not test)):
             return self._build_multi(v, out_path, preview, test)
         kind = self.src_kind()
         cmd = ["ffmpeg", "-hide_banner"] + ([] if kind == "wayland" else ["-nostdin"])
@@ -5562,9 +5629,11 @@ class App(tk.Tk):
         cmd = (["ffmpeg", "-hide_banner"] + ([] if kind == "wayland" else ["-nostdin"]) +
                ["-loglevel", "warning", "-fflags", "nobuffer"])
         fc = []
+        src_wh = {}  # k -> (size of the input, width of the recorded picture)
         for k, i in enumerate(ids):
             if i == 0 and kind != "camera":
                 cmd += self._video_input(PREVIEW_FPS, want=self._preview_dims())
+                src_wh[k] = (self._preview_dims(), self.screen_out()[0])
             else:
                 path = self._path_of(i)
                 modes = self._modes_for(path)
@@ -5584,9 +5653,17 @@ class App(tk.Tk):
                     mode_res, mode_fps = res, fps
                 cmd += ["-f", "v4l2", "-input_format", "mjpeg", "-video_size", mode_res,
                         "-framerate", str(mode_fps), "-i", path]
+                src_wh[k] = (res_wh(mode_res), res_wh(res)[0])
             view = self._cam_view(i)
             if v["preview_all"] or n == 1 or k == (ids.index(self.ctl) if self.ctl in ids else 0):
-                fc.append(f"[{k}:v]{view or 'null'}[t{k}]")
+                if self._deco_on(i) and src_wh.get(k) and src_wh[k][0]:
+                    (sw, sh), rw = src_wh[k]
+                    fc.append(f"[{k}:v]{view or 'null'}[u{k}]")
+                    chains, _sz = self._deco(f"u{k}", f"t{k}", i, _even(sw), _even(sh),
+                                             PREVIEW_FPS, k=sw / float(max(1, rw)))
+                    fc += chains
+                else:
+                    fc.append(f"[{k}:v]{view or 'null'}[t{k}]")
         if v["preview_all"] or n == 1:
             fc += self._grid_filters([f"t{k}" for k in range(n)], pw, ph)
         else:  # only the selected camera in the main picture (the others go to their windows)
@@ -5615,10 +5692,12 @@ class App(tk.Tk):
         pw, ph = preview_size(res, self._box())
         pz = self._cam_view(c)
         vf = f"fps={PREVIEW_FPS}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
-        return ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "warning",
+        head = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "warning",
                 "-fflags", "nobuffer", "-f", "v4l2", "-input_format", "mjpeg",
-                "-video_size", mode_res, "-framerate", str(mode_fps), "-i", path,
-                "-vf", vf, "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]
+                "-video_size", mode_res, "-framerate", str(mode_fps), "-i", path]
+        if self._deco_on(c):
+            return head + self._pv_one(c, vf, pw, ph, res_wh(res)[0])
+        return head + ["-vf", vf, "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]
 
     def _build_preview_multi(self, cams):
         """Live preview of several cameras joined as they will be recorded (small cheap modes)."""
@@ -5684,10 +5763,12 @@ class App(tk.Tk):
             pw, ph = self._preview_dims()
             pz = self._cam_view(0)
             vf = f"fps={PREVIEW_FPS}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
-            return (["ffmpeg", "-hide_banner"] + ([] if self.src_kind() == "wayland" else ["-nostdin"])
+            head = (["ffmpeg", "-hide_banner"] + ([] if self.src_kind() == "wayland" else ["-nostdin"])
                     + ["-loglevel", "warning", "-fflags", "nobuffer"]
-                    + self._video_input(PREVIEW_FPS, want=self._preview_dims())
-                    + ["-vf", vf, "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"])
+                    + self._video_input(PREVIEW_FPS, want=self._preview_dims()))
+            if self._deco_on(0):
+                return head + self._pv_one(0, vf, pw, ph, self.screen_out()[0])
+            return head + ["-vf", vf, "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]
         try:
             fps = int(self.v["fps"].get())
         except ValueError:
@@ -5702,12 +5783,13 @@ class App(tk.Tk):
         pw, ph = preview_size(res, self._box())
         pz = self._cam_view(0)
         vf = f"fps={PREVIEW_FPS}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
-        return ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "warning",
+        head = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "warning",
                 "-fflags", "nobuffer", "-f", "v4l2", "-input_format", "mjpeg",
                 "-video_size", mode_res, "-framerate", str(mode_fps),
-                "-i", self.cam_path(),
-                "-vf", vf, "-pix_fmt", "rgb24",
-                "-f", "rawvideo", "pipe:1"]
+                "-i", self.cam_path()]
+        if self._deco_on(0):
+            return head + self._pv_one(0, vf, pw, ph, res_wh(res)[0])
+        return head + ["-vf", vf, "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]
 
     # ---------------------------------------------------------- recording
     def start(self):
