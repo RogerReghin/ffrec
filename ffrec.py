@@ -1198,8 +1198,9 @@ class App(tk.Tk):
         self.zoom_scale.state(["disabled"] if locked else ["!disabled"])
         self.cb_zoom_mode.state(["disabled"] if (recording or testing) else ["!disabled"])
         if self._hw_mode():
-            hint = ("Camera zoom is done by the camera itself and can be changed live. Some "
-                    "cameras ignore it at high resolutions: 'Check zoom' tells you.")
+            hint = ("Camera zoom is done by the camera itself and can be changed live. The preview "
+                    "uses the resolution you will record, because cameras zoom less (or not at "
+                    "all) at high resolutions: 'Check zoom' tells you.")
         elif recording:
             hint = "Digital zoom is fixed while recording; it applies the next time you start."
         else:
@@ -1642,6 +1643,11 @@ class App(tk.Tk):
             fps = 30
         res = self.v["res"].get()
         mode_res, mode_fps = pick_preview_mode(self.modes, res, fps)
+        if self._hw_mode():
+            # The camera's own zoom is not the same amount in every camera mode (many cameras
+            # limit or change it at higher resolutions). So with camera zoom the preview opens
+            # the exact mode that will be recorded, and shows the zoom you will really get.
+            mode_res, mode_fps = res, fps
         pw, ph = preview_size(res)
         pz = zoom_crop(self.digital_zoom())
         vf = f"fps={PREVIEW_FPS}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
