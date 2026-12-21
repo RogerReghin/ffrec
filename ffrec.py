@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """ffrec - small Tkinter GUI for recording a V4L2 webcam + PulseAudio with ffmpeg.
 
-Requirements (Ubuntu / Zorin):
+Requirements (Ubuntu / Zorin), when run as a plain script:
     sudo apt install ffmpeg v4l-utils python3-tk
+Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreamer1.0-pipewire
+(Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
+
+APP_VERSION = "v23"
 
 import glob
 import json
@@ -78,10 +82,28 @@ DEFAULTS = {
 }
 
 
+def host_env():
+    """Environment for the desktop's own programs (xdg-open, notify-send...). Inside the
+    AppImage the bundled Python/GTK/GStreamer settings must not leak into them."""
+    bundle = os.environ.get("FFREC_BUNDLE")
+    if not bundle:
+        return None
+    env = dict(os.environ)
+    for k in ("PYTHONHOME", "PYTHONPATH", "GI_TYPELIB_PATH", "GST_PLUGIN_SYSTEM_PATH_1_0",
+              "GST_PLUGIN_SCANNER", "GST_REGISTRY_1_0", "GST_PLUGIN_PATH_1_0", "TCL_LIBRARY",
+              "TK_LIBRARY", "SPA_PLUGIN_DIR", "PIPEWIRE_MODULE_DIR", "GSETTINGS_SCHEMA_DIR",
+              "GDK_PIXBUF_MODULE_FILE", "GDK_PIXBUF_MODULEDIR", "LD_LIBRARY_PATH", "XDG_DATA_DIRS"):
+        env.pop(k, None)
+    env["PATH"] = ":".join(p for p in env.get("PATH", "").split(":") if not p.startswith(bundle))
+    if os.environ.get("FFREC_ORIG_XDG_DATA_DIRS"):
+        env["XDG_DATA_DIRS"] = os.environ["FFREC_ORIG_XDG_DATA_DIRS"]
+    return env
+
+
 def default_videos_dir():
     try:
         out = subprocess.run(["xdg-user-dir", "VIDEOS"], capture_output=True,
-                             text=True, timeout=3).stdout.strip()
+                             text=True, timeout=3, env=host_env()).stdout.strip()
         if out:
             return out
     except Exception:
@@ -589,6 +611,8 @@ class ScreenPortal:
         self.conn = None
         self.session = None
         self.ctx = None
+        self.revoked = False   # True when the desktop ended the sharing (e.g. "Stop sharing")
+        self._closing = False
 
     def _prop(self, name):
         GLib = self._GLib
@@ -680,6 +704,7 @@ class ScreenPortal:
                 Gio.DBusCallFlags.NONE, 10000, None, None)
             fd = fds.get(r.unpack()[0])
             w, h = (int(size[0]), int(size[1])) if size else (0, 0)
+            threading.Thread(target=self._watch_closed, daemon=True).start()
             return {"fd": fd, "node": int(node), "w": w, "h": h,
                     "token": res.get("restore_token", "") or ""}
         except Exception:
@@ -688,8 +713,29 @@ class ScreenPortal:
         finally:
             self.ctx.pop_thread_default()
 
+    def _watch_closed(self):
+        """Wait for the portal's Session.Closed signal: the user (or the desktop) ended the sharing."""
+        GLib, Gio = self._GLib, self._Gio
+        ctx = GLib.MainContext.new()
+        ctx.push_thread_default()
+        sess = self.session
+
+        def on_closed(*_a):
+            if not self._closing:
+                self.revoked = True
+        sid = self.conn.signal_subscribe(self.BUS, "org.freedesktop.portal.Session", "Closed",
+                                         sess, None, Gio.DBusSignalFlags.NONE, on_closed)
+        try:
+            while not self._closing and not self.revoked and self.session:
+                ctx.iteration(False)
+                time.sleep(0.1)
+        finally:
+            self.conn.signal_unsubscribe(sid)
+            ctx.pop_thread_default()
+
     def close(self):
         """End the sharing session (the 'screen is being shared' indicator goes away)."""
+        self._closing = True
         sess, self.session = self.session, None
         if sess and self.conn:
             try:
@@ -1058,7 +1104,7 @@ class App(tk.Tk):
         super().__init__()
         apply_flat_theme(self)
         self.log_colors = (FIELD, TEXT, BORDER, False)  # colors for the plain tk widgets
-        self.title("FFmpeg Webcam Recorder")
+        self.title(f"FFmpeg Webcam Recorder {APP_VERSION}")
         self.resizable(False, False)
 
         self.proc = None
@@ -1071,6 +1117,9 @@ class App(tk.Tk):
         # zoom state
         self.session = session_type()  # 'wayland' or 'x11': decides how the screen is captured
         self._feed_size = None         # size of the frames the Wayland feeder sends
+        self.rec_screen = False        # is the running recording a desktop one?
+        self.share_lost = None         # why the desktop sharing ended by itself, if it did
+        self._prog = (None, 0.0)       # last ffmpeg 'time=' seen and when it changed (stall watch)
         self.tray = None               # the system-tray helper process, while recording
         self.tray_ready = False
         self.tray_hidden = False       # is the main window hidden because of the tray?
@@ -2943,7 +2992,10 @@ class App(tk.Tk):
             self.frame_reader.start()
             self._show_placeholder("Starting camera…")
 
-        if self.v["tray_hide"].get() and self.src_kind() != "camera":
+        self.rec_screen = self.src_kind() != "camera"
+        self.share_lost = None
+        self._prog = (None, time.time())
+        if self.v["tray_hide"].get() and self.rec_screen:
             self._tray_start()
         self.stopping = False
         self.lbl_saved.config(text="")
@@ -3000,7 +3052,7 @@ class App(tk.Tk):
 
     def open_video(self):
         if self.last_saved and os.path.exists(self.last_saved):
-            subprocess.Popen(["xdg-open", self.last_saved],
+            subprocess.Popen(["xdg-open", self.last_saved], env=host_env(),
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def open_folder(self):
@@ -3015,12 +3067,12 @@ class App(tk.Tk):
                     ["gdbus", "call", "--session", "--dest", "org.freedesktop.FileManager1",
                      "--object-path", "/org/freedesktop/FileManager1",
                      "--method", "org.freedesktop.FileManager1.ShowItems", f"['{uri}']", ""],
-                    capture_output=True, timeout=5)
+                    capture_output=True, timeout=5, env=host_env())
                 if r.returncode == 0:
                     return
             except Exception:
                 pass
-        subprocess.Popen(["xdg-open", os.path.dirname(self.last_saved)],
+        subprocess.Popen(["xdg-open", os.path.dirname(self.last_saved)], env=host_env(),
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def _open_menu(self):
@@ -3063,6 +3115,8 @@ class App(tk.Tk):
                 m_s = re.search(r"speed=\s*(\S+)", last_stat)
                 m_d = re.search(r"drop=\s*(\d+)", last_stat)
                 m_f = re.search(r"fps=\s*([\d.]+)", last_stat)
+                if m_t and m_t.group(1) != self._prog[0]:
+                    self._prog = (m_t.group(1), time.time())
                 txt = (f"● REC  {m_t.group(1) if m_t else ''}  "
                        f"{m_f.group(1) if m_f else '?'} fps  "
                        f"speed {m_s.group(1) if m_s else '?'}")
@@ -3072,10 +3126,68 @@ class App(tk.Tk):
             rc = self.proc.poll()
             if rc is not None:
                 self._finished(rc)
+            else:
+                self._watch_share()
         self.after(200, self._poll)
+
+    SHARE_STALL_SECONDS = 12
+
+    def _watch_share(self):
+        """While a desktop recording runs, notice when the screen sharing has ended."""
+        if not self.rec_screen or self.stopping or self.share_lost:
+            return
+        p = self.proc
+        portal = getattr(p, "portal", None)
+        feeder = getattr(p, "feeder", None)
+        if portal is not None and getattr(portal, "revoked", False):
+            self._share_lost("the screen sharing was ended from the desktop")
+        elif feeder is not None and feeder.poll() is not None:
+            self._share_lost("the screen capture process ended")
+        elif ((self.src_kind() == "x11" or self._keepalive)
+              and time.time() - self._prog[1] > self.SHARE_STALL_SECONDS):
+            self._share_lost(f"no new picture arrived for {self.SHARE_STALL_SECONDS} seconds")
+
+    def _share_lost(self, why):
+        """The desktop is no longer being captured: finish like a manual Stop (without the extra
+        seconds, nothing more can arrive) so that the file is closed properly."""
+        if self.share_lost or self.stopping:
+            return
+        self.share_lost = why
+        self.stopping = True
+        self.btn_stop.config(state="disabled")
+        self._log(f"Desktop sharing stopped: {why}. Finishing the recording like a manual Stop.")
+        feeder = getattr(self.proc, "feeder", None)
+        if feeder is not None and feeder.poll() is None:
+            feeder.terminate()  # closes ffmpeg's input so that it can finish
+        self._countdown(0)
+
+    def _share_alert(self, ok, rc):
+        """Tell the user that the desktop recording ended by itself."""
+        why = self.share_lost or f"ffmpeg ended by itself (exit code {rc})"
+        if ok and (self.share_lost or rc == 0):
+            tail = f"The video up to that moment was saved:\n{self.out_path}"
+        elif ok:
+            tail = ("The file may be incomplete or unplayable:\n" + str(self.out_path))
+        else:
+            tail = "No video file could be saved."
+        msg = f"The desktop recording has stopped: {why}.\n\n{tail}"
+        self._log("⚠ " + msg.replace("\n\n", " ").replace("\n", " "))
+        self.lbl_status.config(text="Desktop recording stopped")
+        if shutil.which("notify-send"):
+            try:
+                subprocess.Popen(["notify-send", "-u", "critical", "ffrec",
+                                  "Desktop recording has stopped"], env=host_env(),
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except OSError:
+                pass
+        self.share_lost = None
+        self.bell()
+        self._tray_show_window()
+        messagebox.showwarning("Desktop recording stopped", msg, parent=self)
 
     def _finished(self, rc):
         self._tray_stop()  # remove the tray icon, show the window again
+        lost = self.rec_screen and (bool(self.share_lost) or not self.stopping)
         elapsed = time.time() - self.start_time
         ok = os.path.exists(self.out_path or "") and os.path.getsize(self.out_path) > 0
         if ok:
@@ -3102,6 +3214,11 @@ class App(tk.Tk):
         self.cb_fps.state(["!disabled", "readonly"])
         if ok:
             self._maybe_fix_sync()
+        self.rec_screen = False
+        if lost:  # the desktop sharing ended by itself
+            self.after(150, lambda: self._share_alert(ok, rc))
+        else:
+            self.share_lost = None
 
     def _maybe_fix_sync(self):
         """Compare when ffmpeg got the first picture and the first sound. This is logged, and
