@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v52"
+APP_VERSION = "v53"
 
 import glob
 import json
@@ -1693,6 +1693,9 @@ class App(tk.Tk):
         self.preview_err = []
         self.preview_err_thread = None
         self.test_proc = None
+        self._solo = None           # camera number, only while a command for that camera alone is made
+        self._test_idx = 0          # the camera the running (or last) test looks at
+        self._test_info = {}
         self.test_err = []
         self.test_err_thread = None
         self.test_t0 = 0.0
@@ -1971,8 +1974,12 @@ class App(tk.Tk):
         self.zoom_scale.grid(row=0, column=1, sticky="ew", padx=8)
         self.lbl_zoom = ttk.Label(zf, text="×1.0", width=12, anchor="e")
         self.lbl_zoom.grid(row=0, column=2)
-        self.btn_zreset = ttk.Button(zf, text="Reset", command=self._zoom_reset)
-        self.btn_zreset.grid(row=1, column=2, sticky="ew", pady=(6, 0))
+        zbf = ttk.Frame(zf)
+        zbf.grid(row=1, column=2, sticky="e", pady=(6, 0))
+        self.btn_zreset = ttk.Button(zbf, text="Reset", width=6, command=self._zoom_reset)
+        self.btn_zreset.pack(side="left")
+        self.btn_zcheck = ttk.Button(zbf, text="⌕ Check zoom", command=self.check_zoom)
+        self.btn_zcheck.pack(side="left", padx=(4, 0))
         ttk.Label(zf, text="Type").grid(row=1, column=0, sticky="w", pady=(6, 0))
         self.cb_zoom_mode = ttk.Combobox(zf, textvariable=self.v["zoom_mode"],
                                          values=[ZOOM_DIGITAL], state="readonly", width=22)
@@ -2034,8 +2041,6 @@ class App(tk.Tk):
         row13.grid(row=13, column=0, columnspan=3, sticky="w", pady=(10, 0))
         self.btn_test = ttk.Button(row13, text="✔ Test camera", command=self.test_camera)
         self.btn_test.pack(side="left")
-        self.btn_zcheck = ttk.Button(row13, text="⌕ Check zoom", command=self.check_zoom)
-        self.btn_zcheck.pack(side="left", padx=(6, 0))
 
         # ================= Video tab: source, additional cameras, and Encoding as a sub group
         tabs["video"].columnconfigure(0, weight=1)
@@ -2144,6 +2149,7 @@ class App(tk.Tk):
         # ---- background layout: a picture behind a table of cells
         bgf = ttk.LabelFrame(pg_lay, text="Background image layout")
         bgf.grid(row=1, column=0, sticky="ew", **pad)
+        self.grp_bg = bgf
         bgf.columnconfigure(1, weight=1)
         ttk.Label(bgf, text="Background image").grid(row=0, column=0, sticky="w", **pad)
         self.ent_bg = ttk.Entry(bgf, textvariable=self.v["bg_image"])
@@ -2181,7 +2187,9 @@ class App(tk.Tk):
             row=4, column=0, columnspan=3, sticky="w", padx=8, pady=(0, 6))
         pf = ttk.LabelFrame(pg_lay, text="Picture-in-picture places / position inside the cell")
         pf.grid(row=2, column=0, sticky="ew", **pad)
+        self.grp_pip = pf
         gl = ttk.Frame(pf)
+        self.pip_gl = gl
         gl.grid(row=0, column=0, columnspan=4, sticky="w", padx=8, pady=(8, 0))
         ttk.Label(gl, text="Places grid").pack(side="left")
         self.cb_pipgrid = ttk.Combobox(gl, textvariable=self.v["pip_grid"], values=list(PIP_GRIDS),
@@ -2213,11 +2221,8 @@ class App(tk.Tk):
             self.sc_move.append(scs)
             self.btn_moverst.append(rst)
         self._build_pos_grids()
-        ttk.Label(pf, text="One camera can fill the picture; the others sit on it as small insets. "
-                           "Two cameras cannot share a place. The sliders move a camera inside its "
-                           "place (picture-in-picture) or its cell (background image).",
-                  foreground="gray", wraplength=640, justify="left").grid(
-            row=3, column=0, columnspan=4, sticky="w", padx=8, pady=(0, 6))
+        self.pip_note = ttk.Label(pf, text="", foreground="gray", wraplength=640, justify="left")
+        self.pip_note.grid(row=3, column=0, columnspan=4, sticky="w", padx=8, pady=(0, 6))
 
         # ---- Appearance: shape, box, colour and border of each picture, one line per camera
         af2 = ttk.LabelFrame(pg_app, text="Pictures")
@@ -2559,7 +2564,9 @@ class App(tk.Tk):
                 min(PREVIEW_CAP[1], max(PREVIEW_MIN[1], h)))
 
     def _preview_dims(self):
-        if self.v["layout"].get() == LAYOUT_BG:
+        if self._solo is not None and self._solo > 0:
+            return preview_size(self._solo_size, self._box())
+        if self.v["layout"].get() == LAYOUT_BG and self._solo is None:
             return preview_size("%dx%d" % self._bg_size(), self._box())
         if self.src_kind() == "camera":
             return preview_size(self.v["res"].get(), self._box())
@@ -2811,6 +2818,8 @@ class App(tk.Tk):
 
     def extra_cams(self):
         """Device paths of the enabled additional cameras (no duplicates, no screens)."""
+        if self._solo is not None:
+            return []
         seen = {self.cam_path()}
         out = []
         for row in self.xcam:
@@ -2825,6 +2834,8 @@ class App(tk.Tk):
 
     def extra_cam_indices(self):
         """Row numbers (0..2) of the cameras extra_cams() returns, for their box colours."""
+        if self._solo is not None:
+            return []
         seen = {self.cam_path()}
         out = []
         for i, row in enumerate(self.xcam):
@@ -2838,6 +2849,8 @@ class App(tk.Tk):
 
     def extra_mics(self):
         """[(pulse source, gain 0..2)] of the enabled additional microphones."""
+        if self._solo is not None:
+            return []
         out = []
         for row in self.xmic:
             if not row["on"].get():
@@ -2922,6 +2935,8 @@ class App(tk.Tk):
 
     def extra_mic_delays(self):
         """Seconds each enabled additional microphone is held back (same order as extra_mics)."""
+        if self._solo is not None:
+            return []
         out = []
         for row in self.xmic:
             if not row["on"].get():
@@ -3046,6 +3061,31 @@ class App(tk.Tk):
         """Last steps of a preview picture: any size, fitted into the preview's pw x ph."""
         return (f"[{label}]fps={PREVIEW_FPS},scale={pw}:{ph}:force_original_aspect_ratio=decrease,"
                 f"pad={pw}:{ph}:(ow-iw)/2:(oh-ih)/2:black,format=rgb24[vp]")
+
+    def _show_layout_groups(self, lay):
+        """The Background image group only with that layout; the places grid only with
+        picture-in-picture (the sliders that move a camera inside its cell also serve the
+        background layout, so that layout keeps the group, without the grid)."""
+        if lay == LAYOUT_BG:
+            self.grp_bg.grid()
+        else:
+            self.grp_bg.grid_remove()
+        if lay in (LAYOUT_PIP, LAYOUT_BG):
+            self.grp_pip.grid()
+            pip = lay == LAYOUT_PIP
+            for w in [self.pip_gl] + list(self.pos_cols.values()):
+                if pip:
+                    w.grid()
+                else:
+                    w.grid_remove()
+            self.grp_pip.config(text="Picture-in-picture places / position inside the cell" if pip
+                                else "Position inside the cell")
+            self.pip_note.config(text=(
+                "One camera can fill the picture; the others sit on it as small insets. Two cameras "
+                "cannot share a place. The sliders move a camera inside its place." if pip else
+                "The sliders move a camera inside its cell of the table."))
+        else:
+            self.grp_pip.grid_remove()
 
     def _corner_of(self, idx):
         try:
@@ -3324,6 +3364,7 @@ class App(tk.Tk):
         lay = self.v["layout"].get()
         joined = (any_cam or lay == LAYOUT_BG) and lay not in SPLIT_LAYOUTS
         self.cb_layout.state(["!disabled", "readonly"] if not busy else ["disabled"])
+        self._show_layout_groups(lay)
         bg_on = lay == LAYOUT_BG and not busy
         for w in (self.ent_bg, self.btn_bg_browse, self.btn_bg_clear, self.sp_bg_margin, self.sp_bg_gap):
             w.state(["!disabled"] if bg_on else ["disabled"])
@@ -4570,6 +4611,10 @@ class App(tk.Tk):
 
     def _active_cams(self):
         """[(camera number, device path)] of the cameras a recording opens (screens excluded)."""
+        if self._solo is not None:
+            if self._solo > 0:
+                return [(self._solo, self._path_of(self._solo))]
+            return [(0, self.cam_path())] if self.src_kind() == "camera" else []
         out = [(0, self.cam_path())] if self.src_kind() == "camera" else []
         return out + [(r + 1, pth) for r, pth in zip(self.extra_cam_indices(), self.extra_cams())]
 
@@ -4920,20 +4965,88 @@ class App(tk.Tk):
                                       "turn off hardware acceleration.")
             return
         self._stop_preview()
-        self._with_feed(self._test_go)
+        self._test_idx = self.ctl if self.ctl in self._ctl_ids() else 0  # the camera in "Controls for"
+        if self._test_idx > 0:  # an additional camera is always a v4l2 device: no screen feed needed
+            self._test_go()
+        else:
+            self._with_feed(self._test_go)
+
+    def _build_test_cam(self, i):
+        """Test run of additional camera i on its own: its recorded mode, its zoom, flip, shape and
+        box, encoded and thrown away, with a small live picture."""
+        v = self._values()
+        row = self.xcam[i - 1]
+        dev = self._path_of(i)
+        try:
+            base_fps = int(v["fps"])
+        except (TypeError, ValueError):
+            base_fps = 30
+        size, rate = pick_mode_for(self._modes_for(dev), (0, 0), wanted=row["res"].get(),
+                                   wanted_fps=row["fps"].get(), fps=base_fps)
+        self._solo_size, self._solo_rate = size, int(rate)
+        sw, sh = res_wh(size)
+        cmd = ["ffmpeg", "-hide_banner", "-nostdin"]
+        if v["hw"]:
+            cmd += ["-vaapi_device", v["vaapi_device"]]
+        cmd += ["-thread_queue_size", "1024", "-f", "v4l2", "-input_format", "mjpeg",
+                "-video_size", size, "-framerate", str(rate), "-i", dev]
+        chain = []
+        view = self._cam_view(i)
+        if view:
+            chain.append(view)
+            if self._cam_crop(i):
+                chain.append(f"scale={sw}:{sh}")
+        chain.append("format=yuv420p")
+        fc = [f"[0:v]{','.join(chain)}[b0]"]
+        if self._deco_on(i):
+            chains, _sz = self._deco("b0", "m0", i, _even(sw), _even(sh), int(rate))
+            fc += chains
+        else:
+            fc.append("[b0]null[m0]")
+        pw, ph = self._preview_dims()
+        fc.append("[m0]split=2[r0][p0]")
+        fc.append(self._pv_tail("p0", pw, ph).replace("[p0]fps", "[p0]fps", 1))
+        if v["hw"]:
+            fc.append("[r0]format=nv12,hwupload[e0]")
+            enc = ["-map", "[e0]", "-c:v", "h264_vaapi"] + (["-low_power", "1"] if v["lowpower"] else []) + [
+                "-qp", str(v["quality"])]
+        else:
+            enc = ["-map", "[r0]", "-c:v", "libx264", "-preset", "veryfast", "-crf", str(v["quality"])]
+        return cmd + ["-filter_complex", ";".join(fc)] + enc + [
+            "-an", "-t", str(TEST_SECONDS), "-f", "null", "-",
+            "-map", "[vp]", "-an", "-pix_fmt", "rgb24", "-t", str(TEST_SECONDS),
+            "-f", "rawvideo", "pipe:1"]
 
     def _test_go(self):
         if self.proc or self.test_proc:
             return
-        self._prepare_camera()
-        cmd = self.build_command(None, preview=True, test=True)
+        idx = self._test_idx
+        self._solo = idx  # while the command is made, the others are left out
+        try:
+            self._prepare_camera()
+            if idx:
+                cmd = self._build_test_cam(idx)
+                info = {"res": self._solo_size, "fps": self._solo_rate, "audio": False,
+                        "mic": False, "mon": False}
+            else:
+                cmd = self.build_command(None, preview=True, test=True)
+                try:
+                    want = int(self.v["fps"].get())
+                except ValueError:
+                    want = 30
+                info = {"res": self._res_label(), "fps": want, "mic": bool(self.v["audio"].get()),
+                        "mon": bool(self.v["monitor"].get())}
+                info["audio"] = info["mic"] or info["mon"]
+            pw, ph = self._preview_dims()
+        finally:
+            self._solo = None
+        self._test_info = info
         self._log("$ " + " ".join(shlex.quote(c) for c in cmd))
         try:
             p = self._spawn(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         except OSError as e:
             messagebox.showerror("Failed to start ffmpeg", str(e))
             return
-        pw, ph = self._preview_dims()
         self.test_proc = p
         self.test_err = []
         self.test_t0 = time.time()
@@ -4944,21 +5057,17 @@ class App(tk.Tk):
         self.btn_preview.config(state="disabled")
         self.btn_start.config(state="disabled")
         self._show_placeholder("Starting camera…")
-        self._set_result("info", "Testing camera…")
+        self._set_result("info", f"Testing camera {self._test_idx + 1}…")
         self._refresh_zoom_state()
 
     def _test_finished(self, rc):
         self.test_err_thread.join(timeout=1)
         text = "\n".join(self.test_err)
-        try:
-            want = int(self.v["fps"].get())
-        except ValueError:
-            want = 30
-        level, msg = analyze_test(rc, text, self._res_label(), want,
-                                  bool(self.v["audio"].get() or self.v["monitor"].get()),
-                                  bool(self.v["hw"].get()),
-                                  monitor=bool(self.v["monitor"].get()),
-                                  mic=bool(self.v["audio"].get()))
+        t = self._test_info
+        level, msg = analyze_test(rc, text, t["res"], t["fps"], t["audio"], bool(self.v["hw"].get()),
+                                  monitor=t["mon"], mic=t["mic"])
+        if len(self._ctl_ids()) > 1:
+            msg = f"Camera {self._test_idx + 1}: " + msg
         self._set_result(level, msg)
         self._log("Camera test: " + msg.replace("\n", " | "))
         if level == "error":
@@ -5031,6 +5140,9 @@ class App(tk.Tk):
                 v[k] = var.get()
             except tk.TclError:  # a spinbox left empty or non-numeric
                 v[k] = DEFAULTS[k]
+        if self._solo is not None:  # one camera on its own: no joining, no background, no stream
+            v["layout"] = LAYOUT_SIDE
+            v["stream_on"] = False
         return v
 
     def _primary_vf(self, v, kind):
@@ -5115,7 +5227,7 @@ class App(tk.Tk):
 
     def _res_label(self):
         """The resolution the video is recorded at (for the file name)."""
-        if self.v["layout"].get() == LAYOUT_BG:
+        if self.v["layout"].get() == LAYOUT_BG and self._solo is None:
             return "%dx%d" % self._bg_size()
         if self.src_kind() != "camera":
             return "%dx%d" % self.screen_out()
