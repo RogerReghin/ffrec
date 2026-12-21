@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v60"
+APP_VERSION = "v61"
 
 import glob
 import json
@@ -499,6 +499,41 @@ def list_loopbacks():
                 nm = "Virtual camera"
             out.append((f"{nm} ({node})", node))
     return out
+
+
+def source_info(name):
+    """What PulseAudio/PipeWire says about a recording source: {'name', 'mute', 'volume'}.
+    'default' is resolved to the real device. Values are None when pactl cannot tell."""
+    def pactl(*args):
+        try:
+            r = subprocess.run(["pactl", *args], capture_output=True, text=True, timeout=5)
+            return r.stdout.strip() if r.returncode == 0 else None
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+    real = name
+    if name in ("", "default", None):
+        real = pactl("get-default-source") or name
+    mute = pactl("get-source-mute", real)
+    vol = pactl("get-source-volume", real)
+    pcts = [int(x) for x in re.findall(r"(\d+)%", vol or "")]
+    return {"name": real,
+            "mute": None if mute is None else ("yes" in mute.lower()),
+            "volume": max(pcts) if pcts else None}
+
+
+def silence_level(path, seconds=900):
+    """Loudest sample (dB) in the first `seconds` of the sound of a file; None if there is no sound
+    track or it cannot be read. About -91 dB or lower means silence."""
+    try:
+        q = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-t", str(seconds), "-i", path, "-vn",
+                            "-af", "volumedetect", "-f", "null", "-"], capture_output=True,
+                           text=True, timeout=300).stderr
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    m = re.search(r"max_volume:\s*(-?[\d.]+|-inf) dB", q)
+    if not m:
+        return None
+    return -999.0 if m.group(1) == "-inf" else float(m.group(1))
 
 
 def post_encode(job, raw, final, v):
@@ -3119,6 +3154,7 @@ class App(tk.Tk):
         for i, row in enumerate(self.xcam):
             row["dev"].trace_add("write", lambda *_, i=i: self._cam_device_changed(i))
             row["res"].trace_add("write", lambda *_, i=i: self._fill_cam_modes(i, fps_only=True))
+            row["res"].trace_add("write", lambda *_: self._refresh_zoom_state())
         self._detect_modes()
         self._auto_box()
         self._detect_zoom()
@@ -3335,7 +3371,8 @@ class App(tk.Tk):
                                            state="readonly")
                 self.cb_res.pack(side="left", padx=(6, 14))
                 self.cb_res.bind("<<ComboboxSelected>>",
-                                 lambda e: (self._update_fps_list(), self._restart_preview()))
+                                 lambda e: (self._update_fps_list(), self._refresh_zoom_state(),
+                                            self._restart_preview()))
                 ttk.Label(line, text="FPS").pack(side="left")
                 self.cb_fps = ttk.Combobox(line, textvariable=self.v["fps"], width=6,
                                            state="readonly")
@@ -6293,6 +6330,15 @@ class App(tk.Tk):
         else:
             self.lbl_zoom.config(text=f"×{float(self.v['zoom_digital'].get()):.1f}")
 
+    def _high_res(self, i):
+        """True when camera i is set above 1080p, where cameras often stop zooming."""
+        try:
+            label = self.v["res"].get() if i == 0 else self.xcam[i - 1]["res"].get()
+            wh = res_wh(label)
+        except (tk.TclError, IndexError, KeyError):
+            return False
+        return bool(wh) and (wh[0] > 1920 or wh[1] > 1080)
+
     def _refresh_zoom_state(self):
         recording, testing = bool(self.proc), bool(self.test_proc)
         locked = testing or (recording and not self._hw_mode())
@@ -6331,7 +6377,14 @@ class App(tk.Tk):
             self.lbl_flip_note.config(text="One direction by the camera, the other by ffmpeg.")
         else:
             self.lbl_flip_note.config(text="Flipped by ffmpeg (fixed once recording starts).")
-        if self._hw_mode():
+        high = self._hw_mode() and self._high_res(self.ctl)
+        self.lbl_zoom_hint.config(foreground="#b45309" if high else "gray")
+        if high:
+            hint = ("⚠ Many cameras ignore their own zoom at high resolutions such as 4K: the value "
+                    "changes but the picture does not. If nothing happens, lower this camera's "
+                    "resolution (1080p or 720p often works), or use Digital zoom. 'Check zoom' tests "
+                    "the camera at this resolution.")
+        elif self._hw_mode():
             hint = ("Done by the camera, live. Pan/tilt only act when zoomed in. The preview uses "
                     "the recording resolution; cameras may zoom less at 4K ('Check zoom').")
         elif recording:
@@ -6469,7 +6522,14 @@ class App(tk.Tk):
                                        capture_output=True, text=True, timeout=5)
                     err = (r.stderr or "").strip()
                     if r.returncode != 0 or err:
-                        self.lines.put(f"Camera {name}: v4l2-ctl said: {err or 'exit code %s' % r.returncode}")
+                        self.lines.put(f"Camera {name} on {dev}: v4l2-ctl said: {err or 'exit code %s' % r.returncode}")
+                    else:  # read it back: some cameras accept the command and ignore it
+                        g = subprocess.run(["v4l2-ctl", "-d", dev, "-C", name], capture_output=True,
+                                           text=True, timeout=5).stdout
+                        m = re.search(rf"{name}\s*[:=]\s*(-?\d+)", g)
+                        if m and int(m.group(1)) != int(val):
+                            self.lines.put(f"Camera {name} on {dev}: sent {val} but the camera reports "
+                                           f"{m.group(1)} (it did not accept the value).")
                 except Exception as e:
                     self.lines.put(f"Camera {name}: could not run v4l2-ctl ({e})")
         threading.Thread(target=run, daemon=True).start()
@@ -8081,6 +8141,7 @@ class App(tk.Tk):
         self._enc_hist, self._rec_t0, self._lag_min, self._stop_target = [], time.time(), None, None
         self._noise_seen = self._noise_noted = False
         self._log("$ " + " ".join(shlex.quote(c) for c in cmd))
+        self._log_audio_sources()
         if self._stream_target(self._values()):
             self._log("Live stream on (the key is hidden in this log).")
         self._start_live_server(self._values())
@@ -8368,6 +8429,44 @@ class App(tk.Tk):
         self._tray_show_window()
         messagebox.showwarning("Desktop recording stopped", msg, parent=self)
 
+    def _log_audio_sources(self):
+        """Say which device each microphone really is, and warn when it is muted or at 0%."""
+        if not self.v["audio"].get() and not any(r["on"].get() for r in self.xmic):
+            return
+        labels = []
+        if self.v["audio"].get():
+            labels.append(("Microphone 1", self.v["asource"].get()))
+        for k, r in enumerate(self.xmic):
+            if r["on"].get():
+                labels.append((f"Microphone {k + 2}", r["src"].get()))
+        for who, label in labels:
+            src = self.mic_map.get(label, label)
+            info = source_info(src)
+            bits = [f"{who}: {label} → {info['name']}"]
+            if info["mute"]:
+                bits.append("MUTED")
+            if info["volume"] is not None:
+                bits.append(f"volume {info['volume']}%")
+            self._log("Sound: " + ", ".join(bits))
+            if info["mute"] or info["volume"] == 0:
+                self._log(f"⚠ {who} is {'muted' if info['mute'] else 'at 0%'} in the sound system: the recording "
+                          "will be silent. Unmute it (pavucontrol or: pactl set-source-mute "
+                          f"{info['name']} 0).")
+
+    def _check_silence(self, path):
+        """After a recording: say in the log when the sound track has nothing in it."""
+        def work():
+            lvl = silence_level(path)
+            if lvl is None:
+                return
+            if lvl <= -80:
+                self.lines.put("⚠ The recording has NO SOUND (the loudest sample is silence). Check which "
+                               "microphone is chosen, that it is not muted, and its volume: see the 'Sound:' "
+                               "line at the top of this log.")
+            elif lvl <= -50:
+                self.lines.put(f"⚠ The sound is very quiet (loudest sample {lvl:.0f} dB): check the microphone volume.")
+        threading.Thread(target=work, daemon=True).start()
+
     def _finished(self, rc):
         self._tray_stop()  # remove the tray icon, show the window again
         lost = self.rec_screen and (bool(self.share_lost) or not self.stopping)
@@ -8379,6 +8478,8 @@ class App(tk.Tk):
             self.lbl_status.config(text="Idle")
             self.lbl_saved.config(text="Saved: " + shorten(os.path.basename(self.out_path)))
             self._log(f"Finished ({elapsed:.0f}s). Saved to {self.out_path}")
+            if self.v["audio"].get() or any(r["on"].get() for r in self.xmic):
+                self._check_silence(self.out_path)
             for extra in self._out_extras:
                 if os.path.exists(extra):
                     self._log(f"Also saved: {extra}")
