@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v28"
+APP_VERSION = "v29"
 
 import glob
 import json
@@ -83,6 +83,7 @@ DEFAULTS = {
     "box_s1": "Solid", "box_s2": "Solid", "box_s3": "Solid", "box_s4": "Solid",
     "box_c1": "#ffffff", "box_c2": "#ffffff", "box_c3": "#ffffff", "box_c4": "#ffffff",
     "pos1": "full", "pos2": "br", "pos3": "bl", "pos4": "tr",   # picture-in-picture places
+    "box_touched": "",  # boxes (1-4) whose style or colour the user chose by hand
     "pip_grid": "3x3",  # the places grid: 2x2, 3x3, 4x4 or 5x5
     "camcfg": "{}",     # JSON: zoom, pan, flip, focus, image settings of cameras 2-4
     "xcams": "[]",      # JSON: the additional cameras [{"on": bool, "dev": label}]
@@ -1450,6 +1451,7 @@ class App(tk.Tk):
             self.v[k] = tk.StringVar(value=c if re.fullmatch(r"#[0-9a-fA-F]{6}", c) else "#ffffff")
         for k in BOXS_KEYS:
             self.v[k] = tk.StringVar(value=cfg[k] if cfg[k] in BOX_STYLES else "Solid")
+        self.v["box_touched"] = tk.StringVar(value=str(cfg["box_touched"]))
         grid_txt = cfg["pip_grid"] if cfg["pip_grid"] in PIP_GRIDS else "3x3"
         self.v["pip_grid"] = tk.StringVar(value=grid_txt)
         self._pip_prev = int(grid_txt[0])
@@ -1520,6 +1522,7 @@ class App(tk.Tk):
             row["dev"].trace_add("write", lambda *_, i=i: self._cam_device_changed(i))
             row["res"].trace_add("write", lambda *_, i=i: self._fill_cam_modes(i, fps_only=True))
         self._detect_modes()
+        self._auto_box()
         self._detect_zoom()
         self._refresh_state()
         self._log(f"Desktop session: {self.session}." + (
@@ -1736,6 +1739,7 @@ class App(tk.Tk):
             cbs = ttk.Combobox(line, textvariable=self.v[BOXS_KEYS[c]], values=list(BOX_STYLES),
                                width=11, state="readonly")
             cbs.pack(side="left", padx=(6, 8))
+            cbs.bind("<<ComboboxSelected>>", lambda e, i=c: self._box_touch(i))
             self._make_swatch(line, BOX_KEYS[c]).pack(side="left")
             bcol = ttk.Button(line, text="Colour…", command=lambda k=BOX_KEYS[c]: self._pick_color(k))
             bcol.pack(side="left", padx=(6, 0))
@@ -2104,6 +2108,22 @@ class App(tk.Tk):
                                        title="Box colour")[1]
         if picked and re.fullmatch(r"#[0-9a-fA-F]{6}", picked):
             self.v[key].set(picked.lower())
+            if key in BOX_KEYS:
+                self._box_touch(BOX_KEYS.index(key))
+
+    def _box_touch(self, idx):
+        """The user chose this box by hand: the automatic default no longer applies to it."""
+        t = set(self.v["box_touched"].get().split(","))
+        t.add(str(idx))
+        self.v["box_touched"].set(",".join(sorted(x for x in t if x)))
+
+    def _auto_box(self):
+        """A shared desktop gets no box unless one was asked for; cameras keep the 'Solid' default."""
+        if "0" in self.v["box_touched"].get().split(","):
+            return
+        want = "None" if self._kind_of(0) != "camera" else "Solid"
+        if self.v["box_s1"].get() != want:
+            self.v["box_s1"].set(want)
 
     def box_filter(self, idx, cw, ch):
         """drawbox for the picture of camera number idx (0 = main); '' for 'None'."""
@@ -2512,6 +2532,7 @@ class App(tk.Tk):
             self._log("Microphones: " + (", ".join(names) if names else "none found besides the default"))
 
     def _on_camera_change(self):
+        self._auto_box()
         self._resolve_duplicates()
         self._detect_modes()
         if self.ctl == 0:
@@ -3828,7 +3849,7 @@ class App(tk.Tk):
         n = 1 + len(cams)
         positions = [self._pos_of(i) for i in ids]
         cells = [(_even(W), _even(H))] * n if (separate or n == 1) else layout_cells(
-            layout, W, H, n, positions)
+            layout, W, H, n, positions, self._pip_n())
         modes = self._extra_modes(ids, cams, cells, fps, separate)
         sizes = {}
         for k, path in enumerate(cams, start=1):
@@ -4039,14 +4060,14 @@ class App(tk.Tk):
         n = 1 + len(cams)
         positions = [self._pos_of(i) for i in ids]
         pw, ph = self._preview_dims()
-        cells = layout_cells(layout, pw, ph, n, positions)
+        cells = layout_cells(layout, pw, ph, n, positions, self._pip_n())
         try:
             fps = int(v["fps"])
         except (TypeError, ValueError):
             fps = 30
         wh = self.screen_out() if kind != "camera" else res_wh(v["res"])
         W, H = wh or (1920, 1080)
-        rec_cells = layout_cells(layout, W, H, n, positions)
+        rec_cells = layout_cells(layout, W, H, n, positions, self._pip_n())
         rec_modes = self._extra_modes(ids, cams, rec_cells, fps, False)
         cmd = (["ffmpeg", "-hide_banner"] + ([] if kind == "wayland" else ["-nostdin"]) +
                ["-loglevel", "warning", "-fflags", "nobuffer"])
