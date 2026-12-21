@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v47"
+APP_VERSION = "v48"
 
 import glob
 import json
@@ -160,6 +160,7 @@ DEFAULTS = {
     "pip_grid": "3x3",  # the places grid: 2x2, 3x3, 4x4 or 5x5
     "bg_image": "",     # background layout: the picture behind the cameras ('' = black)
     "bg_arr": "Camera 1 big, others on the right (1x3)",
+    "bg_size": "1920x1080",  # background layout: the size of the recorded video
     "bg_margin": 4,     # % of the width: space between the table and the edge of the picture
     "bg_gap": 1,        # % of the width: space between the cells of the table
     "camcfg": "{}",     # JSON: zoom, pan, flip, focus, image settings of cameras 2-4
@@ -176,7 +177,43 @@ LAYOUTS = [LAYOUT_SIDE, LAYOUT_STACK, LAYOUT_GRID, LAYOUT_PIP, LAYOUT_BG, LAYOUT
 BG_ARRANGEMENTS = ("Camera 1 in the centre (1x1)", "Camera 1 big, others on the right (1x3)",
                    "Camera 1 big, others on the left (1x3)", "Camera 1 big, others on top (3x1)",
                    "Camera 1 big, others at the bottom (3x1)")
-BG_KEYS = ("bg_image", "bg_arr", "bg_margin", "bg_gap")
+BG_SIZES = ("3840x2160", "3440x1440", "2560x1600", "2560x1440", "2560x1080", "2048x1536",
+            "2048x1152", "1920x1200", "1920x1080", "1680x1050", "1600x1200", "1600x900",
+            "1440x900", "1400x1050", "1366x768", "1360x768", "1280x1024", "1280x800",
+            "1280x720", "1152x864", "1024x768", "1024x600", "960x540", "854x480", "800x600",
+            "800x480", "720x576", "640x480")  # 4K down to VGA, every common screen size between
+BG_SIZES = tuple(sorted(BG_SIZES, key=lambda z: -int(z.split("x")[0]) * int(z.split("x")[1])))
+BG_KEYS = ("bg_image", "bg_arr", "bg_margin", "bg_gap", "bg_size")
+
+
+def pick_bg_size(iw, ih):
+    """The smallest listed size that holds a picture of iw x ih (the next larger one); the biggest
+    one when the picture is larger than all of them."""
+    best = None
+    for sz in BG_SIZES:
+        w, h = (int(x) for x in sz.split("x"))
+        if w >= iw and h >= ih and (best is None or w * h < best[0]):
+            best = (w * h, sz)
+    return best[1] if best else BG_SIZES[0]
+
+
+def image_size(path):
+    """(width, height) of a picture file, or None."""
+    try:
+        if shutil.which("ffprobe"):
+            r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                                "stream=width,height", "-of", "csv=p=0:s=x", path],
+                               capture_output=True, text=True, timeout=10)
+            w, h = (int(x) for x in r.stdout.strip().split("x")[:2])
+            return w, h
+    except Exception:
+        pass
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            return im.size
+    except Exception:
+        return None
 SPLIT_LAYOUTS = (LAYOUT_SEP, LAYOUT_TRACKS)  # the cameras are not joined into one picture
 BOX_KEYS = ("box_c1", "box_c2", "box_c3", "box_c4")
 STOP_EXTRA_MAX = 60   # most seconds added after Stop because the encoder is behind
@@ -1627,6 +1664,8 @@ class App(tk.Tk):
             "bg_arr": tk.StringVar(value=cfg["bg_arr"] if cfg["bg_arr"] in BG_ARRANGEMENTS
                                    else DEFAULTS["bg_arr"]),
             "bg_margin": tk.IntVar(value=cfg["bg_margin"]),
+            "bg_size": tk.StringVar(value=cfg["bg_size"] if cfg["bg_size"] in BG_SIZES
+                                    else DEFAULTS["bg_size"]),
             "bg_gap": tk.IntVar(value=cfg["bg_gap"]),
             "stream_on": tk.BooleanVar(value=cfg["stream_on"]),
             "stream_url": tk.StringVar(value=cfg["stream_url"]),
@@ -1753,6 +1792,7 @@ class App(tk.Tk):
             self.v[k].trace_add("write", lambda *_: self._extras_changed())
         self.v["pip_grid"].trace_add("write", lambda *_: self._pip_grid_changed())
         self.v["preview_all"].trace_add("write", lambda *_: self._restart_preview())
+        self.v["bg_image"].trace_add("write", lambda *_: self._bg_image_changed())
         self.v["audio"].trace_add("write", lambda *_: self._refresh_sound_lists())
         for row in self.xmic:
             row["on"].trace_add("write", lambda *_: self._refresh_sound_lists())
@@ -1819,8 +1859,12 @@ class App(tk.Tk):
         self.btn_preview.pack(side="left", padx=(0, 6))
         self.btn_test = ttk.Button(pb, text="✔ Test camera", command=self.test_camera)
         self.btn_test.pack(side="left")
-        self.btn_detach = ttk.Button(pb, text="⧉ Detach preview", command=self.toggle_detach)
-        self.btn_detach.pack(side="left", padx=(6, 0))
+        detf = ttk.Frame(pb)  # like "Open video": the main action, and a menu with the other windows
+        detf.pack(side="left", padx=(6, 0))
+        self.btn_detach = ttk.Button(detf, text="⧉ Detach preview", command=self.toggle_detach)
+        self.btn_detach.pack(side="left")
+        self.btn_detach_more = ttk.Button(detf, text="▾", width=2, command=self._detach_menu)
+        self.btn_detach_more.pack(side="left", padx=(2, 0))
         self.btn_zcheck = ttk.Button(pb, text="⌕ Check zoom", command=self.check_zoom)
         self.btn_zcheck.pack(side="left", padx=(6, 0))
         optf = ttk.Frame(left)
@@ -1831,9 +1875,6 @@ class App(tk.Tk):
             optf, text="Show all cameras (separate files / tracks)",
             variable=self.v["preview_all"])
         self.chk_prev_all.pack(side="left", padx=(16, 0))
-        self.camdet = ttk.Frame(left)  # one "detach" button per camera (only with 2+ cameras)
-        self.camdet.grid(row=3, column=0, sticky="w", pady=(8, 0))
-        self.camdet_btns = {}
         self.lbl_result = ttk.Label(left, text="", wraplength=600, justify="left")
         self.lbl_result.grid(row=4, column=0, sticky="ew", pady=(8, 0))
         left.bind("<Configure>", lambda e: self.lbl_result.config(wraplength=max(200, e.width - 10)))
@@ -2033,12 +2074,21 @@ class App(tk.Tk):
         self.btn_bg_browse.pack(side="left")
         self.btn_bg_clear = ttk.Button(bgb, text="Clear", command=lambda: self.v["bg_image"].set(""))
         self.btn_bg_clear.pack(side="left", padx=(4, 0))
+        ttk.Label(bgf, text="Video size").grid(row=2, column=0, sticky="w", **pad)
+        szf = ttk.Frame(bgf)
+        szf.grid(row=2, column=1, columnspan=2, sticky="w", **pad)
+        self.cb_bg_size = ttk.Combobox(szf, textvariable=self.v["bg_size"], values=list(BG_SIZES),
+                                       state="readonly", width=12)
+        self.cb_bg_size.pack(side="left")
+        ttk.Label(szf, text="the recording resolution; a picture picks the next larger size, "
+                            "stretched to fill it (aspect kept)", foreground="gray").pack(
+            side="left", padx=(10, 0))
         ttk.Label(bgf, text="Table").grid(row=1, column=0, sticky="w", **pad)
         self.cb_bg_arr = ttk.Combobox(bgf, textvariable=self.v["bg_arr"], values=list(BG_ARRANGEMENTS),
                                       state="readonly", width=44)
         self.cb_bg_arr.grid(row=1, column=1, columnspan=2, sticky="w", **pad)
         bgm = ttk.Frame(bgf)
-        bgm.grid(row=2, column=0, columnspan=3, sticky="w", padx=8, pady=(0, 4))
+        bgm.grid(row=3, column=0, columnspan=3, sticky="w", padx=8, pady=(0, 4))
         ttk.Label(bgm, text="Margin (% of width)").pack(side="left")
         self.sp_bg_margin = ttk.Spinbox(bgm, from_=0, to=20, width=4, textvariable=self.v["bg_margin"])
         self.sp_bg_margin.pack(side="left", padx=(6, 16))
@@ -2048,7 +2098,7 @@ class App(tk.Tk):
         ttk.Label(bgf, foreground="gray", wraplength=640, justify="left",
                   text="Camera 1 takes 4/5 of the table; cameras 2-4 take the three small cells in the "
                        "other 1/5. Use the sliders below to move a camera inside its cell.").grid(
-            row=3, column=0, columnspan=3, sticky="w", padx=8, pady=(0, 6))
+            row=4, column=0, columnspan=3, sticky="w", padx=8, pady=(0, 6))
         pf = ttk.LabelFrame(pg_lay, text="Picture-in-picture places / position inside the cell")
         pf.grid(row=2, column=0, sticky="ew", **pad)
         gl = ttk.Frame(pf)
@@ -2417,6 +2467,8 @@ class App(tk.Tk):
                 min(PREVIEW_CAP[1], max(PREVIEW_MIN[1], h)))
 
     def _preview_dims(self):
+        if self.v["layout"].get() == LAYOUT_BG:
+            return preview_size("%dx%d" % self._bg_size(), self._box())
         if self.src_kind() == "camera":
             return preview_size(self.v["res"].get(), self._box())
         return preview_size("%dx%d" % self.screen_out(), self._box())
@@ -2435,22 +2487,35 @@ class App(tk.Tk):
         self._box_after = self.after(600, self._box_settled)
 
     # ---- one preview window per camera
+    def detach_menu_items(self):
+        """(key, text) of the menu of the detach button: the preview, then each camera when two or
+        more cameras are in use. key is "preview" or the camera number."""
+        items = [("preview", "Attach preview" if self._pv_win else "Detach preview")]
+        ids = self._ctl_ids()
+        if len(ids) >= 2:
+            items += [(i, ("Attach" if i in self.cam_win else "Detach") + f" camera {i + 1}")
+                      for i in ids]
+        return items
+
+    def _detach_menu(self):
+        field, fg, _border, _dark = self.log_colors
+        menu = tk.Menu(self, tearoff=0, bg=field, fg=fg, bd=0, relief="flat",
+                       activebackground="#3584e4", activeforeground="#ffffff")
+        for key, text in self.detach_menu_items():
+            menu.add_command(label=text, command=(
+                self.toggle_detach if key == "preview" else (lambda i=key: self.toggle_cam_window(i))))
+        b = self.btn_detach_more
+        try:
+            menu.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+        finally:
+            menu.grab_release()
+
     def _refresh_cam_buttons(self):
-        """A "Camera N in its own window" button for every camera in use (two or more cameras)."""
+        """Close the window of a camera that is no longer in use."""
         ids = self._ctl_ids()
         for i in list(self.cam_win):
-            if i not in ids:
+            if i not in ids or len(ids) < 2:
                 self._close_cam_window(i, restart=False)
-        for b in self.camdet_btns.values():
-            b.destroy()
-        self.camdet_btns = {}
-        if len(ids) < 2:
-            return
-        for i in ids:
-            b = ttk.Button(self.camdet, command=lambda i=i: self.toggle_cam_window(i),
-                           text=("⧈ Camera %d" if i in self.cam_win else "⧉ Camera %d") % (i + 1))
-            b.pack(side="left", padx=(0, 6))
-            self.camdet_btns[i] = b
 
     def toggle_cam_window(self, i):
         if i in self.cam_win:
@@ -2467,8 +2532,6 @@ class App(tk.Tk):
         self.cam_win[i] = info
         box.bind("<Configure>", lambda e, i=i: self._on_cam_box(i, e))
         win.protocol("WM_DELETE_WINDOW", lambda i=i: self._close_cam_window(i))
-        if i in self.camdet_btns:
-            self.camdet_btns[i].config(text="⧈ Camera %d" % (i + 1))
         if self.proc or self.test_proc:
             label.config(text="Shown from the next preview or recording")
         self._cam_windows_changed()
@@ -2486,8 +2549,6 @@ class App(tk.Tk):
             except tk.TclError:
                 pass
         self._cam_photos.pop(i, None)
-        if i in self.camdet_btns:
-            self.camdet_btns[i].config(text="⧉ Camera %d" % (i + 1))
         if restart:
             self._cam_windows_changed()
 
@@ -3017,8 +3078,7 @@ class App(tk.Tk):
             self._resolving = False
 
     def _extras_changed(self):
-        if hasattr(self, "camdet") and set(self.camdet_btns) != (
-                set(self._ctl_ids()) if len(self._ctl_ids()) > 1 else set()):
+        if hasattr(self, "btn_detach_more"):
             self._refresh_cam_buttons()
         self._refresh_sound_lists()
         self._sync_monitor()
@@ -3117,6 +3177,7 @@ class App(tk.Tk):
         for w in (self.ent_bg, self.btn_bg_browse, self.btn_bg_clear, self.sp_bg_margin, self.sp_bg_gap):
             w.state(["!disabled"] if bg_on else ["disabled"])
         self.cb_bg_arr.state(["!disabled", "readonly"] if bg_on else ["disabled"])
+        self.cb_bg_size.state(["!disabled", "readonly"] if bg_on else ["disabled"])
         for i in range(4):
             exists = i == 0 or bool(self.xcam[i - 1]["on"].get())
             on = joined and not busy and exists
@@ -3175,7 +3236,7 @@ class App(tk.Tk):
         else:
             self.lbl_multi_note.config(text="Tick Use on Camera 2, 3 or 4 to record more than one "
                                             "camera at the same time.")
-        name = render_name(self.v["template"].get(), self.v["res"].get(),
+        name = render_name(self.v["template"].get(), self._res_label(),
                            self.v["fps"].get())
         self.lbl_preview.config(text=f"→ {name}.{self.v['container'].get()}")
 
@@ -4885,6 +4946,33 @@ class App(tk.Tk):
             gp = 1
         return (self.v["bg_arr"].get(), mg, gp, idx)
 
+    def _bg_size(self):
+        """(w, h) of the recorded picture in the background layout."""
+        try:
+            w, h = (int(x) for x in self.v["bg_size"].get().split("x"))
+            return w, h
+        except (ValueError, tk.TclError):
+            return 1920, 1080
+
+    def _res_label(self):
+        """The resolution the video is recorded at (for the file name)."""
+        if self.v["layout"].get() == LAYOUT_BG:
+            return "%dx%d" % self._bg_size()
+        return self.v["res"].get()
+
+    def _bg_image_changed(self):
+        """A new background picture: use the next larger listed size for the video."""
+        path = self._bg_file()
+        if not path:
+            return
+        wh = image_size(path)
+        if not wh:
+            return
+        size = pick_bg_size(*wh)
+        if self.v["bg_size"].get() != size:
+            self.v["bg_size"].set(size)
+        self._log(f"Background image {wh[0]}x{wh[1]}: video size set to {size}.")
+
     def _bg_file(self):
         """Path of the background picture, or None (black background)."""
         path = os.path.expanduser(str(self.v["bg_image"].get()).strip())
@@ -5013,9 +5101,12 @@ class App(tk.Tk):
             cmd += self._video_input(v["fps"], offs(0), want=self.screen_out())
         wh = self.screen_out() if kind != "camera" else res_wh(v["res"])
         W, H = wh or (1920, 1080)
+        src0 = (W, H)  # the size camera 1 comes in
+        bgl = layout == LAYOUT_BG
+        if bgl:
+            W, H = self._bg_size()  # the video has the size chosen for the background
         n = 1 + len(cams)
         positions = [self._pos_of(i) for i in ids]
-        bgl = layout == LAYOUT_BG
         cells = [(_even(W), _even(H))] * n if (separate or (n == 1 and not bgl)) else layout_cells(
             layout, W, H, n, positions, self._pip_n(), self._bg_params())
         modes = self._extra_modes(ids, cams, cells, fps, separate)
@@ -5044,7 +5135,7 @@ class App(tk.Tk):
             fc.append(f"[0:v]{zoom_vf or 'null'}[m0]")
         else:
             pres = [zoom_vf] + [self._cam_view(ids[k]) for k in range(1, n)]
-            srcs = [(W, H)] + [tuple(int(x) for x in sizes[k].split("x")) for k in range(1, n)]
+            srcs = [src0] + [tuple(int(x) for x in sizes[k].split("x")) for k in range(1, n)]
             fc += self._compose_graph(pres, cells, layout, W, H, fps, ids, positions, srcs=srcs,
                                       bg_idx=bg_idx)
         if separate:
@@ -5429,6 +5520,9 @@ class App(tk.Tk):
             fps = 30
         wh = self.screen_out() if kind != "camera" else res_wh(v["res"])
         W, H = wh or (1920, 1080)
+        src0 = (W, H)
+        if layout == LAYOUT_BG:
+            W, H = self._bg_size()
         rec_cells = layout_cells(layout, W, H, n, positions, self._pip_n(), bgp)
         rec_modes = self._extra_modes(ids, cams, rec_cells, fps, False)
         cmd = (["ffmpeg", "-hide_banner"] + ([] if kind == "wayland" else ["-nostdin"]) +
@@ -5452,7 +5546,7 @@ class App(tk.Tk):
             bg_idx = n
             cmd += ["-i", self._bg_file()]
         pres = [self._cam_view(ids[k]) for k in range(n)]
-        srcs = [(W, H)] + [tuple(int(x) for x in rec_modes[k][0].split("x")) for k in range(n - 1)]
+        srcs = [src0] + [tuple(int(x) for x in rec_modes[k][0].split("x")) for k in range(n - 1)]
         fc = self._compose_graph(pres, cells, layout, pw, ph, PREVIEW_FPS, ids, positions,
                                  all_fps=True, srcs=srcs, ref_w=W, bg_idx=bg_idx)
         fc.append(f"[m0]scale={pw}:{ph},format=rgb24[vp]")
@@ -5523,7 +5617,7 @@ class App(tk.Tk):
                                  "start with rtmp://, rtmps://, srt:// or rtsp://.")
             return
         self._extras_changed()  # (this also switches to mkv for separate video tracks)
-        name = render_name(self.v["template"].get(), self.v["res"].get(),
+        name = render_name(self.v["template"].get(), self._res_label(),
                            self.v["fps"].get())
         self.out_path = unique_path(os.path.join(
             folder, f"{name}.{self.v['container'].get()}"))
