@@ -19,7 +19,7 @@ import time
 import tkinter as tk
 from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
-from tkinter.scrolledtext import ScrolledText
+import tkinter.font as tkfont
 
 CONFIG_FILE = os.path.expanduser("~/.config/ffrec.json")
 
@@ -125,9 +125,111 @@ def unique_path(path):
     return f"{base}_{n}{ext}"
 
 
+# ---------------------------------------------------------------- flat theme
+BG = "#f4f5f7"
+FIELD = "#ffffff"
+BORDER = "#d5d9e0"
+TEXT = "#1f2328"
+MUTED = "#6b7280"
+BTN = "#e6e8ec"
+BTN_HOVER = "#d9dce2"
+BTN_PRESSED = "#cbd0d8"
+ACCENT = "#2563eb"
+ACCENT_HOVER = "#1d4ed8"
+ACCENT_PRESSED = "#1e40af"
+DANGER = "#dc2626"
+DANGER_HOVER = "#b91c1c"
+DANGER_PRESSED = "#991b1b"
+DISABLED_BG = "#eceef1"
+DISABLED_FG = "#9aa1ab"
+THUMB = "#c4c9d1"
+THUMB_HOVER = "#a9afb9"
+
+
+def apply_flat_theme(root):
+    """Flat, modern look using the 'clam' ttk theme with custom colors (no extra packages)."""
+    root.configure(bg=BG)
+    style = ttk.Style(root)
+    style.theme_use("clam")
+
+    for name in ("TkDefaultFont", "TkTextFont"):
+        tkfont.nametofont(name).configure(size=10)
+    bold = tkfont.nametofont("TkDefaultFont").copy()
+    bold.configure(weight="bold")
+    root._bold_font = bold  # keep a reference
+
+    style.configure(".", background=BG, foreground=TEXT, bordercolor=BORDER,
+                    lightcolor=BORDER, darkcolor=BORDER, focuscolor=BG, troughcolor=BG)
+    style.configure("TLabel", background=BG, foreground=TEXT)
+
+    # Group boxes: thin 1px outline instead of the grooved/raised frame
+    style.configure("TLabelframe", background=BG, borderwidth=1, relief="solid",
+                    bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER)
+    style.configure("TLabelframe.Label", background=BG, foreground=MUTED, font=bold)
+
+    # Buttons: solid fills, no bevel
+    def button(name, bg, hover, pressed, fg=TEXT, dis_bg=DISABLED_BG, dis_fg=DISABLED_FG):
+        style.configure(name, background=bg, foreground=fg, bordercolor=bg, lightcolor=bg,
+                        darkcolor=bg, focuscolor=bg, borderwidth=0, relief="flat",
+                        padding=(14, 7))
+        states = [("disabled", dis_bg), ("pressed", pressed), ("active", hover)]
+        style.map(name, background=states, bordercolor=states, lightcolor=states,
+                  darkcolor=states, foreground=[("disabled", dis_fg)])
+
+    button("TButton", BTN, BTN_HOVER, BTN_PRESSED)
+    button("Accent.TButton", ACCENT, ACCENT_HOVER, ACCENT_PRESSED, fg="#ffffff",
+           dis_bg="#a9c1f5", dis_fg="#ffffff")
+    button("Danger.TButton", DANGER, DANGER_HOVER, DANGER_PRESSED, fg="#ffffff",
+           dis_bg="#f2aaaa", dis_fg="#ffffff")
+
+    # Text fields, dropdowns, spinboxes: white field, 1px border, accent border on focus
+    for name, pad in (("TEntry", 6), ("TCombobox", 5), ("TSpinbox", 5)):
+        style.configure(name, fieldbackground=FIELD, foreground=TEXT, bordercolor=BORDER,
+                        lightcolor=FIELD, darkcolor=FIELD, padding=pad,
+                        insertcolor=TEXT, selectbackground=ACCENT, selectforeground="#ffffff")
+    style.configure("TCombobox", background=FIELD, arrowcolor=MUTED, arrowsize=14)
+    style.configure("TSpinbox", background=FIELD, arrowcolor=MUTED, arrowsize=12)
+    style.map("TEntry", fieldbackground=[("disabled", DISABLED_BG)],
+              foreground=[("disabled", DISABLED_FG)], bordercolor=[("focus", ACCENT)])
+    style.map("TCombobox",
+              fieldbackground=[("disabled", DISABLED_BG), ("readonly", FIELD)],
+              foreground=[("disabled", DISABLED_FG)],
+              selectbackground=[("readonly", FIELD)], selectforeground=[("readonly", TEXT)],
+              background=[("disabled", DISABLED_BG), ("active", BTN)],
+              arrowcolor=[("disabled", DISABLED_FG)], bordercolor=[("focus", ACCENT)])
+    style.map("TSpinbox", fieldbackground=[("disabled", DISABLED_BG)],
+              foreground=[("disabled", DISABLED_FG)], bordercolor=[("focus", ACCENT)],
+              background=[("disabled", DISABLED_BG), ("active", BTN)])
+
+    # Checkboxes: flat square, filled with the accent color when checked
+    style.configure("TCheckbutton", background=BG, indicatorbackground=FIELD,
+                    indicatorforeground="#ffffff", upperbordercolor=BORDER,
+                    lowerbordercolor=BORDER)
+    style.map("TCheckbutton", background=[("active", BG)],
+              indicatorbackground=[("disabled", DISABLED_BG), ("selected", ACCENT)],
+              indicatorforeground=[("selected", "#ffffff")],
+              foreground=[("disabled", DISABLED_FG)])
+
+    # Slim flat scrollbar
+    style.configure("Vertical.TScrollbar", background=THUMB, troughcolor=BG, bordercolor=BG,
+                    lightcolor=THUMB, darkcolor=THUMB, arrowcolor=MUTED, gripcount=0,
+                    relief="flat", arrowsize=12, borderwidth=0)
+    active = [("active", THUMB_HOVER)]
+    style.map("Vertical.TScrollbar", background=active, lightcolor=active, darkcolor=active)
+
+    # Dropdown list of comboboxes
+    root.option_add("*TCombobox*Listbox.background", FIELD)
+    root.option_add("*TCombobox*Listbox.foreground", TEXT)
+    root.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
+    root.option_add("*TCombobox*Listbox.selectForeground", "#ffffff")
+    root.option_add("*TCombobox*Listbox.relief", "flat")
+    root.option_add("*TCombobox*Listbox.borderWidth", 0)
+
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
+        apply_flat_theme(self)
         self.title("FFmpeg Webcam Recorder")
         self.resizable(False, False)
 
@@ -271,9 +373,11 @@ class App(tk.Tk):
         # Controls
         cf = ttk.Frame(root)
         cf.grid(row=4, column=0, sticky="ew", **pad)
-        self.btn_start = ttk.Button(cf, text="● Start recording", command=self.start)
+        self.btn_start = ttk.Button(cf, text="● Start recording", command=self.start,
+                                    style="Accent.TButton")
         self.btn_start.pack(side="left", padx=4)
-        self.btn_stop = ttk.Button(cf, text="■ Stop", command=self.stop, state="disabled")
+        self.btn_stop = ttk.Button(cf, text="■ Stop", command=self.stop, state="disabled",
+                                   style="Danger.TButton")
         self.btn_stop.pack(side="left", padx=4)
         self.btn_open = ttk.Button(cf, text="▶ Open video", command=self.open_video,
                                    state="disabled")
@@ -281,9 +385,16 @@ class App(tk.Tk):
         self.lbl_status = ttk.Label(cf, text="Idle")
         self.lbl_status.pack(side="left", padx=12)
 
-        self.log = ScrolledText(root, height=8, width=80, state="disabled",
-                                font=("monospace", 9))
-        self.log.grid(row=5, column=0, sticky="ew", **pad)
+        logf = ttk.Frame(root)
+        logf.grid(row=5, column=0, sticky="ew", **pad)
+        self.log = tk.Text(logf, height=8, width=80, state="disabled", wrap="word",
+                           font=("monospace", 9), relief="flat", borderwidth=0,
+                           padx=8, pady=6, bg=FIELD, fg=TEXT, highlightthickness=1,
+                           highlightbackground=BORDER, highlightcolor=BORDER)
+        sb = ttk.Scrollbar(logf, orient="vertical", command=self.log.yview)
+        self.log.configure(yscrollcommand=sb.set)
+        self.log.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
 
         self.locked_widgets = [self.cb_device, self.cb_res, self.cb_fps]
 
