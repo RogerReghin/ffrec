@@ -48,6 +48,7 @@ DEFAULTS = {
     "folder": "",
     "template": "rec_{res}_{fps}fps_{timestamp}",
     "container": "mp4",
+    "stop_delay": 5,
 }
 
 
@@ -132,6 +133,7 @@ class App(tk.Tk):
 
         self.proc = None
         self.out_path = None
+        self.last_saved = None
         self.start_time = 0.0
         self.stopping = False
         self.lines = queue.Queue()
@@ -160,6 +162,7 @@ class App(tk.Tk):
             "folder": tk.StringVar(value=cfg["folder"]),
             "template": tk.StringVar(value=cfg["template"]),
             "container": tk.StringVar(value=cfg["container"]),
+            "stop_delay": tk.IntVar(value=cfg["stop_delay"]),
         }
 
         self._build_ui()
@@ -259,6 +262,12 @@ class App(tk.Tk):
         self.lbl_preview = ttk.Label(of, text="", foreground="#1a6")
         self.lbl_preview.grid(row=3, column=0, columnspan=3, sticky="w", **pad)
 
+        ttk.Label(of, text="Extra recording after Stop (s)").grid(
+            row=4, column=0, sticky="w", **pad)
+        ttk.Spinbox(of, from_=0, to=60, width=6,
+                    textvariable=self.v["stop_delay"]).grid(
+            row=4, column=1, sticky="w", **pad)
+
         # Controls
         cf = ttk.Frame(root)
         cf.grid(row=4, column=0, sticky="ew", **pad)
@@ -266,6 +275,9 @@ class App(tk.Tk):
         self.btn_start.pack(side="left", padx=4)
         self.btn_stop = ttk.Button(cf, text="■ Stop", command=self.stop, state="disabled")
         self.btn_stop.pack(side="left", padx=4)
+        self.btn_open = ttk.Button(cf, text="▶ Open video", command=self.open_video,
+                                   state="disabled")
+        self.btn_open.pack(side="left", padx=4)
         self.lbl_status = ttk.Label(cf, text="Idle")
         self.lbl_status.pack(side="left", padx=12)
 
@@ -323,8 +335,14 @@ class App(tk.Tk):
     def _save_config(self):
         try:
             os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
+            data = {}
+            for k, var in self.v.items():
+                try:
+                    data[k] = var.get()
+                except tk.TclError:  # e.g. a spinbox left empty or non-numeric
+                    data[k] = DEFAULTS[k] if DEFAULTS[k] != "" else ""
             with open(CONFIG_FILE, "w") as f:
-                json.dump({k: var.get() for k, var in self.v.items()}, f, indent=2)
+                json.dump(data, f, indent=2)
         except Exception:
             pass
 
@@ -393,6 +411,7 @@ class App(tk.Tk):
         threading.Thread(target=self._reader, args=(self.proc,), daemon=True).start()
         self.btn_start.config(state="disabled")
         self.btn_stop.config(state="normal")
+        self.btn_open.config(state="disabled")
         for w in self.locked_widgets:
             w.state(["disabled"])
 
@@ -413,13 +432,32 @@ class App(tk.Tk):
             self.lines.put(buf.decode("utf-8", "replace"))
 
     def stop(self):
-        """Graceful stop: SIGINT makes ffmpeg flush and finalize the file (same as pressing q)."""
+        """Keep recording for the configured extra seconds, then stop gracefully."""
         if self.proc and self.proc.poll() is None and not self.stopping:
             self.stopping = True
             self.btn_stop.config(state="disabled")
-            self.lbl_status.config(text="Finalizing file…")
-            self.proc.send_signal(signal.SIGINT)
-            self.after(20000, self._force_kill)
+            try:
+                delay = max(0, min(60, int(self.v["stop_delay"].get())))
+            except (tk.TclError, ValueError):
+                delay = DEFAULTS["stop_delay"]
+            self._countdown(delay)
+
+    def _countdown(self, n):
+        if not self.proc or self.proc.poll() is not None:
+            return
+        if n > 0:
+            self.lbl_status.config(text=f"● REC  stopping in {n}s…")
+            self.after(1000, lambda: self._countdown(n - 1))
+            return
+        # SIGINT makes ffmpeg flush and finalize the file (same as pressing q)
+        self.lbl_status.config(text="Finalizing file…")
+        self.proc.send_signal(signal.SIGINT)
+        self.after(20000, self._force_kill)
+
+    def open_video(self):
+        if self.last_saved and os.path.exists(self.last_saved):
+            subprocess.Popen(["xdg-open", self.last_saved],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def _force_kill(self):
         if self.proc and self.proc.poll() is None:
@@ -443,7 +481,10 @@ class App(tk.Tk):
                 m_t = re.search(r"time=(\S+)", last_stat)
                 m_s = re.search(r"speed=\s*(\S+)", last_stat)
                 m_d = re.search(r"drop=\s*(\d+)", last_stat)
-                txt = f"● REC  {m_t.group(1) if m_t else ''}  speed {m_s.group(1) if m_s else '?'}"
+                m_f = re.search(r"fps=\s*([\d.]+)", last_stat)
+                txt = (f"● REC  {m_t.group(1) if m_t else ''}  "
+                       f"{m_f.group(1) if m_f else '?'} fps  "
+                       f"speed {m_s.group(1) if m_s else '?'}")
                 if m_d and m_d.group(1) != "0":
                     txt += f"  dropped {m_d.group(1)}"
                 self.lbl_status.config(text=txt)
@@ -456,6 +497,8 @@ class App(tk.Tk):
         elapsed = time.time() - self.start_time
         ok = os.path.exists(self.out_path or "") and os.path.getsize(self.out_path) > 0
         if ok:
+            self.last_saved = self.out_path
+            self.btn_open.config(state="normal")
             self.lbl_status.config(text=f"Saved: {os.path.basename(self.out_path)}")
             self._log(f"Finished ({elapsed:.0f}s). Saved to {self.out_path}")
         else:
