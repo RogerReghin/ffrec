@@ -132,15 +132,27 @@ def list_cameras():
             for name, bus, node in found]
 
 
-def list_microphones():
-    """[(label, pulse_source_name)]: the system default first, then every real input device
+def _pactl_sources():
+    """[(description, source_name)] for every real input source PulseAudio/PipeWire knows
     (monitors of speakers are left out)."""
-    mics = [(DEFAULT_MIC, "default")]
-    try:
-        out = subprocess.run(["pactl", "list", "sources"], capture_output=True, text=True,
-                             timeout=5, env={**os.environ, "LC_ALL": "C"}).stdout
+    env = {**os.environ, "LC_ALL": "C"}  # pactl translates its output otherwise
+    try:  # JSON output (pactl 16+) is the most reliable
+        r = subprocess.run(["pactl", "--format=json", "list", "sources"], capture_output=True,
+                           text=True, timeout=5, env=env)
+        if r.returncode == 0 and r.stdout.lstrip().startswith("["):
+            found = []
+            for d in json.loads(r.stdout):
+                name = d.get("name") or ""
+                if name and not name.endswith(".monitor"):
+                    found.append((d.get("description") or name, name))
+            return found
     except Exception:
-        return mics
+        pass
+    try:  # older pactl: read the text listing
+        out = subprocess.run(["pactl", "list", "sources"], capture_output=True, text=True,
+                             timeout=5, env=env).stdout
+    except Exception:
+        return []
     found, name, desc = [], None, None
     for line in out.splitlines() + ["Source #end"]:
         if line.startswith("Source #"):
@@ -155,8 +167,13 @@ def list_microphones():
         m = re.match(r"\s+Description:\s*(.+)", line)
         if m and desc is None:
             desc = m.group(1).strip()
-    seen = {}
-    for label, src in found:
+    return found
+
+
+def list_microphones():
+    """[(label, pulse_source_name)]: the system default first, then every input device."""
+    mics, seen = [(DEFAULT_MIC, "default")], {}
+    for label, src in _pactl_sources():
         seen[label] = seen.get(label, 0) + 1
         mics.append((label if seen[label] == 1 else f"{label} ({seen[label]})", src))
     return mics
@@ -554,6 +571,8 @@ class App(tk.Tk):
         self._zoom_busy = False
         self._hw_after = None
         self._restart_after = None
+        self._guard_running = False
+        self._busy_since = None
         # live preview / camera test state
         self.frame_reader = None
         self._photo = None
@@ -611,6 +630,7 @@ class App(tk.Tk):
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(200, self._poll)
         self.after(100, self._tick_preview)
+        self.after(500, self._zoom_guard)
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self):
@@ -676,8 +696,10 @@ class App(tk.Tk):
             row=0, column=0, columnspan=2, sticky="w", **pad)
         ttk.Label(af, text="Microphone").grid(row=1, column=0, sticky="w", **pad)
         self.ent_asrc = ttk.Combobox(af, textvariable=self.v["asource"], values=self.mic_labels,
-                                     state="readonly")
+                                     state="readonly", postcommand=self._refresh_mics)
         self.ent_asrc.grid(row=1, column=1, sticky="ew", **pad)
+        ttk.Button(af, text="Rescan", command=lambda: self._refresh_mics(log=True)).grid(
+            row=1, column=2, **pad)
         ttk.Label(af, text="Quality (AAC bitrate)").grid(row=2, column=0, sticky="w", **pad)
         self.cb_ab = ttk.Combobox(af, textvariable=self.v["abitrate"],
                                   values=AUDIO_BITRATES, width=8, state="readonly")
@@ -869,14 +891,27 @@ class App(tk.Tk):
 
     def _rescan(self):
         """Look for cameras and microphones again (after plugging something in)."""
-        cam, mic = self.v["device"].get(), self.v["asource"].get()
+        cam = self.v["device"].get()
         self._scan_devices()
         self.cb_device["values"] = self.cam_labels
-        self.ent_asrc["values"] = self.mic_labels
         self.v["device"].set(match_label(cam, self.cam_map, self.cam_labels[0]))
-        self.v["asource"].set(match_label(mic, self.mic_map, DEFAULT_MIC))
-        self._log(f"Found {len(self.cam_map)} camera(s) and {len(self.mic_map) - 1} microphone(s)")
+        self._log("Cameras: " + ", ".join(self.cam_labels))
+        self._refresh_mics(log=True)
         self._on_camera_change()
+
+    def _refresh_mics(self, log=False):
+        """Re-read the microphone list. Also runs every time the dropdown is opened, so a
+        headset that was connected after the app started shows up without a rescan."""
+        sel = self.v["asource"].get()
+        self.mic_map = dict(list_microphones())
+        self.mic_labels = list(self.mic_map)
+        self.ent_asrc["values"] = self.mic_labels
+        new = match_label(sel, self.mic_map, DEFAULT_MIC)
+        if new != sel:
+            self.v["asource"].set(new)
+        if log:
+            names = self.mic_labels[1:]
+            self._log("Microphones: " + (", ".join(names) if names else "none found besides the default"))
 
     def _on_camera_change(self):
         self._detect_modes()
@@ -947,8 +982,9 @@ class App(tk.Tk):
         elif recording:
             hint = "Digital zoom is fixed while recording; it applies the next time you start."
         else:
-            hint = ("Digital zoom crops the picture in ffmpeg when recording starts"
-                    + ("" if self.hw_zoom else " (this camera has no zoom control of its own)."))
+            hint = ("Digital zoom is done by ffmpeg on the CPU and is fixed once recording "
+                    "starts. It is heavy at 4K, so check the speed with 'Test camera'."
+                    + ("" if self.hw_zoom else " (This camera has no zoom control of its own.)"))
         self.lbl_zoom_hint.config(text=hint)
 
     def _on_zoom(self, value):
@@ -1012,11 +1048,44 @@ class App(tk.Tk):
         threading.Thread(target=run, daemon=True).start()
 
     def _prepare_camera(self):
-        """Before the camera is opened: set its hardware zoom (again a moment after the stream
-        starts, because some cameras reset their controls when streaming begins)."""
+        """Before the camera is opened. Many cameras forget their zoom whenever a stream
+        starts, so _zoom_guard keeps re-applying it once the stream is running."""
         self._apply_hw_zoom()
-        if self._hw_mode():
-            self.after(1500, self._apply_hw_zoom)
+
+    def _zoom_guard(self):
+        """While the camera is in use, keep its hardware zoom at the requested value: read it
+        back and set it again whenever the camera has reset it (checked often at first, because
+        the reset happens when the stream starts, after ffmpeg has opened the camera)."""
+        busy = bool(self.proc or self.preview_proc or self.test_proc)
+        now = time.time()
+        if not busy:
+            self._busy_since = None
+        elif self._busy_since is None:
+            self._busy_since = now
+        if busy and self._hw_mode() and not self._guard_running:
+            try:
+                want = int(self.v["zoom_hw"].get())
+            except (tk.TclError, ValueError):
+                want = None
+            if want is not None:
+                self._guard_running = True
+                threading.Thread(target=self._guard_worker, args=(self.cam_path(), want),
+                                 daemon=True).start()
+        fast = busy and self._busy_since is not None and now - self._busy_since < 15
+        self.after(250 if fast else 1000, self._zoom_guard)
+
+    def _guard_worker(self, dev, want):
+        try:
+            out = subprocess.run(["v4l2-ctl", "-d", dev, "--get-ctrl", "zoom_absolute"],
+                                 capture_output=True, text=True, timeout=3).stdout
+            m = re.search(r"zoom_absolute:\s*(-?\d+)", out)
+            if not m or int(m.group(1)) != want:
+                subprocess.run(["v4l2-ctl", "-d", dev, "-c", f"zoom_absolute={want}"],
+                               capture_output=True, timeout=3)
+        except Exception:
+            pass
+        finally:
+            self._guard_running = False
 
     # ----------------------------------------------- live preview and test
     def _show_placeholder(self, text):
@@ -1213,16 +1282,18 @@ class App(tk.Tk):
         # digital zoom: crop the centre, then scale back to the chosen size (none at 1.0x)
         wh = res_wh(v["res"])
         crop = zoom_crop(self.digital_zoom()) if wh else ""
+        # Crop the centre and scale back up to the chosen size on the CPU. (scale_vaapi would
+        # do it on the GPU, but it needs video-processing support many drivers don't have.)
+        zoom_vf = f"{crop},scale={wh[0]}:{wh[1]}:flags=bilinear" if crop else ""
         if v["hw"]:
-            chain = [c for c in (crop, "format=nv12", "hwupload",
-                                 f"scale_vaapi=w={wh[0]}:h={wh[1]}" if crop else "") if c]
+            chain = [c for c in (zoom_vf, "format=nv12", "hwupload") if c]
             cmd += ["-vf", ",".join(chain), "-c:v", "h264_vaapi"]
             if v["lowpower"]:
                 cmd += ["-low_power", "1"]
             cmd += ["-qp", str(v["quality"])]
         else:
-            if crop:
-                cmd += ["-vf", f"{crop},scale={wh[0]}:{wh[1]}"]
+            if zoom_vf:
+                cmd += ["-vf", zoom_vf]
             cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(v["quality"])]
         if v["audio"]:
             cmd += ["-c:a", "aac", "-b:a", v["abitrate"]]
