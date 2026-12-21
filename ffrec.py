@@ -704,9 +704,12 @@ def feeder_cmd(feed, fps):
            "do-timestamp=true"]
     if feed.get("keepalive"):
         cmd.append("keepalive-time=200")  # resend the last picture while the screen is static
-    cmd += ["!", "videoconvert", "!", "videoscale", "!", "videorate", "!",
-            f"video/x-raw,format=BGRx,width={feed['w']},height={feed['h']},framerate={fps}/1",
-            "!", "fdsink", "fd=1"]
+    # I420 is 2.7x smaller than BGRx on the pipe and needs no colour conversion in ffmpeg.
+    # The queues put reading, converting and writing in separate threads.
+    q = ["queue", "max-size-buffers=4", "max-size-bytes=0", "max-size-time=0"]
+    cmd += ["!"] + q + ["!", "videoconvert", "!", "videoscale", "!", "videorate", "!",
+            f"video/x-raw,format=I420,width={feed['w']},height={feed['h']},framerate={fps}/1",
+            "!"] + q + ["!", "fdsink", "fd=1"]
     return cmd
 
 
@@ -773,7 +776,7 @@ def explain_error(text, hw):
     return "ffmpeg failed:\n" + "\n".join(tail) if tail else "ffmpeg failed (no details)."
 
 
-def analyze_test(rc, text, res, want_fps, with_audio, hw, monitor=False):
+def analyze_test(rc, text, res, want_fps, with_audio, hw, monitor=False, mic=True):
     """Turn the output of the test run into (level, message); level is ok, warn or error."""
     if rc != 0:
         return "error", "✖ " + explain_error(text, hw)
@@ -826,11 +829,15 @@ def analyze_test(rc, text, res, want_fps, with_audio, hw, monitor=False):
         else:
             peak = float(m.group(1))
             if peak < -55:
-                what = "The audio (microphone and system sound)" if monitor else "The microphone"
-                warn(f"{what} looks silent (peak {peak:.0f} dB). Check the microphone choice, "
-                     "the mute switch, and speak during the test.")
+                if mic and monitor:
+                    what, hint = "The audio (microphone and system sound)", "Check the microphone choice and the mute switch, and speak during the test."
+                elif monitor:
+                    what, hint = "The system sound", "Play something during the test."
+                else:
+                    what, hint = "The microphone", "Check the microphone choice and the mute switch, and speak during the test."
+                warn(f"{what} looks silent (peak {peak:.0f} dB). {hint}")
             else:
-                extra.append(f"{'Audio' if monitor else 'Microphone'} OK (peak {peak:.0f} dB)")
+                extra.append(f"{'Audio' if (mic and monitor) else ('System sound' if monitor else 'Microphone')} OK (peak {peak:.0f} dB)")
 
     head = "✔ Camera works" if level == "ok" else "⚠ Camera works, with warnings"
     stat = f"Received {got:.1f} fps"
@@ -969,6 +976,8 @@ class App(tk.Tk):
         self.modes = dict(DEFAULT_MODES)
         # zoom state
         self.session = session_type()  # 'wayland' or 'x11': decides how the screen is captured
+        self._feed_size = None         # size of the frames the Wayland feeder sends
+        self._keepalive = False        # can the PipeWire source repeat frames of a still desktop?
         self._token_backup = None      # the remembered sharing choice, while a new one is asked for
         self.feed = None               # a granted Wayland screen-sharing stream, until it is used
         self.last_screen = None        # (w, h) of the last shared Wayland screen
@@ -1130,8 +1139,8 @@ class App(tk.Tk):
         af.grid(row=2, column=0, sticky="ew", **pad)
         af.columnconfigure(1, weight=1)
 
-        ttk.Checkbutton(af, text="Record audio", variable=self.v["audio"]).grid(
-            row=0, column=0, columnspan=2, sticky="w", **pad)
+        self.chk_mic = ttk.Checkbutton(af, text="Record microphone", variable=self.v["audio"])
+        self.chk_mic.grid(row=0, column=0, columnspan=2, sticky="w", **pad)
         ttk.Label(af, text="Microphone").grid(row=1, column=0, sticky="w", **pad)
         self.ent_asrc = ttk.Combobox(af, textvariable=self.v["asource"], values=self.mic_labels,
                                      state="readonly", postcommand=self._refresh_mics)
@@ -1145,7 +1154,7 @@ class App(tk.Tk):
         self.lbl_mic_gain = ttk.Label(af, text="100%", width=6, anchor="e")
         self.lbl_mic_gain.grid(row=2, column=2, **pad)
 
-        self.chk_mon = ttk.Checkbutton(af, text="Also record system sound (monitor)",
+        self.chk_mon = ttk.Checkbutton(af, text="Record system sound (monitor)",
                                        variable=self.v["monitor"])
         self.chk_mon.grid(row=3, column=0, columnspan=3, sticky="w", **pad)
         ttk.Label(af, text="System sound volume").grid(row=4, column=0, sticky="w", **pad)
@@ -1415,15 +1424,16 @@ class App(tk.Tk):
         self.ent_vaapi.state(["!disabled"] if hw else ["disabled"])
         self.lbl_q.config(text="Quality (QP, lower = better)" if hw
                           else "Quality (CRF, lower = better)")
-        audio = self.v["audio"].get()
-        self.ent_asrc.state(["!disabled"] if audio else ["disabled"])
-        self.cb_ab.state(["!disabled"] if audio else ["disabled"])
+        mic = bool(self.v["audio"].get())
+        mon = bool(self.v["monitor"].get())
+        self.ent_asrc.state(["!disabled"] if mic else ["disabled"])
+        self.cb_ab.state(["!disabled"] if (mic or mon) else ["disabled"])
         busy = bool(self.proc or self.test_proc)  # the audio mix is fixed once ffmpeg starts
-        free = audio and not busy
-        self.sc_mic.state(["!disabled"] if free else ["disabled"])
-        self.chk_mon.state(["!disabled"] if free else ["disabled"])
-        mon_on = free and bool(self.v["monitor"].get())
-        self.sc_mon.state(["!disabled"] if mon_on else ["disabled"])
+        self.sc_mic.state(["!disabled"] if (mic and not busy) else ["disabled"])
+        self.chk_mic.state(["!disabled"] if not busy else ["disabled"])
+        self.chk_mon.state(["!disabled"] if not busy else ["disabled"])
+        self.sc_mon.state(["!disabled"] if (mon and not busy) else ["disabled"])
+        free = (mic or mon) and not busy
         self.sp_delay.state(["!disabled"] if free else ["disabled"])
         self.chk_sync.state(["!disabled"] if free else ["disabled"])
         name = render_name(self.v["template"].get(), self.v["res"].get(),
@@ -2323,6 +2333,7 @@ class App(tk.Tk):
         feed = job["feed"]
         self.feed = feed
         self.last_screen = (feed["w"], feed["h"])
+        self._keepalive = bool(feed.get("keepalive"))
         if feed.get("token"):
             self.v["portal_token"].set(feed["token"])
         self.lbl_status.config(text="Idle")
@@ -2335,6 +2346,8 @@ class App(tk.Tk):
         feed, self.feed = self.feed, None
         if not feed:
             return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, **kw)
+        if self._feed_size:  # the size the command was built for (see _video_input)
+            feed["w"], feed["h"] = self._feed_size
         g = subprocess.Popen(feeder_cmd(feed, self._feed_fps), stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
                              pass_fds=(feed["fd"],))
@@ -2472,8 +2485,10 @@ class App(tk.Tk):
         except ValueError:
             want = 30
         level, msg = analyze_test(rc, text, self.v["res"].get(), want,
-                                  bool(self.v["audio"].get()), bool(self.v["hw"].get()),
-                                  monitor=bool(self.v["audio"].get() and self.v["monitor"].get()))
+                                  bool(self.v["audio"].get() or self.v["monitor"].get()),
+                                  bool(self.v["hw"].get()),
+                                  monitor=bool(self.v["monitor"].get()),
+                                  mic=bool(self.v["audio"].get()))
         self._set_result(level, msg)
         self._log("Camera test: " + msg.replace("\n", " | "))
         if level == "error":
@@ -2556,25 +2571,29 @@ class App(tk.Tk):
         v_off = ["-itsoffset", f"{-delay:.3f}"] if delay < 0 else []
         a_off = ["-itsoffset", f"{delay:.3f}"] if delay > 0 else []
         # absolute camera timestamps make the camera's start time comparable with the audio's
-        ts_opts = ["-ts", "mono2abs"] if (v["audio"] and v["auto_sync"]) else []
+        mic, mon = bool(v["audio"]), bool(v["monitor"])  # independent: none, either, or both
+        any_audio = mic or mon
+        ts_opts = ["-ts", "mono2abs"] if (any_audio and v["auto_sync"]) else []
         if kind == "camera":
             cmd += (["-thread_queue_size", "1024"] + v_off + ["-f", "v4l2"] + ts_opts +
                     ["-input_format", "mjpeg", "-video_size", v["res"], "-framerate", str(v["fps"]),
                      "-i", self.cam_path()])
         else:  # the desktop: x11grab, or raw frames from the PipeWire feeder on stdin
-            cmd += self._video_input(v["fps"], v_off)
-        mix = bool(v["audio"] and v["monitor"])
-        if v["audio"]:
-            cmd += (["-thread_queue_size", "1024"] + a_off +
-                    ["-f", "pulse", "-i", self.mic_source()])
-            if mix:  # the system sound: the monitor of the default output
+            cmd += self._video_input(v["fps"], v_off, want=self.screen_out())
+        mix = mic and mon
+        if any_audio:
+            if mic:
+                cmd += (["-thread_queue_size", "1024"] + a_off +
+                        ["-f", "pulse", "-i", self.mic_source()])
+            if mon:  # the system sound: the monitor of the default output
                 cmd += (["-thread_queue_size", "1024"] + a_off +
                         ["-f", "pulse", "-i", default_monitor()])
             g_mic = max(0, min(200, int(v["mic_gain"]))) / 100
             g_mon = max(0, min(200, int(v["mon_gain"]))) / 100
             tail = "aresample=async=1:first_pts=0"
             if not mix:
-                chain = ([f"volume={g_mic:.2f}"] if abs(g_mic - 1) > 0.001 else []) + [tail]
+                g = g_mic if mic else g_mon
+                chain = ([f"volume={g:.2f}"] if abs(g - 1) > 0.001 else []) + [tail]
                 cmd += ["-af", ",".join(chain + (["volumedetect"] if test else []))]
             else:
                 fc = (f"[1:a]volume={g_mic:.2f},{tail}[mic];"
@@ -2590,9 +2609,10 @@ class App(tk.Tk):
         # do it on the GPU, but it needs video-processing support many drivers don't have.)
         flip = self._flip_filter()
         scale_only = ""
-        if kind != "camera" and not crop and wh and tuple(wh) != tuple(self.screen_geom()[:2]):
+        src_wh = tuple(self._feed_size) if kind == "wayland" else tuple(self.screen_geom()[:2])
+        if kind != "camera" and not crop and wh and tuple(wh) != src_wh:
             scale_only = f"scale={wh[0]}:{wh[1]}:flags=bilinear"  # a smaller (or even-sized) picture
-        cfr = f"fps={v['fps']}" if kind == "wayland" else ""
+        cfr = f"fps={v['fps']}" if (kind == "wayland" and not self._keepalive) else ""
         zoom_vf = ",".join(p for p in (cfr, flip, f"{crop},scale={wh[0]}:{wh[1]}:flags=bilinear" if crop else scale_only) if p)
         if v["hw"]:
             chain = [c for c in (zoom_vf, "format=nv12", "hwupload") if c]
@@ -2604,7 +2624,7 @@ class App(tk.Tk):
             if zoom_vf:
                 cmd += ["-vf", zoom_vf]
             cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(v["quality"])]
-        if v["audio"]:
+        if any_audio:
             cmd += ["-c:a", "aac", "-b:a", v["abitrate"]]
         else:
             cmd += ["-an"]
@@ -2624,19 +2644,26 @@ class App(tk.Tk):
             cmd += ["-f", "rawvideo", "pipe:1"]
         return cmd
 
-    def _video_input(self, fps, v_off=()):
-        """ffmpeg input arguments for a screen source."""
+    def _video_input(self, fps, v_off=(), want=None):
+        """ffmpeg input arguments for a screen source. `want` is the size of the final picture:
+        without digital zoom the Wayland feeder already scales to it, so that only small
+        frames travel through the pipe (a 4K desktop would otherwise move ~370 MB/s)."""
         cw, ch, x, y = self.screen_geom()
-        base = ["-thread_queue_size", "1024"] + list(v_off)
+        if self.src_kind() == "wayland":
+            if want and self.digital_zoom() <= 1.0:
+                cw, ch = want
+            self._feed_size = (cw, ch)
+        base = ["-thread_queue_size", "16"] + list(v_off)  # frames are big: keep the queue short
         if self.src_kind() == "x11":
             display = os.environ.get("DISPLAY") or ":0"
             return base + ["-f", "x11grab", "-framerate", str(fps), "-video_size", f"{cw}x{ch}",
                            "-draw_mouse", "1", "-i", f"{display}+{x},{y}"]
         self._feed_fps = int(fps)
-        # wall-clock timestamps: a still desktop sends few frames, and the video must still last
-        # as long as the recording (the `fps` filter in the chain then fills the gaps)
-        return base + ["-use_wallclock_as_timestamps", "1", "-f", "rawvideo", "-pixel_format", "bgr0",
-                       "-video_size", f"{cw}x{ch}", "-framerate", str(fps), "-i", "pipe:0"]
+        # The feeder delivers exactly `fps` frames per second (even for a still desktop), so the
+        # frame count gives the timestamps. Only without that guarantee are arrival times used.
+        wall = [] if self._keepalive else ["-use_wallclock_as_timestamps", "1"]
+        return base + wall + ["-f", "rawvideo", "-pixel_format", "yuv420p",
+                              "-video_size", f"{cw}x{ch}", "-framerate", str(fps), "-i", "pipe:0"]
 
     def build_preview_command(self):
         """Standalone live preview: a cheap camera mode with the same aspect ratio."""
@@ -2646,7 +2673,7 @@ class App(tk.Tk):
             vf = f"fps={PREVIEW_FPS}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
             return (["ffmpeg", "-hide_banner"] + ([] if self.src_kind() == "wayland" else ["-nostdin"])
                     + ["-loglevel", "warning", "-fflags", "nobuffer"]
-                    + self._video_input(PREVIEW_FPS)
+                    + self._video_input(PREVIEW_FPS, want=self._preview_dims())
                     + ["-vf", vf, "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"])
         try:
             fps = int(self.v["fps"].get())
@@ -2881,7 +2908,7 @@ class App(tk.Tk):
     def _maybe_fix_sync(self):
         """Compare when ffmpeg got the first picture and the first sound. This is logged, and
         corrected afterwards (without re-encoding) when the auto-correct switch is on."""
-        if not (self.v["audio"].get() and self.v["auto_sync"].get()):
+        if not ((self.v["audio"].get() or self.v["monitor"].get()) and self.v["auto_sync"].get()):
             return
         v0, a0 = self._starts.get(0), self._starts.get(1)
         if v0 is None or a0 is None:
