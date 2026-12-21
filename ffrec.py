@@ -58,6 +58,8 @@ DEFAULTS = {
     "zoom_mode": ZOOM_CAMERA,   # falls back to digital when the camera has no zoom control
     "zoom_digital": 1.0,
     "zoom_hw": -1,
+    "autofocus": True,  # camera auto-focus on/off
+    "focus": -1,        # manual focus (raw camera units), used when auto-focus is off
     "flip_h": False,    # mirror left/right
     "flip_v": False,    # flip upside down
     "hw_pan": 0,        # camera pan_absolute (raw camera units)
@@ -341,6 +343,13 @@ def detect_hw_bool(device, name):
     except Exception:
         return False
     return re.search(rf"{name}\s+\S+\s+\(bool\)", out) is not None
+
+
+def detect_hw_focus(device):
+    """(name of the auto-focus switch or None, manual focus range or None)."""
+    af = next((n for n in ("focus_automatic_continuous", "focus_auto")
+               if detect_hw_bool(device, n)), None)
+    return af, detect_hw_ctrl(device, "focus_absolute")
 
 
 def res_wh(res):
@@ -715,6 +724,9 @@ class App(tk.Tk):
         self.lines = queue.Queue()
         self.modes = dict(DEFAULT_MODES)
         # zoom state
+        self.hw_af = None      # name of the camera control that switches auto-focus, if any
+        self.hw_focus = None   # (min, max, step, default) of manual focus, if any
+        self._focus_after = None
         self.hw_flip = {"flip_h": False, "flip_v": False}  # does the camera flip by itself?
         self.hw_pan = {"pan_x": None, "pan_y": None}  # camera pan/tilt ranges, when it has them
         self.hw_zoom = None          # (min, max, step, default) of the camera's zoom control
@@ -774,6 +786,8 @@ class App(tk.Tk):
             "zoom_mode": tk.StringVar(value=cfg["zoom_mode"]),
             "zoom_digital": tk.DoubleVar(value=cfg["zoom_digital"]),
             "zoom_hw": tk.IntVar(value=cfg["zoom_hw"]),
+            "autofocus": tk.BooleanVar(value=cfg["autofocus"]),
+            "focus": tk.IntVar(value=cfg["focus"]),
             "flip_h": tk.BooleanVar(value=cfg["flip_h"]),
             "flip_v": tk.BooleanVar(value=cfg["flip_v"]),
             "hw_pan": tk.IntVar(value=cfg["hw_pan"]),
@@ -1006,6 +1020,19 @@ class App(tk.Tk):
         self.lbl_flip_note = ttk.Label(zf, text="", foreground="gray",
                                        wraplength=PREVIEW_MAX[0] - 20, justify="left")
         self.lbl_flip_note.grid(row=7, column=0, columnspan=3, sticky="w", pady=(2, 0))
+        ttk.Label(zf, text="Focus").grid(row=8, column=0, sticky="w", pady=(6, 0))
+        self.chk_af = ttk.Checkbutton(zf, text="Auto-focus", variable=self.v["autofocus"],
+                                      command=self._on_autofocus)
+        self.chk_af.grid(row=8, column=1, sticky="w", padx=8, pady=(6, 0))
+        ttk.Label(zf, text="Manual").grid(row=9, column=0, sticky="w", pady=(6, 0))
+        self.focus_scale = ttk.Scale(zf, from_=0, to=255, orient="horizontal",
+                                     command=self._on_focus)
+        self.focus_scale.grid(row=9, column=1, sticky="ew", padx=8, pady=(6, 0))
+        self.lbl_focus = ttk.Label(zf, text="", width=12, anchor="e")
+        self.lbl_focus.grid(row=9, column=2, pady=(6, 0))
+        self.lbl_focus_note = ttk.Label(zf, text="", foreground="gray",
+                                        wraplength=PREVIEW_MAX[0] - 20, justify="left")
+        self.lbl_focus_note.grid(row=10, column=0, columnspan=3, sticky="w", pady=(2, 0))
 
         pb = ttk.Frame(pf)
         pb.pack(fill="x", padx=10)
@@ -1263,6 +1290,45 @@ class App(tk.Tk):
         if ctrls:
             self._send_hw(ctrls)
 
+    _focus_busy = False
+
+    def _af_on(self):
+        try:
+            return bool(self.v["autofocus"].get())
+        except tk.TclError:
+            return True
+
+    def _apply_focus(self):
+        """Send auto-focus on/off and, when it is off, the manual focus position."""
+        self._focus_after = None
+        ctrls = []
+        if self.hw_af:
+            ctrls.append((self.hw_af, int(self._af_on())))
+        if self.hw_focus and not (self.hw_af and self._af_on()):
+            try:
+                ctrls.append(("focus_absolute", int(self.v["focus"].get())))
+            except (tk.TclError, ValueError):
+                pass
+        if ctrls:
+            self._send_hw(ctrls)
+
+    def _on_autofocus(self):
+        self._apply_focus()
+        self._refresh_zoom_state()
+
+    def _on_focus(self, value):
+        if self._focus_busy or not self.hw_focus:
+            return
+        step = self.hw_focus[2]
+        raw = max(self.hw_focus[0], min(self.hw_focus[1], int(round(float(value) / step)) * step))
+        if raw == self.v["focus"].get():
+            return
+        self.v["focus"].set(raw)
+        self.lbl_focus.config(text=str(raw))
+        if self._focus_after:
+            self.after_cancel(self._focus_after)
+        self._focus_after = self.after(80, self._apply_focus)
+
     def _on_flip(self):
         self._apply_flip()
         if self._flip_filter() or self.preview_proc:
@@ -1318,6 +1384,20 @@ class App(tk.Tk):
         self.hw_pan = {k: (detect_hw_ctrl(dev, c) if self.hw_zoom else None)
                        for k, c in self.HW_PAN_CTRL.items()}
         self.hw_flip = {k: detect_hw_bool(dev, c) for k, c in self.HW_FLIP_CTRL.items()}
+        self.hw_af, self.hw_focus = detect_hw_focus(dev)
+        if self.hw_focus:
+            lo, hi, _st, dflt = self.hw_focus
+            try:
+                cur = int(self.v["focus"].get())
+            except (tk.TclError, ValueError):
+                cur = lo - 1
+            self.v["focus"].set(cur if lo <= cur <= hi else dflt)
+            self._focus_busy = True
+            try:
+                self.focus_scale.config(from_=lo, to=hi)
+                self.focus_scale.set(self.v["focus"].get())
+            finally:
+                self._focus_busy = False
         for k, rng in self.hw_pan.items():
             var = self.v[self.HW_PAN_VAR[k]]
             try:
@@ -1398,6 +1478,20 @@ class App(tk.Tk):
         for k, chk in (("flip_h", self.chk_flip_h), ("flip_v", self.chk_flip_v)):
             soft_locked = recording and not self.hw_flip[k]  # an ffmpeg flip is fixed while recording
             chk.state(["disabled"] if (testing or soft_locked) else ["!disabled"])
+        self.chk_af.state(["!disabled"] if (self.hw_af and not testing) else ["disabled"])
+        manual_ok = bool(self.hw_focus) and not testing and not (self.hw_af and self._af_on())
+        self.focus_scale.state(["!disabled"] if manual_ok else ["disabled"])
+        self.lbl_focus.config(text=str(self.v["focus"].get()) if self.hw_focus else "n/a")
+        if not self.hw_af and not self.hw_focus:
+            self.lbl_focus_note.config(text="This camera does not offer focus controls (it "
+                                            "probably has a fixed focus), so they are disabled.")
+        elif not self.hw_af:
+            self.lbl_focus_note.config(text="This camera has no auto-focus switch; only manual focus.")
+        elif not self.hw_focus:
+            self.lbl_focus_note.config(text="This camera can switch auto-focus on/off but has no "
+                                            "manual focus position.")
+        else:
+            self.lbl_focus_note.config(text="Turn auto-focus off to set the focus by hand.")
         if self.hw_flip["flip_h"] and self.hw_flip["flip_v"]:
             self.lbl_flip_note.config(text="Flipped by the camera itself, live.")
         elif self.hw_flip["flip_h"] or self.hw_flip["flip_v"]:
@@ -1536,6 +1630,7 @@ class App(tk.Tk):
         starts, so _zoom_guard keeps re-applying it once the stream is running."""
         self._apply_hw_zoom()
         self._apply_flip()
+        self._apply_focus()
 
     ZOOM_RETRY_AT = (1.0, 3.0, 6.0)  # seconds after the camera is opened
 
@@ -1555,6 +1650,7 @@ class App(tk.Tk):
             self._zoom_sched += 1
             self._apply_hw_zoom()
             self._apply_flip()
+            self._apply_focus()
         self.after(200, self._zoom_guard)
 
     def check_zoom(self):
