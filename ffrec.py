@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v38"
+APP_VERSION = "v39"
 
 import glob
 import json
@@ -175,19 +175,21 @@ PIP_LEGACY = {"tl": (0, 0), "tc": (0, 1), "tr": (0, 2), "ml": (1, 0), "mc": (1, 
               "mr": (1, 2), "bl": (2, 0), "bc": (2, 1), "br": (2, 2)}  # old 3x3 names
 
 
-def pip_code(code, n, old_n=3):
-    """A place as 'row,col' (0-based, in an n x n grid) or 'full'. Accepts the old 3x3 names and
-    places of another grid size (moved to the matching place)."""
+def pip_code(code, n, old_n=None):
+    """A place as 'row,col' (0-based, in an n x n grid) or 'full'. Accepts the old 3x3 names, and
+    a place of another grid size old_n (moved to the matching place). Without old_n a 'row,col'
+    place is already of this grid and is kept as it is."""
     if code == "full":
         return "full"
     if code in PIP_LEGACY:
         r, c = PIP_LEGACY[code]
+        old_n = 3
     else:
         try:
             r, c = (int(x) for x in str(code).split(","))
         except ValueError:
             return None
-    if old_n != n and old_n > 1:
+    if old_n and old_n != n and old_n > 1:
         r, c = round(r * (n - 1) / (old_n - 1)), round(c * (n - 1) / (old_n - 1))
     return f"{max(0, min(n - 1, r))},{max(0, min(n - 1, c))}"
 
