@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v48"
+APP_VERSION = "v49"
 
 import glob
 import json
@@ -902,13 +902,25 @@ class ScreenPortal:
             fd = fds.get(r.unpack()[0])
             w, h = (int(size[0]), int(size[1])) if size else (0, 0)
             threading.Thread(target=self._watch_closed, daemon=True).start()
+            stype = props.get("source_type") if isinstance(props, dict) else None
+            self._open_args = (Gio, GLib, V)
             return {"fd": fd, "node": int(node), "w": w, "h": h,
+                    "source_type": int(stype) if stype else 0,   # 1 = a monitor, 2 = a window
                     "token": res.get("restore_token", "") or ""}
         except Exception:
             self.close()
             raise
         finally:
             self.ctx.pop_thread_default()
+
+    def open_remote(self):
+        """Another connection to the PipeWire daemon for this session (to look at the stream)."""
+        Gio, GLib, V = self._open_args
+        r, fds = self.conn.call_with_unix_fd_list_sync(
+            self.BUS, self.PATH, self.CAST, "OpenPipeWireRemote",
+            V("(oa{sv})", (self.session, {})), GLib.VariantType("(h)"),
+            Gio.DBusCallFlags.NONE, 10000, None, None)
+        return fds.get(r.unpack()[0])
 
     def _watch_closed(self):
         """Wait for the portal's Session.Closed signal: the user (or the desktop) ended the sharing."""
@@ -942,6 +954,57 @@ class ScreenPortal:
                 pass
 
 
+def probe_stream(portal, feed, keepalive):
+    """Look at the shared stream itself: the size of its frames and, for a window, where the
+    window really is inside them (the desktop often sends a frame bigger than the window, with
+    the window in a corner and black around it). Returns (frame_w, frame_h, (l, t, r, b)) or
+    None. The crop is (0, 0, 0, 0) when there is nothing to cut off."""
+    import tempfile
+    fd = None
+    tmp = tempfile.mkdtemp(prefix="ffrec-probe-")
+    raw = os.path.join(tmp, "f.raw")
+    try:
+        fd = portal.open_remote()
+        cmd = ["gst-launch-1.0", "-v", "pipewiresrc", f"fd={fd}", f"path={feed['node']}",
+               "num-buffers=4"]
+        if keepalive:
+            cmd.append("keepalive-time=200")
+        cmd += ["!", "videoconvert", "!", "video/x-raw,format=I420", "!", "filesink",
+                f"location={raw}"]
+        g = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                             pass_fds=(fd,))
+        try:
+            out = g.communicate(timeout=8)[0]
+        except subprocess.TimeoutExpired:
+            g.kill()
+            out = g.communicate()[0]
+        sizes = re.findall(r"width=\(int\)(\d+), height=\(int\)(\d+)", out or "")
+        if not sizes or not os.path.exists(raw):
+            return None
+        fw, fh = int(sizes[-1][0]), int(sizes[-1][1])
+        crop = (0, 0, 0, 0)
+        if feed.get("source_type") == 2 and shutil.which("ffmpeg"):
+            r = subprocess.run(["ffmpeg", "-hide_banner", "-f", "rawvideo", "-pixel_format",
+                                "yuv420p", "-video_size", f"{fw}x{fh}", "-i", raw, "-vf",
+                                "cropdetect=limit=24:round=2:reset=0", "-f", "null", "-"],
+                               capture_output=True, text=True, timeout=20)
+            m = re.findall(r"crop=(\d+):(\d+):(\d+):(\d+)", r.stderr)
+            if m:
+                cw, ch, cx, cy = (int(v) for v in m[-1])
+                if cw >= 16 and ch >= 16 and (cw < fw or ch < fh):
+                    crop = (cx, cy, max(0, fw - cx - cw), max(0, fh - cy - ch))
+        return fw, fh, crop
+    except Exception:
+        return None
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def feeder_cmd(feed, fps):
     """GStreamer pipeline that reads the shared screen from PipeWire and writes raw BGRx frames
     of a fixed size and rate to stdout, for ffmpeg to read from a pipe."""
@@ -952,7 +1015,11 @@ def feeder_cmd(feed, fps):
     # I420 is 2.7x smaller than BGRx on the pipe and needs no colour conversion in ffmpeg.
     # The queues put reading, converting and writing in separate threads.
     q = ["queue", "max-size-buffers=4", "max-size-bytes=0", "max-size-time=0"]
-    cmd += ["!"] + q + ["!", "videoconvert", "!", "videoscale", "!", "videorate", "!",
+    cmd += ["!"] + q + ["!", "videoconvert", "!"]
+    l, t, r, b = feed.get("crop") or (0, 0, 0, 0)
+    if l or t or r or b:  # only the window itself, not the empty frame around it
+        cmd += ["videocrop", f"left={l}", f"top={t}", f"right={r}", f"bottom={b}", "!"]
+    cmd += ["videoscale", "!", "videorate", "!",
             f"video/x-raw,format=I420,width={feed['w']},height={feed['h']},framerate={fps}/1",
             "!"] + q + ["!", "fdsink", "fd=1"]
     return cmd
@@ -2455,7 +2522,12 @@ class App(tk.Tk):
     def screen_out(self):
         """Even (w, h) of the recorded picture: the chosen width, with the screen's own shape."""
         cw, ch, _x, _y = self.screen_geom()
-        wh = res_wh(self.v["res"].get()) or (cw, ch)
+        wh = res_wh(self.v["res"].get())
+        if wh is None:  # Auto: the size of what is shared (a screen or a window)
+            step = 8 if self.src_kind() == "wayland" else 2  # (Wayland frames: width in 8s)
+            ow = max(step, cw - cw % step)
+            oh = max(2, int(round(ow * ch / cw)))
+            return ow, oh - oh % 2
         ow = wh[0] - wh[0] % 2
         oh = int(round(ow * ch / cw))
         return ow, oh - oh % 2
@@ -3114,9 +3186,9 @@ class App(tk.Tk):
             cw, ch, _x, _y = self.screen_geom()
             self.modes = {r: [30, 60, 25, 15, 10, 5] for r in screen_sizes(cw, ch)}
             self._log(f"Screen source: {self.v['device'].get()}")
-            self.cb_res["values"] = list(self.modes)
-            if self.v["res"].get() not in self.modes:
-                self.v["res"].set(next(iter(self.modes)))
+            self.cb_res["values"] = [AUTO] + list(self.modes)  # Auto = the size of the share
+            if self.v["res"].get() not in self.cb_res["values"]:
+                self.v["res"].set(AUTO)
             self._update_fps_list()
             return
         modes = detect_modes(self.cam_path())
@@ -3133,7 +3205,10 @@ class App(tk.Tk):
         self._update_fps_list()
 
     def _update_fps_list(self):
-        fps_list = [str(f) for f in self.modes.get(self.v["res"].get(), [30, 15])]
+        rates = self.modes.get(self.v["res"].get())
+        if rates is None and self.src_kind() != "camera":  # Auto (the size of the share)
+            rates = next(iter(self.modes.values()), [30, 15])
+        fps_list = [str(f) for f in (rates or [30, 15])]
         self.cb_fps["values"] = fps_list
         if self.v["fps"].get() not in fps_list and fps_list:
             self.v["fps"].set(fps_list[0])
@@ -3153,6 +3228,7 @@ class App(tk.Tk):
         self.sp_mic_delay.state(["!disabled"] if (mic and not busy) else ["disabled"])
         self.chk_mic.state(["!disabled"] if not busy else ["disabled"])
         self.sc_mon.state(["!disabled"] if not busy else ["disabled"])
+        self.chk_prev_all.state(["!disabled"] if self.v["layout"].get() in SPLIT_LAYOUTS else ["disabled"])
         for w in self.stream_widgets:
             w.state(["!disabled"] if not busy else ["disabled"])
         self.cb_sres.state(["!disabled", "readonly"] if not busy else ["disabled"])
@@ -4613,7 +4689,12 @@ class App(tk.Tk):
             feed = portal.start(token)
             feed["portal"] = portal
             feed["keepalive"] = "keepalive-time" in insp.stdout
-            if not feed["w"] or not feed["h"]:  # the portal did not say: use the desktop size
+            pr = probe_stream(portal, feed, feed["keepalive"])
+            if pr:  # the real frames: the window's own size if it is smaller than the frame
+                fw, fh, crop = pr
+                feed["crop"] = crop
+                feed["w"], feed["h"] = fw - crop[0] - crop[2], fh - crop[1] - crop[3]
+            elif not feed["w"] or not feed["h"]:  # unknown: use the desktop size
                 feed["w"], feed["h"] = self.winfo_screenwidth(), self.winfo_screenheight()
             feed["w"] -= feed["w"] % 2
             feed["h"] -= feed["h"] % 2
@@ -4644,7 +4725,8 @@ class App(tk.Tk):
         if feed.get("token"):
             self.v["portal_token"].set(feed["token"])
         self.lbl_status.config(text="Idle")
-        self._log(f"Screen sharing granted: {feed['w']}x{feed['h']}")
+        self._log(f"Screen sharing granted: {feed['w']}x{feed['h']}"
+                  + (" (window, cut out of a bigger frame)" if any(feed.get("crop") or ()) else ""))
         self._detect_modes()  # the real screen size is known now
         go()
 
@@ -4795,7 +4877,7 @@ class App(tk.Tk):
             want = int(self.v["fps"].get())
         except ValueError:
             want = 30
-        level, msg = analyze_test(rc, text, self.v["res"].get(), want,
+        level, msg = analyze_test(rc, text, self._res_label(), want,
                                   bool(self.v["audio"].get() or self.v["monitor"].get()),
                                   bool(self.v["hw"].get()),
                                   monitor=bool(self.v["monitor"].get()),
@@ -4958,6 +5040,8 @@ class App(tk.Tk):
         """The resolution the video is recorded at (for the file name)."""
         if self.v["layout"].get() == LAYOUT_BG:
             return "%dx%d" % self._bg_size()
+        if self.src_kind() != "camera":
+            return "%dx%d" % self.screen_out()
         return self.v["res"].get()
 
     def _bg_image_changed(self):
@@ -4996,12 +5080,20 @@ class App(tk.Tk):
                 parts.append(pres[i])
             cw, ch = cells[i]
             bgl = layout == LAYOUT_BG  # every camera sits in its cell of the table
+            # a screen or window share of automatic size is not enlarged: it sits in the middle of its
+            # cell at its own size (and is only made smaller when it does not fit)
+            noup = (bgl and ids[i] == 0 and self.src_kind() != "camera"
+                    and res_wh(self.v["res"].get()) is None)
             multi = n > 1 or bgl
             inset = bgl or (layout == LAYOUT_PIP and n > 1 and positions[i] != "full")
             offsets.append(self._move_frac(ids[i]) if inset else (0.0, 0.0))
             shape = self._shape_of(ids[i]) if multi else "Rectangle"
             if shape == "Rectangle":
-                parts += [f"scale={cw}:{ch}:force_original_aspect_ratio=decrease", "format=yuv420p"]
+                if noup:
+                    parts += [f"scale=min(iw\\,{cw}):min(ih\\,{ch}):force_original_aspect_ratio=decrease",
+                              "format=yuv420p"]
+                else:
+                    parts += [f"scale={cw}:{ch}:force_original_aspect_ratio=decrease", "format=yuv420p"]
                 box = self.box_filter(ids[i], cw, ch, k) if multi else ""
                 if box:
                     parts.append(box)
@@ -5016,6 +5108,8 @@ class App(tk.Tk):
                 parts.append("crop=w=min(iw\\,ih):h=min(iw\\,ih)")
                 sw = sh = min(sw, sh)
             sc = min(cw / sw, ch / sh)
+            if noup:
+                sc = min(sc, 1.0)
             w, h = min(_even(sw * sc), _even(cw)), min(_even(sh * sc), _even(ch))
             parts += [f"scale={w}:{h}:force_original_aspect_ratio=increase", f"crop={w}:{h}",
                       "format=yuv420p", "setsar=1"]
