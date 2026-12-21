@@ -969,6 +969,7 @@ class App(tk.Tk):
         self.modes = dict(DEFAULT_MODES)
         # zoom state
         self.session = session_type()  # 'wayland' or 'x11': decides how the screen is captured
+        self._token_backup = None      # the remembered sharing choice, while a new one is asked for
         self.feed = None               # a granted Wayland screen-sharing stream, until it is used
         self.last_screen = None        # (w, h) of the last shared Wayland screen
         self._feed_job = None          # a screen-sharing request waiting for the user
@@ -1289,8 +1290,13 @@ class App(tk.Tk):
         self.lbl_focus_note = ttk.Label(zf, text="", foreground="gray",
                                         wraplength=PREVIEW_MAX[0] - 20, justify="left")
         self.lbl_focus_note.grid(row=10, column=0, columnspan=3, sticky="w", pady=(2, 0))
-        self.btn_image = ttk.Button(zf, text="◐ Image adjustments…", command=self.open_image_dialog)
-        self.btn_image.grid(row=11, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        row11 = ttk.Frame(zf)
+        row11.grid(row=11, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        self.btn_image = ttk.Button(row11, text="◐ Image adjustments…", command=self.open_image_dialog)
+        self.btn_image.pack(side="left")
+        self.btn_reselect = ttk.Button(row11, text="🖵 Choose what to share…",
+                                       command=self.reselect_screen)
+        self.btn_reselect.pack(side="left", padx=(6, 0))
 
         pb = ttk.Frame(pf)
         pb.pack(fill="x", padx=10)
@@ -1995,6 +2001,8 @@ class App(tk.Tk):
             self.btn_image.state(["disabled"])
         else:
             self.btn_image.state(["!disabled"])
+        can_pick = (self.src_kind() == "wayland" and not (recording or testing or self._feed_job))
+        self.btn_reselect.state(["!disabled"] if can_pick else ["disabled"])
         self._refresh_state()  # runs at the same moments (start/stop/test), so the audio
                                # controls lock and unlock together with the zoom
 
@@ -2257,10 +2265,22 @@ class App(tk.Tk):
         self._feed_job = job = {"done": False}
         for b in (self.btn_start, self.btn_preview, self.btn_test):
             b.config(state="disabled")
+        self.btn_reselect.state(["disabled"])
         self.lbl_status.config(text="Waiting for screen sharing permission…")
         self._show_placeholder("Choose what to share in the dialog…")
         threading.Thread(target=self._feed_worker, args=(job, self.v["portal_token"].get()),
                          daemon=True).start()
+
+    def reselect_screen(self):
+        """Forget the remembered Wayland sharing choice and show the system's picker again
+        (the whole screen, one monitor, or a single window), by opening a preview."""
+        if self.src_kind() != "wayland" or self.proc or self.test_proc or self._feed_job:
+            return
+        self._token_backup = self.v["portal_token"].get()
+        self.v["portal_token"].set("")
+        self._log("Choose what to share in the system dialog.")
+        self._stop_preview()
+        self._start_preview()
 
     def _feed_worker(self, job, token):
         try:
@@ -2290,7 +2310,11 @@ class App(tk.Tk):
         go, self._feed_go = self._feed_go, None
         for b in (self.btn_start, self.btn_preview, self.btn_test):
             b.config(state="normal")
+        backup, self._token_backup = self._token_backup, None
+        self._refresh_zoom_state()
         if job.get("error"):
+            if backup:  # cancelled: keep what was shared before
+                self.v["portal_token"].set(backup)
             self._log("Screen capture: " + job["error"])
             self._set_result("error", "✖ " + job["error"])
             self.lbl_status.config(text="Idle")
