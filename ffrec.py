@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v36"
+APP_VERSION = "v37"
 
 import glob
 import json
@@ -144,7 +144,7 @@ DEFAULTS = {
     "pos1": "full", "pos2": "br", "pos3": "bl", "pos4": "tr",   # picture-in-picture places
     "shape1": "Rectangle", "shape2": "Rectangle", "shape3": "Rectangle", "shape4": "Rectangle",
     "bsize1": "Auto", "bsize2": "Auto", "bsize3": "Auto", "bsize4": "Auto",  # border thickness, px
-    "mx1": 0, "mx2": 0, "mx3": 0, "mx4": 0,  # inset moved inside its place, % of the place
+    "mx1": 0, "mx2": 0, "mx3": 0, "mx4": 0,  # inset moved inside its place, % of its room there
     "my1": 0, "my2": 0, "my3": 0, "my4": 0,
     "vdelay1": 0, "vdelay2": 0, "vdelay3": 0, "vdelay4": 0,  # ms a video source is held back
     "box_touched": "",  # boxes (1-4) whose style or colour the user chose by hand
@@ -984,20 +984,27 @@ def _even(x):
     return max(2, int(x) // 2 * 2)
 
 
-PIP_MARGIN = 20
+PIP_INSET = 0.8  # an inset fills this much of its place, so it has room to be moved
 
 
-def pip_cell_w(W, H, n):
-    """Width of one 16:9 place of an n x n grid: n places fit side by side and one above the
-    other, inside the margins."""
-    return max(16, min((W - 2 * PIP_MARGIN) / n - 2, ((H - 2 * PIP_MARGIN) / n - 2) * 16 / 9))
+def pip_margin(W):
+    return max(4, round(W / 96))
+
+
+def pip_cell(code, W, H, n):
+    """The place 'row,col' of an n x n grid that fills the picture (inside a margin): its top-left
+    corner and size. The places tile the picture, so nothing in one can reach another."""
+    m = pip_margin(W)
+    cw, ch = (W - 2 * m) / n, (H - 2 * m) / n
+    r, c = (int(x) for x in code.split(","))
+    return m + c * cw, m + r * ch, cw, ch
 
 
 def layout_cells(layout, W, H, n, positions=None, pip_n=3):
     """(w, h) of the cell of each of the n pictures, inside a canvas of W x H."""
     if layout == LAYOUT_PIP:
-        pw = _even(pip_cell_w(W, H, pip_n))
-        small = (pw, _even(pw * 9 / 16))
+        m = pip_margin(W)
+        small = (_even(PIP_INSET * (W - 2 * m) / pip_n), _even(PIP_INSET * (H - 2 * m) / pip_n))
         pos = positions or (["full"] + ["br"] * (n - 1))
         return [(_even(W), _even(H)) if pos[i] == "full" else small for i in range(n)]
     if layout == LAYOUT_STACK:
@@ -1005,15 +1012,6 @@ def layout_cells(layout, W, H, n, positions=None, pip_n=3):
     if layout == LAYOUT_GRID and n > 2:
         return [(_even(W / 2), _even(H / 2))] * n
     return [(_even(W / n), _even(H))] * n  # side by side (and a grid of two)
-
-
-def pip_xy(code, W, H, pw, ph, n=3, margin=PIP_MARGIN):
-    """Top-left corner of the place 'row,col' of an n x n grid (each place is a pw x ph box).
-    The places sit side by side, spread over the picture, so they never overlap."""
-    r, c = (int(x) for x in code.split(","))
-    sx = (int(W) - 2 * margin - pw) / max(1, n - 1)
-    sy = (int(H) - 2 * margin - ph) / max(1, n - 1)
-    return int(margin + c * max(sx, pw)), int(margin + r * max(sy, ph))
 
 
 def shape_sdf(shape, w, h):
@@ -1063,13 +1061,16 @@ def layout_stack(layout, n, cells, W, H, positions=None, fps=30, grid=3, offsets
             cur, rest = "bg", list(range(n))
         for j, i in enumerate(rest):
             pw, ph = cells[i]
-            x, y = pip_xy(pos[i], W, H, pw, ph, grid)
+            x0, y0, cw_, ch_ = pip_cell(pos[i], W, H, grid)
+            g = max(2, round(W / 320))  # a small gap to the edge of the place: neighbours never touch
+            x0, y0, cw_, ch_ = x0 + g, y0 + g, cw_ - 2 * g, ch_ - 2 * g
             dst = "m0" if j == len(rest) - 1 else f"o{j}"
-            # the picture is as large as it is (its cell is only a virtual box): centre it there,
-            # then move it by the user's offset (kept inside the picture)
-            ox, oy = offsets[i] if offsets else (0, 0)
-            out.append(f"[{cur}][c{i}]overlay=x=min(max(0\\,{x}+({pw}-w)/2+{ox})\\,main_w-w)"
-                       f":y=min(max(0\\,{y}+({ph}-h)/2+{oy})\\,main_h-h)[{dst}]")
+            # the picture is smaller than its place: centred in it, or moved by the user's
+            # fraction (-1..1) of the room it has there, so it never leaves its place
+            fx, fy = offsets[i] if offsets else (0.0, 0.0)
+            out.append(f"[{cur}][c{i}]overlay=x=min(max(0\\,{x0:.2f}+({cw_:.2f}-w)*{(1 + fx) / 2:.4f})"
+                       f"\\,main_w-w):y=min(max(0\\,{y0:.2f}+({ch_:.2f}-h)*{(1 + fy) / 2:.4f})"
+                       f"\\,main_h-h)[{dst}]")
             cur = dst
         return ";".join(out)
     if layout == LAYOUT_STACK:
@@ -2345,14 +2346,15 @@ class App(tk.Tk):
             return max(1, int(round(int(txt) * k)))
         return max(3, min(8, int(round(min(cw, ch) / 90))))
 
-    def _move_px(self, idx, cell):
-        """Offset (pixels) of an inset inside its place: the sliders are % of the place."""
+    def _move_frac(self, idx):
+        """Where an inset sits inside its place, as fractions -1..1 of the room it has there
+        (0 = centred, +-1 = against the edge of the place)."""
         try:
             fx = max(-100, min(100, int(self.v[MX_KEYS[min(idx, 3)]].get()))) / 100.0
             fy = max(-100, min(100, int(self.v[MY_KEYS[min(idx, 3)]].get()))) / 100.0
         except (tk.TclError, ValueError):
-            return 0, 0
-        return int(round(fx * cell[0])), int(round(fy * cell[1]))
+            return 0.0, 0.0
+        return fx, fy
 
     def box_filter(self, idx, cw, ch, k=1.0):
         """drawbox for the picture of camera number idx (0 = main); '' for 'None'."""
@@ -4302,7 +4304,7 @@ class App(tk.Tk):
                 parts.append(pres[i])
             cw, ch = cells[i]
             inset = layout == LAYOUT_PIP and n > 1 and positions[i] != "full"
-            offsets.append(self._move_px(ids[i], cells[i]) if inset else (0, 0))
+            offsets.append(self._move_frac(ids[i]) if inset else (0.0, 0.0))
             shape = self._shape_of(ids[i]) if n > 1 else "Rectangle"
             if shape == "Rectangle":
                 parts += [f"scale={cw}:{ch}:force_original_aspect_ratio=decrease", "format=yuv420p"]
