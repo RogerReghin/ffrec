@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v31"
+APP_VERSION = "v32"
 
 import glob
 import json
@@ -28,7 +28,58 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 import tkinter.font as tkfont
 
-CONFIG_FILE = os.path.expanduser("~/.config/ffrec.json")
+CONFIG_FILE = os.path.expanduser("~/.config/ffrec.json")   # the single settings file of v31 and older
+PROFILES_FILE = os.path.expanduser("~/.config/ffrec/profiles.json")
+DEFAULT_PROFILE = "Default"
+
+
+def load_store():
+    """{'current': name, 'profiles': {name: settings dict}}. The first time, the settings of the
+    older single file become the 'Default' profile."""
+    store = None
+    try:
+        with open(PROFILES_FILE) as f:
+            data = json.load(f)
+        profs = data["profiles"]
+        if isinstance(profs, dict) and all(isinstance(x, dict) for x in profs.values()):
+            store = {"current": str(data.get("current", DEFAULT_PROFILE)), "profiles": dict(profs)}
+    except Exception:
+        store = None
+    if store is None:
+        old = {}
+        try:
+            with open(CONFIG_FILE) as f:
+                old = json.load(f)
+        except Exception:
+            pass
+        store = {"current": DEFAULT_PROFILE, "profiles": {DEFAULT_PROFILE: old if isinstance(old, dict) else {}}}
+    store["profiles"].setdefault(DEFAULT_PROFILE, {})
+    if store["current"] not in store["profiles"]:
+        store["current"] = DEFAULT_PROFILE
+    return store
+
+
+def save_store(store):
+    os.makedirs(os.path.dirname(PROFILES_FILE), exist_ok=True)
+    tmp = PROFILES_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(store, f, indent=2)
+    os.replace(tmp, PROFILES_FILE)
+
+
+def sorted_profiles(store):
+    return sorted(store["profiles"], key=lambda n: (n.casefold(), n))
+
+
+def unique_profile_name(store, base):
+    """base, or base followed by 2, 3, ... when that name is taken (compared without case)."""
+    taken = {n.casefold() for n in store["profiles"]}
+    if base.casefold() not in taken:
+        return base
+    k = 2
+    while f"{base} {k}".casefold() in taken:
+        k += 1
+    return f"{base} {k}"
 
 # Used when the camera modes can't be detected
 DEFAULT_MODES = {
@@ -1397,10 +1448,12 @@ class App(tk.Tk):
         self.test_t0 = 0.0
 
         cfg = dict(DEFAULTS)
+        self.store = load_store()
+        self.profile = self.store["current"]
+        cfg.update(self.store["profiles"][self.profile])
         try:
-            with open(CONFIG_FILE) as f:
-                cfg.update(json.load(f))
-        except Exception:
+            save_store(self.store)  # (the first run turns the old settings file into 'Default')
+        except OSError:
             pass
         if not cfg["folder"]:
             cfg["folder"] = default_videos_dir()
@@ -1550,14 +1603,21 @@ class App(tk.Tk):
     def _build_ui(self):
         pad = {"padx": 8, "pady": 4}
         self.columnconfigure(0, weight=1)
-        self.rowconfigure(0, weight=1)
+        self.rowconfigure(1, weight=1)
 
-        # ---- tabs: Preview (main), Video (with Encoding), Audio, Output, Log
+        # ---- the profile in use, always visible at the top
+        hdr = ttk.Frame(self)
+        hdr.grid(row=0, column=0, sticky="ew", padx=12, pady=(10, 0))
+        self.lbl_profile = ttk.Label(hdr, text="", font=self._bold_font)
+        self.lbl_profile.pack(side="left")
+        self._show_profile_name()
+
+        # ---- tabs: Preview (main), Video (with Encoding), Audio, Output, Profiles, Log
         self.nb = ttk.Notebook(self)
-        self.nb.grid(row=0, column=0, sticky="nsew", padx=10, pady=(10, 0))
+        self.nb.grid(row=1, column=0, sticky="nsew", padx=10, pady=(6, 0))
         tabs = {}
         for key, title in (("preview", "Preview"), ("video", "Video"), ("audio", "Audio"),
-                           ("output", "Output"), ("log", "Log")):
+                           ("output", "Output"), ("profiles", "Profiles"), ("log", "Log")):
             f = ttk.Frame(self.nb, padding=10)
             self.nb.add(f, text=title)
             tabs[key] = f
@@ -1951,10 +2011,11 @@ class App(tk.Tk):
         sb.grid(row=0, column=1, sticky="ns")
 
         self.locked_widgets = [self.cb_device, self.cb_res, self.cb_fps]
+        self._build_profiles_tab(tabs["profiles"])
 
         # ================= Controls, always visible under the tabs
         cf = ttk.Frame(self)
-        cf.grid(row=1, column=0, sticky="ew", padx=12, pady=8)
+        cf.grid(row=2, column=0, sticky="ew", padx=12, pady=8)
         self.btn_start = ttk.Button(cf, text="● Start recording", command=self.start,
                                     style="Accent.TButton")
         self.btn_start.pack(side="left", padx=4)
@@ -1976,9 +2037,9 @@ class App(tk.Tk):
         self.open_menu.add_command(label="Open video folder", command=self.open_folder)
 
         # Status bar along the bottom of the window: metrics on the left, saved file on the right
-        ttk.Separator(self, orient="horizontal").grid(row=2, column=0, sticky="ew")
+        ttk.Separator(self, orient="horizontal").grid(row=3, column=0, sticky="ew")
         bar = ttk.Frame(self, style="Status.TFrame", padding=(14, 7))
-        bar.grid(row=3, column=0, sticky="ew")
+        bar.grid(row=4, column=0, sticky="ew")
         self.lbl_status = ttk.Label(bar, text="Idle", style="Status.TLabel")
         self.lbl_status.pack(side="left")
         self.lbl_saved = ttk.Label(bar, text="", style="StatusMuted.TLabel")
@@ -2489,7 +2550,6 @@ class App(tk.Tk):
 
     def _save_config(self):
         try:
-            os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
             data = {}
             for k, var in self.v.items():
                 try:
@@ -2517,10 +2577,266 @@ class App(tk.Tk):
                 xm.append({"on": bool(r["on"].get()), "src": r["src"].get(), "gain": g,
                            "delay": dl})
             data["xmics"] = json.dumps(xm)
-            with open(CONFIG_FILE, "w") as f:
-                json.dump(data, f, indent=2)
+            # only this profile's part of the file changes (the file is read again: it may have
+            # been changed by profile actions meanwhile)
+            store = load_store()
+            store["profiles"][self.profile] = data
+            store["current"] = self.profile
+            self.store = store
+            save_store(store)
         except Exception:
             pass
+
+    # ------------------------------------------------------------------ profiles
+    def _show_profile_name(self):
+        self.lbl_profile.config(text=f"Current profile: {self.profile}")
+
+    def _build_profiles_tab(self, pt):
+        pt.columnconfigure(0, weight=1)
+        pt.rowconfigure(1, weight=1)
+        top = ttk.Frame(pt)
+        top.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        top.columnconfigure(0, weight=1)
+        ttk.Label(top, text="Profiles keep a complete set of settings under a name.",
+                  foreground="gray").grid(row=0, column=0, sticky="w")
+        self.btn_newprof = ttk.Button(top, text="＋ Create new profile",
+                                      command=self._profile_new)
+        self.btn_newprof.grid(row=0, column=1, sticky="e")
+        box = ttk.Frame(pt)
+        box.grid(row=1, column=0, sticky="nsew")
+        box.columnconfigure(0, weight=1)
+        box.rowconfigure(0, weight=1)
+        st = ttk.Style(self)
+        st.configure("Prof.Treeview", rowheight=30, background=FIELD, fieldbackground=FIELD,
+                     foreground=TEXT, bordercolor=BORDER)
+        st.configure("Prof.Treeview.Heading", background=BG, foreground=TEXT)
+        st.map("Prof.Treeview", background=[("selected", "#dbe7fd")],
+               foreground=[("selected", TEXT)])
+        self.prof_tree = ttk.Treeview(box, style="Prof.Treeview", columns=("name", "menu"),
+                                      show="headings", selectmode="browse")
+        self.prof_tree.heading("name", text="Profile", anchor="w")
+        self.prof_tree.heading("menu", text="")
+        self.prof_tree.column("name", anchor="w", stretch=True, minwidth=160)
+        self.prof_tree.column("menu", anchor="center", width=56, stretch=False, minwidth=56)
+        self.prof_tree.tag_configure("current", font=self._bold_font)
+        sb = ttk.Scrollbar(box, orient="vertical", command=self.prof_tree.yview)
+        self.prof_tree.configure(yscrollcommand=sb.set)
+        self.prof_tree.grid(row=0, column=0, sticky="nsew")
+        sb.grid(row=0, column=1, sticky="ns")
+        self.prof_tree.bind("<Button-1>", self._prof_click)
+        self.prof_tree.bind("<Double-Button-1>", self._prof_double)
+        self.prof_tree.bind("<Return>", lambda e: self._profile_load())
+        self.prof_tree.bind("<F2>", lambda e: self._prof_rename_selected())
+        ttk.Label(pt, text="Double-click a profile to load it (the app restarts with it). "
+                           "Click ⋮ for Rename, Clone and Delete.",
+                  foreground="gray").grid(row=2, column=0, sticky="w", pady=(8, 0))
+        self.prof_menu = tk.Menu(self, tearoff=0)
+        self.prof_menu.add_command(label="Rename", command=self._prof_rename_selected)
+        self.prof_menu.add_command(label="Clone", command=self._profile_clone)
+        self.prof_menu.add_command(label="Delete", command=self._profile_delete)
+        self._prof_edit = None
+        self._prof_refresh()
+
+    def _prof_refresh(self, select=None):
+        self._prof_cancel_edit()
+        t = self.prof_tree
+        t.delete(*t.get_children())
+        self.store = load_store()
+        for name in sorted_profiles(self.store):
+            cur = name == self.profile
+            t.insert("", "end", iid=name, values=((f"{name}   (in use)" if cur else name), "⋮"),
+                     tags=("current",) if cur else ())
+        pick = select if select in self.store["profiles"] else self.profile
+        if t.exists(pick):
+            t.selection_set(pick)
+            t.see(pick)
+
+    def _prof_busy(self):
+        return bool(self.proc and self.proc.poll() is None)
+
+    def _prof_click(self, e):
+        t = self.prof_tree
+        row = t.identify_row(e.y)
+        if self._prof_edit:
+            self._prof_commit()
+        if not row or t.identify_region(e.x, e.y) != "cell":
+            return
+        t.selection_set(row)
+        if t.identify_column(e.x) == "#2":
+            self._prof_popup(row, e.x_root, e.y_root)
+            return "break"
+
+    def _prof_popup(self, name, x, y):
+        default = name.casefold() == DEFAULT_PROFILE.casefold()
+        self.prof_menu.entryconfigure("Rename", state="disabled" if default else "normal")
+        self.prof_menu.entryconfigure(
+            "Delete", state="disabled" if (default or name == self.profile) else "normal")
+        try:
+            self.prof_menu.tk_popup(x, y)
+        finally:
+            self.prof_menu.grab_release()
+
+    def _prof_double(self, e):
+        row = self.prof_tree.identify_row(e.y)
+        if row and self.prof_tree.identify_column(e.x) == "#1":
+            self.prof_tree.selection_set(row)
+            self._profile_load()
+            return "break"
+
+    def _prof_selected(self):
+        sel = self.prof_tree.selection()
+        return sel[0] if sel else None
+
+    # ---- create / clone
+    def _profile_new(self):
+        store = load_store()
+        name = unique_profile_name(store, "New profile")
+        store["profiles"][name] = {}  # empty: every setting at its default
+        save_store(store)
+        self._prof_refresh(select=name)
+        self._prof_rename(name)  # let the user type the real name right away
+
+    def _profile_clone(self):
+        src = self._prof_selected()
+        if not src:
+            return
+        if src == self.profile:
+            self._save_config()  # the clone gets what is on screen now
+        store = load_store()
+        name = unique_profile_name(store, f"Clone of {src}")
+        store["profiles"][name] = json.loads(json.dumps(store["profiles"][src]))
+        save_store(store)
+        self._prof_refresh(select=name)
+
+    # ---- delete
+    def _profile_delete(self):
+        name = self._prof_selected()
+        if not name:
+            return
+        if name.casefold() == DEFAULT_PROFILE.casefold():
+            messagebox.showinfo("Delete profile", "The Default profile cannot be deleted.")
+            return
+        if name == self.profile:
+            messagebox.showinfo("Delete profile", "This profile is in use. Load another profile "
+                                "first, then delete it.")
+            return
+        if not messagebox.askyesno("Delete profile",
+                                   f"Delete the profile \"{name}\" and all its settings?\n\n"
+                                   "This cannot be undone.", icon="warning", default="no"):
+            return
+        store = load_store()
+        store["profiles"].pop(name, None)
+        save_store(store)
+        self._prof_refresh()
+
+    # ---- rename, in the list itself
+    def _prof_rename_selected(self):
+        name = self._prof_selected()
+        if name:
+            self._prof_rename(name)
+
+    def _prof_rename(self, name):
+        if name.casefold() == DEFAULT_PROFILE.casefold():
+            messagebox.showinfo("Rename profile", "The Default profile cannot be renamed.")
+            return
+        self._prof_cancel_edit()
+        t = self.prof_tree
+        t.see(name)
+        t.update_idletasks()
+        bb = t.bbox(name, "name")
+        if not bb:
+            return
+        x, y, w, h = bb
+        var = tk.StringVar(value=name)
+        ent = tk.Entry(t, textvariable=var, relief="solid", bd=1)
+        ent.place(x=x, y=y, width=w, height=h)
+        ent.focus_set()
+        ent.select_range(0, "end")
+        ent.icursor("end")
+        ent.bind("<Return>", lambda e: self._prof_commit())
+        ent.bind("<Escape>", lambda e: self._prof_cancel_edit())
+        ent.bind("<FocusOut>", lambda e: self.after(50, self._prof_commit))
+        self._prof_edit = {"old": name, "entry": ent, "var": var}
+
+    def _prof_cancel_edit(self):
+        ed = getattr(self, "_prof_edit", None)
+        if ed:
+            self._prof_edit = None
+            try:
+                ed["entry"].destroy()
+            except tk.TclError:
+                pass
+
+    def _prof_commit(self):
+        ed = self._prof_edit
+        if not ed:
+            return
+        old, new = ed["old"], ed["var"].get().strip()
+        self._prof_edit = None  # (the entry is closed before any dialog, so none loops)
+        try:
+            ed["entry"].destroy()
+        except tk.TclError:
+            pass
+        if new == old:
+            return
+        store = load_store()
+        clash = any(n.casefold() == new.casefold() and n != old for n in store["profiles"])
+        if not new or len(new) > 60 or clash:
+            messagebox.showwarning(
+                "Rename profile",
+                "The name cannot be empty." if not new else
+                "That name is too long (60 characters at most)." if len(new) > 60 else
+                f"A profile named \"{new}\" already exists.")
+            self._prof_refresh(select=old)
+            self._prof_rename(old)
+            return
+        if old == self.profile:
+            self._save_config()  # what is on screen goes under the new name
+            store = load_store()
+        store["profiles"][new] = store["profiles"].pop(old)
+        if store["current"] == old:
+            store["current"] = new
+        save_store(store)
+        if old == self.profile:
+            self.profile = new
+            self._show_profile_name()
+        self._prof_refresh(select=new)
+
+    # ---- load: the app restarts with the chosen profile
+    def _profile_load(self):
+        name = self._prof_selected()
+        if not name:
+            return
+        if name == self.profile:
+            return
+        if self._prof_busy() or self.test_proc and self.test_proc.poll() is None:
+            messagebox.showinfo("Load profile", "Stop the recording or test first, then load "
+                                "the profile.")
+            return
+        self._save_config()  # the profile being left keeps its latest settings
+        store = load_store()
+        if name not in store["profiles"]:
+            self._prof_refresh()
+            return
+        store["current"] = name
+        save_store(store)
+        self._restart()
+
+    def _restart(self):
+        """Close everything, then start the program again (it opens the profile now marked current)."""
+        self._stop_preview()
+        if self.test_proc and self.test_proc.poll() is None:
+            self.test_proc.kill()
+        self._release(self.test_proc)
+        self._release(self.proc)
+        self._tray_stop()
+        self.destroy()
+        args = [sys.executable] + sys.argv
+        try:
+            os.execv(sys.executable, args)
+        except OSError:
+            subprocess.Popen(args)
+            os._exit(0)
 
     # ------------------------------------------- cameras and microphones
     def _scan_devices(self):
