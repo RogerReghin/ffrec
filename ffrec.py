@@ -3,6 +3,8 @@
 
 Requirements (Ubuntu / Zorin):
     sudo apt install ffmpeg v4l-utils python3-tk
+Optional (nicer GNOME-like look, follows your light/dark setting):
+    pip install sv-ttk      (inside a venv, or with --break-system-packages)
 """
 
 import glob
@@ -226,10 +228,66 @@ def apply_flat_theme(root):
     root.option_add("*TCombobox*Listbox.borderWidth", 0)
 
 
+def gnome_settings():
+    """Return (dark, font_family, font_size) from GNOME settings. FFREC_THEME=light|dark overrides."""
+    def gs(key):
+        try:
+            out = subprocess.run(["gsettings", "get", "org.gnome.desktop.interface", key],
+                                 capture_output=True, text=True, timeout=2).stdout.strip()
+            return out.strip("'")
+        except Exception:
+            return ""
+
+    forced = os.environ.get("FFREC_THEME", "").lower()
+    if forced in ("light", "dark"):
+        dark = forced == "dark"
+    else:
+        dark = "dark" in gs("color-scheme") or "dark" in gs("gtk-theme").lower()
+    family, size = "", 0
+    m = re.match(r"(.+?)\s+(\d+(?:\.\d+)?)$", gs("font-name"))
+    if m:
+        family, size = m.group(1), int(float(m.group(2)))
+    return dark, family, size
+
+
+def apply_theme(root):
+    """Use sv-ttk (rounded, libadwaita-like) following the GNOME light/dark setting and system
+    font; fall back to the built-in flat theme if sv-ttk is not installed.
+    Returns (field_bg, text_fg, border) colors for the plain tk log widget."""
+    try:
+        import sv_ttk
+    except ImportError:
+        apply_flat_theme(root)
+        return FIELD, TEXT, BORDER
+
+    dark, family, size = gnome_settings()
+    sv_ttk.set_theme("dark" if dark else "light", root)
+    if dark:
+        bg, fg, field, border, danger = "#1c1c1c", "#fafafa", "#2a2a2a", "#3d3d3d", "#ff7b63"
+    else:
+        bg, fg, field, border, danger = "#fafafa", "#1c1c1c", "#ffffff", "#d5d5d5", "#c01c28"
+    root.configure(bg=bg)
+
+    if family:
+        body = size and max(9, size - 1)
+        for name in tkfont.names(root):
+            if name.startswith("SunValley") or name in (
+                    "TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont",
+                    "TkCaptionFont"):
+                f = tkfont.nametofont(name, root)
+                f.configure(family=family)
+                if body and name in ("TkDefaultFont", "TkTextFont", "TkMenuFont",
+                                     "SunValleyBodyFont", "SunValleyBodyStrongFont"):
+                    f.configure(size=body)
+
+    ttk.Style(root).configure("Danger.TButton", foreground=danger)
+    return field, fg, border
+
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        apply_flat_theme(self)
+        self.log_colors = apply_theme(self)
         self.title("FFmpeg Webcam Recorder")
         self.resizable(False, False)
 
@@ -311,10 +369,10 @@ class App(tk.Tk):
         ef.columnconfigure(1, weight=1)
 
         ttk.Checkbutton(ef, text="Hardware acceleration (VAAPI H.264)",
-                        variable=self.v["hw"]).grid(row=0, column=0, columnspan=3,
+                        variable=self.v["hw"], style="Switch.TCheckbutton").grid(row=0, column=0, columnspan=3,
                                                     sticky="w", **pad)
         self.chk_lp = ttk.Checkbutton(ef, text="Low-power encoder (-low_power 1)",
-                                      variable=self.v["lowpower"])
+                                      variable=self.v["lowpower"], style="Switch.TCheckbutton")
         self.chk_lp.grid(row=1, column=0, columnspan=3, sticky="w", padx=24, pady=2)
         ttk.Label(ef, text="VAAPI device").grid(row=2, column=0, sticky="w", **pad)
         self.ent_vaapi = ttk.Entry(ef, textvariable=self.v["vaapi_device"])
@@ -334,7 +392,8 @@ class App(tk.Tk):
         af.grid(row=2, column=0, sticky="ew", **pad)
         af.columnconfigure(1, weight=1)
 
-        ttk.Checkbutton(af, text="Record audio", variable=self.v["audio"]).grid(
+        ttk.Checkbutton(af, text="Record audio", variable=self.v["audio"],
+                        style="Switch.TCheckbutton").grid(
             row=0, column=0, columnspan=2, sticky="w", **pad)
         ttk.Label(af, text="Source").grid(row=1, column=0, sticky="w", **pad)
         self.ent_asrc = ttk.Entry(af, textvariable=self.v["asource"])
@@ -389,8 +448,10 @@ class App(tk.Tk):
         logf.grid(row=5, column=0, sticky="ew", **pad)
         self.log = tk.Text(logf, height=8, width=80, state="disabled", wrap="word",
                            font=("monospace", 9), relief="flat", borderwidth=0,
-                           padx=8, pady=6, bg=FIELD, fg=TEXT, highlightthickness=1,
-                           highlightbackground=BORDER, highlightcolor=BORDER)
+                           padx=8, pady=6, bg=self.log_colors[0], fg=self.log_colors[1],
+                           insertbackground=self.log_colors[1], highlightthickness=1,
+                           highlightbackground=self.log_colors[2],
+                           highlightcolor=self.log_colors[2])
         sb = ttk.Scrollbar(logf, orient="vertical", command=self.log.yview)
         self.log.configure(yscrollcommand=sb.set)
         self.log.pack(side="left", fill="both", expand=True)
