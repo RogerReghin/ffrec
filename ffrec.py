@@ -20,6 +20,7 @@ import queue
 import time
 import tkinter as tk
 from datetime import datetime
+from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 import tkinter.font as tkfont
 
@@ -52,7 +53,10 @@ DEFAULTS = {
     "container": "mp4",
     "stop_delay": 5,
     "rec_preview": True,
+    "ui_font": "System default",
+    "ui_font_size": 10,
 }
+SYSTEM_FONT = "System default"
 
 
 def default_videos_dir():
@@ -395,6 +399,24 @@ def apply_flat_theme(root):
     root.option_add("*TCombobox*Listbox.borderWidth", 0)
 
 
+def font_choices():
+    fams = sorted({f for f in tkfont.families() if not f.startswith("@")}, key=str.lower)
+    return [SYSTEM_FONT] + fams
+
+
+def set_ui_font(root, family, size):
+    """Apply an interface font to the Tk/ttk named fonts (sv-ttk has its own named fonts)."""
+    body = ("TkDefaultFont", "TkTextFont", "TkMenuFont",
+            "SunValleyBodyFont", "SunValleyBodyStrongFont")
+    for name in tkfont.names(root):
+        if name.startswith("SunValley") or name in body + ("TkHeadingFont", "TkCaptionFont"):
+            f = tkfont.nametofont(name, root)
+            if family:
+                f.configure(family=family)
+            if size and name in body:
+                f.configure(size=size)
+
+
 def gnome_settings():
     """Return (dark, font_family, font_size) from GNOME settings. FFREC_THEME=light|dark overrides."""
     def gs(key):
@@ -435,17 +457,7 @@ def apply_theme(root):
         bg, fg, field, border, danger = "#fafafa", "#1c1c1c", "#ffffff", "#d5d5d5", "#c01c28"
     root.configure(bg=bg)
 
-    if family:
-        body = size and max(9, size - 1)
-        for name in tkfont.names(root):
-            if name.startswith("SunValley") or name in (
-                    "TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont",
-                    "TkCaptionFont"):
-                f = tkfont.nametofont(name, root)
-                f.configure(family=family)
-                if body and name in ("TkDefaultFont", "TkTextFont", "TkMenuFont",
-                                     "SunValleyBodyFont", "SunValleyBodyStrongFont"):
-                    f.configure(size=body)
+    root.system_font = family  # used when the font setting is "System default"
 
     ttk.Style(root).configure("Danger.TButton", foreground=danger)
     return field, fg, border, dark
@@ -501,7 +513,12 @@ class App(tk.Tk):
             "container": tk.StringVar(value=cfg["container"]),
             "stop_delay": tk.IntVar(value=cfg["stop_delay"]),
             "rec_preview": tk.BooleanVar(value=cfg["rec_preview"]),
+            "ui_font": tk.StringVar(value=cfg["ui_font"]),
+            "ui_font_size": tk.IntVar(value=cfg["ui_font_size"]),
         }
+        self._apply_font()
+        for key in ("ui_font", "ui_font_size"):
+            self.v[key].trace_add("write", lambda *_: self._apply_font())
 
         self._build_ui()
         for var in self.v.values():
@@ -619,9 +636,19 @@ class App(tk.Tk):
         self.btn_stop = ttk.Button(cf, text="■ Stop", command=self.stop, state="disabled",
                                    style="Danger.TButton")
         self.btn_stop.pack(side="left", padx=4)
-        self.btn_open = ttk.Button(cf, text="▶ Open video", command=self.open_video,
+        open_box = ttk.Frame(cf)
+        open_box.pack(side="left", padx=4)
+        self.btn_open = ttk.Button(open_box, text="▶ Open video", command=self.open_video,
                                    state="disabled")
-        self.btn_open.pack(side="left", padx=4)
+        self.btn_open.pack(side="left")
+        self.btn_open_more = ttk.Button(open_box, text="▾", width=2, command=self._open_menu,
+                                        state="disabled")
+        self.btn_open_more.pack(side="left", padx=(2, 0))
+        field, fg, border, dark = self.log_colors
+        self.open_menu = tk.Menu(self, tearoff=0, bg=field, fg=fg, bd=0, relief="flat",
+                                 activebackground="#3584e4", activeforeground="#ffffff")
+        self.open_menu.add_command(label="Open video", command=self.open_video)
+        self.open_menu.add_command(label="Open video folder", command=self.open_folder)
         self.lbl_status = ttk.Label(cf, text="Idle")
         self.lbl_status.pack(side="left", padx=12)
 
@@ -647,6 +674,16 @@ class App(tk.Tk):
                         style="Switch.TCheckbutton").pack(anchor="w", padx=10, pady=(10, 0))
         self.lbl_result = ttk.Label(pf, text="", wraplength=PREVIEW_MAX[0], justify="left")
         self.lbl_result.pack(anchor="w", fill="x", padx=10, pady=10)
+
+        apf = ttk.LabelFrame(rc, text="Appearance")
+        apf.pack(fill="x", pady=(8, 0))
+        apf.columnconfigure(1, weight=1)
+        ttk.Label(apf, text="Font").grid(row=0, column=0, sticky="w", padx=(10, 6), pady=8)
+        ttk.Combobox(apf, textvariable=self.v["ui_font"], values=font_choices(),
+                     state="readonly", width=22).grid(row=0, column=1, sticky="ew", pady=8)
+        ttk.Label(apf, text="Size").grid(row=0, column=2, padx=(10, 4))
+        ttk.Spinbox(apf, from_=8, to=18, width=4, textvariable=self.v["ui_font_size"]).grid(
+            row=0, column=3, padx=(0, 10))
 
         logf = ttk.Frame(rc)
         logf.pack(fill="both", expand=True, pady=(8, 0))
@@ -996,7 +1033,7 @@ class App(tk.Tk):
         threading.Thread(target=self._reader, args=(self.proc,), daemon=True).start()
         self.btn_start.config(state="disabled")
         self.btn_stop.config(state="normal")
-        self.btn_open.config(state="disabled")
+        self._set_open_enabled(False)
         self.btn_preview.config(state="disabled")
         self.btn_test.config(state="disabled")
         for w in self.locked_widgets:
@@ -1046,6 +1083,48 @@ class App(tk.Tk):
             subprocess.Popen(["xdg-open", self.last_saved],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+    def open_folder(self):
+        """Open the folder of the last recording, with the file selected when the file
+        manager supports it (GNOME Files, Nemo, Dolphin...); otherwise just open the folder."""
+        if not self.last_saved or not os.path.exists(self.last_saved):
+            return
+        if shutil.which("gdbus"):
+            try:
+                uri = Path(self.last_saved).as_uri()
+                r = subprocess.run(
+                    ["gdbus", "call", "--session", "--dest", "org.freedesktop.FileManager1",
+                     "--object-path", "/org/freedesktop/FileManager1",
+                     "--method", "org.freedesktop.FileManager1.ShowItems", f"['{uri}']", ""],
+                    capture_output=True, timeout=5)
+                if r.returncode == 0:
+                    return
+            except Exception:
+                pass
+        subprocess.Popen(["xdg-open", os.path.dirname(self.last_saved)],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def _open_menu(self):
+        b = self.btn_open_more
+        try:
+            self.open_menu.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+        finally:
+            self.open_menu.grab_release()
+
+    def _set_open_enabled(self, on):
+        state = "normal" if on else "disabled"
+        self.btn_open.config(state=state)
+        self.btn_open_more.config(state=state)
+
+    def _apply_font(self):
+        family = self.v["ui_font"].get()
+        if family == SYSTEM_FONT:
+            family = getattr(self, "system_font", "")
+        try:
+            size = int(self.v["ui_font_size"].get())
+        except (tk.TclError, ValueError):
+            return
+        set_ui_font(self, family, max(7, min(24, size)))
+
     def _force_kill(self):
         if self.proc and self.proc.poll() is None:
             self._log("ffmpeg did not exit in time, terminating.")
@@ -1086,7 +1165,7 @@ class App(tk.Tk):
         ok = os.path.exists(self.out_path or "") and os.path.getsize(self.out_path) > 0
         if ok:
             self.last_saved = self.out_path
-            self.btn_open.config(state="normal")
+            self._set_open_enabled(True)
             self.lbl_status.config(text=f"Saved: {os.path.basename(self.out_path)}")
             self._log(f"Finished ({elapsed:.0f}s). Saved to {self.out_path}")
         else:
