@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v29"
+APP_VERSION = "v30"
 
 import glob
 import json
@@ -83,6 +83,7 @@ DEFAULTS = {
     "box_s1": "Solid", "box_s2": "Solid", "box_s3": "Solid", "box_s4": "Solid",
     "box_c1": "#ffffff", "box_c2": "#ffffff", "box_c3": "#ffffff", "box_c4": "#ffffff",
     "pos1": "full", "pos2": "br", "pos3": "bl", "pos4": "tr",   # picture-in-picture places
+    "vdelay1": 0, "vdelay2": 0, "vdelay3": 0, "vdelay4": 0,  # ms a video source is held back
     "box_touched": "",  # boxes (1-4) whose style or colour the user chose by hand
     "pip_grid": "3x3",  # the places grid: 2x2, 3x3, 4x4 or 5x5
     "camcfg": "{}",     # JSON: zoom, pan, flip, focus, image settings of cameras 2-4
@@ -96,6 +97,7 @@ LAYOUT_SIDE, LAYOUT_STACK, LAYOUT_GRID, LAYOUT_PIP, LAYOUT_SEP, LAYOUT_TRACKS = 
 LAYOUTS = [LAYOUT_SIDE, LAYOUT_STACK, LAYOUT_GRID, LAYOUT_PIP, LAYOUT_SEP, LAYOUT_TRACKS]
 SPLIT_LAYOUTS = (LAYOUT_SEP, LAYOUT_TRACKS)  # the cameras are not joined into one picture
 BOX_KEYS = ("box_c1", "box_c2", "box_c3", "box_c4")
+VDELAY_KEYS = ("vdelay1", "vdelay2", "vdelay3", "vdelay4")
 BOXS_KEYS = ("box_s1", "box_s2", "box_s3", "box_s4")
 BOX_STYLES = ("Solid", "Transparent", "None")
 POS_KEYS = ("pos1", "pos2", "pos3", "pos4")
@@ -1451,6 +1453,12 @@ class App(tk.Tk):
             self.v[k] = tk.StringVar(value=c if re.fullmatch(r"#[0-9a-fA-F]{6}", c) else "#ffffff")
         for k in BOXS_KEYS:
             self.v[k] = tk.StringVar(value=cfg[k] if cfg[k] in BOX_STYLES else "Solid")
+        for k in VDELAY_KEYS:
+            try:
+                d = int(cfg[k])
+            except (TypeError, ValueError):
+                d = 0
+            self.v[k] = tk.IntVar(value=max(0, min(5000, d)))
         self.v["box_touched"] = tk.StringVar(value=str(cfg["box_touched"]))
         grid_txt = cfg["pip_grid"] if cfg["pip_grid"] in PIP_GRIDS else "3x3"
         self.v["pip_grid"] = tk.StringVar(value=grid_txt)
@@ -1702,7 +1710,7 @@ class App(tk.Tk):
         self.cb_layout.pack(side="left", padx=(8, 0))
         self.swatches = []
         self.xcam_chk, self.xcam_cb, self.xcam_res, self.xcam_fps = [], [], [], []
-        self.cb_boxstyle, self.btn_boxcolor = [], []
+        self.cb_boxstyle, self.btn_boxcolor, self.sp_vdelay = [], [], []
         for c in range(4):
             cfm = ttk.LabelFrame(xf, text="Camera 1 (main)" if c == 0 else f"Camera {c + 1}")
             cfm.grid(row=1 + c, column=0, sticky="ew", padx=8, pady=4)
@@ -1735,6 +1743,11 @@ class App(tk.Tk):
                 cbf.pack(side="left", padx=(6, 14))
                 self.xcam_res.append(cbr)
                 self.xcam_fps.append(cbf)
+            ttk.Label(line, text="Delay (ms)").pack(side="left")
+            spd = ttk.Spinbox(line, from_=0, to=5000, increment=50, width=6,
+                              textvariable=self.v[VDELAY_KEYS[c]])
+            spd.pack(side="left", padx=(6, 14))
+            self.sp_vdelay.append(spd)
             ttk.Label(line, text="Box").pack(side="left")
             cbs = ttk.Combobox(line, textvariable=self.v[BOXS_KEYS[c]], values=list(BOX_STYLES),
                                width=11, state="readonly")
@@ -2111,6 +2124,13 @@ class App(tk.Tk):
             if key in BOX_KEYS:
                 self._box_touch(BOX_KEYS.index(key))
 
+    def _vdelay(self, idx):
+        """Seconds the video source idx (0 = main) is held back."""
+        try:
+            return max(0, min(5000, int(self.v[VDELAY_KEYS[min(idx, 3)]].get()))) / 1000.0
+        except (tk.TclError, ValueError):
+            return 0.0
+
     def _box_touch(self, idx):
         """The user chose this box by hand: the automatic default no longer applies to it."""
         t = set(self.v["box_touched"].get().split(","))
@@ -2354,6 +2374,7 @@ class App(tk.Tk):
         for i in range(4):
             on = joined and not busy and (i == 0 or bool(self.xcam[i - 1]["on"].get()))
             self.cb_boxstyle[i].state(["!disabled", "readonly"] if on else ["disabled"])
+            self.sp_vdelay[i].state(["!disabled"] if on else ["disabled"])
             self.btn_boxcolor[i].state(["!disabled"] if on else ["disabled"])
         for i, row in enumerate(self.xcam):
             on = bool(row["on"].get()) and not busy
@@ -3837,13 +3858,21 @@ class App(tk.Tk):
         any_audio = bool(asrc)
         ts_opts = ["-ts", "mono2abs"] if (any_audio and v["auto_sync"]) else []
 
-        # ---- video inputs: the main one, then the additional cameras
+        # ---- video inputs: the main one, then the additional cameras. Each source can also be
+        # held back (Delay), e.g. the camera, to line it up with a screen share that arrives late.
+        def offs(k):
+            extra = self._vdelay(ids[k]) if n_inputs > 1 else 0.0
+            base_off = -delay if delay < 0 else 0.0
+            tot = base_off + extra
+            return ["-itsoffset", f"{tot:.3f}"] if tot > 0 else []
+
+        n_inputs = 1 + len(cams)
         if kind == "camera":
-            cmd += (["-thread_queue_size", "1024"] + v_off + ["-f", "v4l2"] + ts_opts +
+            cmd += (["-thread_queue_size", "1024"] + offs(0) + ["-f", "v4l2"] + ts_opts +
                     ["-input_format", "mjpeg", "-video_size", v["res"], "-framerate", str(v["fps"]),
                      "-i", self.cam_path()])
         else:
-            cmd += self._video_input(v["fps"], v_off, want=self.screen_out())
+            cmd += self._video_input(v["fps"], offs(0), want=self.screen_out())
         wh = self.screen_out() if kind != "camera" else res_wh(v["res"])
         W, H = wh or (1920, 1080)
         n = 1 + len(cams)
@@ -3855,7 +3884,7 @@ class App(tk.Tk):
         for k, path in enumerate(cams, start=1):
             size, rate = modes[k - 1]
             sizes[k] = size
-            cmd += (["-thread_queue_size", "1024"] + v_off + ["-f", "v4l2"] + ts_opts +
+            cmd += (["-thread_queue_size", "1024"] + offs(k) + ["-f", "v4l2"] + ts_opts +
                     ["-input_format", "mjpeg", "-video_size", size, "-framerate", str(rate),
                      "-i", path])
         # ---- audio inputs
