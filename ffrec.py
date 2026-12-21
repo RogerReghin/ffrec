@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v46"
+APP_VERSION = "v47"
 
 import glob
 import json
@@ -158,6 +158,10 @@ DEFAULTS = {
     "vdelay1": 0, "vdelay2": 0, "vdelay3": 0, "vdelay4": 0,  # ms a video source is held back
     "box_touched": "",  # boxes (1-4) whose style or colour the user chose by hand
     "pip_grid": "3x3",  # the places grid: 2x2, 3x3, 4x4 or 5x5
+    "bg_image": "",     # background layout: the picture behind the cameras ('' = black)
+    "bg_arr": "Camera 1 big, others on the right (1x3)",
+    "bg_margin": 4,     # % of the width: space between the table and the edge of the picture
+    "bg_gap": 1,        # % of the width: space between the cells of the table
     "camcfg": "{}",     # JSON: zoom, pan, flip, focus, image settings of cameras 2-4
     "xcams": "[]",      # JSON: the additional cameras [{"on": bool, "dev": label}]
     "xmics": "[]",      # JSON: the additional microphones [{"on": bool, "src": label, "gain": %}]
@@ -166,7 +170,13 @@ DEFAULTS = {
 LAYOUT_SIDE, LAYOUT_STACK, LAYOUT_GRID, LAYOUT_PIP, LAYOUT_SEP, LAYOUT_TRACKS = (
     "Side by side", "Stacked", "Grid", "Picture-in-picture", "Separate files",
     "Separate video tracks (mkv)")
-LAYOUTS = [LAYOUT_SIDE, LAYOUT_STACK, LAYOUT_GRID, LAYOUT_PIP, LAYOUT_SEP, LAYOUT_TRACKS]
+LAYOUT_BG = "Background image"
+LAYOUTS = [LAYOUT_SIDE, LAYOUT_STACK, LAYOUT_GRID, LAYOUT_PIP, LAYOUT_BG, LAYOUT_SEP, LAYOUT_TRACKS]
+# the five tables of the background layout: camera 1 big, the others in three small cells
+BG_ARRANGEMENTS = ("Camera 1 in the centre (1x1)", "Camera 1 big, others on the right (1x3)",
+                   "Camera 1 big, others on the left (1x3)", "Camera 1 big, others on top (3x1)",
+                   "Camera 1 big, others at the bottom (3x1)")
+BG_KEYS = ("bg_image", "bg_arr", "bg_margin", "bg_gap")
 SPLIT_LAYOUTS = (LAYOUT_SEP, LAYOUT_TRACKS)  # the cameras are not joined into one picture
 BOX_KEYS = ("box_c1", "box_c2", "box_c3", "box_c4")
 STOP_EXTRA_MAX = 60   # most seconds added after Stop because the encoder is behind
@@ -1023,8 +1033,31 @@ def pip_cell(code, W, H, n):
     return m + c * cw, m + r * ch, cw, ch
 
 
-def layout_cells(layout, W, H, n, positions=None, pip_n=3):
+def bg_slots(arr, W, H, margin_pct=4, gap_pct=1):
+    """The table of the background layout, inside a margin: (x, y, w, h) of the big cell (camera 1)
+    followed by the small ones (cameras 2-4) in order. The big cell takes 4/5 of the table, the
+    three small cells share the other 1/5."""
+    m = W * max(0, min(20, margin_pct)) / 100.0
+    g = W * max(0, min(10, gap_pct)) / 100.0
+    tx, ty, tw, th = m, m, W - 2 * m, H - 2 * m
+    if arr == BG_ARRANGEMENTS[0] or arr not in BG_ARRANGEMENTS:
+        return [(tx, ty, tw, th)]
+    if arr in BG_ARRANGEMENTS[1:3]:  # a column of three cells at the side
+        mw, sw, sh = tw * 0.8 - g / 2, tw * 0.2 - g / 2, (th - 2 * g) / 3
+        mx, sx = (tx, tx + mw + g) if arr == BG_ARRANGEMENTS[1] else (tx + sw + g, tx)
+        return [(mx, ty, mw, th)] + [(sx, ty + j * (sh + g), sw, sh) for j in range(3)]
+    mh, sh, sw = th * 0.8 - g / 2, th * 0.2 - g / 2, (tw - 2 * g) / 3  # a row of three cells
+    my, sy = (ty + sh + g, ty) if arr == BG_ARRANGEMENTS[3] else (ty, ty + mh + g)
+    return [(tx, my, tw, mh)] + [(tx + j * (sw + g), sy, sw, sh) for j in range(3)]
+
+
+def layout_cells(layout, W, H, n, positions=None, pip_n=3, bg=None):
     """(w, h) of the cell of each of the n pictures, inside a canvas of W x H."""
+    if layout == LAYOUT_BG:
+        arr, mg, gp = (bg or (BG_ARRANGEMENTS[1], 4, 1))[:3]
+        slots = bg_slots(arr, W, H, mg, gp)
+        return [(_even(slots[i][2]), _even(slots[i][3])) if i < len(slots) else (2, 2)
+                for i in range(n)]
     if layout == LAYOUT_PIP:
         m = pip_margin(W)
         small = (_even(PIP_INSET * (W - 2 * m) / pip_n), _even(PIP_INSET * (H - 2 * m) / pip_n))
@@ -1067,9 +1100,34 @@ def shape_masks(label, shape, w, h, t, fps, colour, alpha=1.0, outline=True):
     return ch, f"s{label}"
 
 
-def layout_stack(layout, n, cells, W, H, positions=None, fps=30, grid=3, offsets=None):
-    """Filter text that joins the pictures [c0]..[c{n-1}] into [m0]."""
+def layout_stack(layout, n, cells, W, H, positions=None, fps=30, grid=3, offsets=None, bg=None):
+    """Filter text that joins the pictures [c0]..[c{n-1}] into [m0]. bg: (arrangement, margin %,
+    gap %, number of the input that holds the background picture or None) for LAYOUT_BG."""
     ins = "".join(f"[c{i}]" for i in range(n))
+    if layout == LAYOUT_BG:
+        arr, mg, gp, idx = bg or (BG_ARRANGEMENTS[1], 4, 1, None)
+        out = []
+        if idx is None:
+            out.append(f"color=c=black:s={_even(W)}x{_even(H)}:r={fps}[bg]")
+        else:  # a still picture: one frame, repeated
+            out.append(f"[{idx}:v]scale={_even(W)}:{_even(H)}:force_original_aspect_ratio=increase,"
+                       f"crop={_even(W)}:{_even(H)},format=yuv420p,loop=loop=-1:size=1,"
+                       f"setpts=N/{fps}/TB,setsar=1[bg]")
+        slots = bg_slots(arr, W, H, mg, gp)
+        cur = "bg"
+        used = [i for i in range(n) if i < len(slots)]
+        for i in range(n):
+            if i >= len(slots):  # this camera has no cell in this table
+                out.append(f"[c{i}]nullsink")
+        for j, i in enumerate(used):
+            x0, y0, cw_, ch_ = slots[i]
+            dst = "m0" if j == len(used) - 1 else f"o{j}"
+            fx, fy = offsets[i] if offsets else (0.0, 0.0)
+            out.append(f"[{cur}][c{i}]overlay=x=min(max(0\\,{x0:.2f}+({cw_:.2f}-w)*{(1 + fx) / 2:.4f})"
+                       f"\\,main_w-w):y=min(max(0\\,{y0:.2f}+({ch_:.2f}-h)*{(1 + fy) / 2:.4f})"
+                       f"\\,main_h-h)[{dst}]")
+            cur = dst
+        return ";".join(out)
     if n == 1:
         return "[c0]null[m0]"
     if layout == LAYOUT_PIP:
@@ -1565,6 +1623,11 @@ class App(tk.Tk):
             "stop_delay": tk.IntVar(value=cfg["stop_delay"]),
             "rec_preview": tk.BooleanVar(value=cfg["rec_preview"]),
             "preview_all": tk.BooleanVar(value=cfg["preview_all"]),
+            "bg_image": tk.StringVar(value=cfg["bg_image"]),
+            "bg_arr": tk.StringVar(value=cfg["bg_arr"] if cfg["bg_arr"] in BG_ARRANGEMENTS
+                                   else DEFAULTS["bg_arr"]),
+            "bg_margin": tk.IntVar(value=cfg["bg_margin"]),
+            "bg_gap": tk.IntVar(value=cfg["bg_gap"]),
             "stream_on": tk.BooleanVar(value=cfg["stream_on"]),
             "stream_url": tk.StringVar(value=cfg["stream_url"]),
             "stream_key": tk.StringVar(value=cfg["stream_key"]),
@@ -1686,7 +1749,7 @@ class App(tk.Tk):
         for row in self.xcam + self.xmic:
             for var in row.values():
                 var.trace_add("write", lambda *_: self._extras_changed())
-        for k in ("layout",) + BOX_KEYS + BOXS_KEYS + POS_KEYS + SHAPE_KEYS + BSIZE_KEYS + MX_KEYS + MY_KEYS + AUD_KEYS:
+        for k in ("layout",) + BG_KEYS + BOX_KEYS + BOXS_KEYS + POS_KEYS + SHAPE_KEYS + BSIZE_KEYS + MX_KEYS + MY_KEYS + AUD_KEYS:
             self.v[k].trace_add("write", lambda *_: self._extras_changed())
         self.v["pip_grid"].trace_add("write", lambda *_: self._pip_grid_changed())
         self.v["preview_all"].trace_add("write", lambda *_: self._restart_preview())
@@ -1957,8 +2020,37 @@ class App(tk.Tk):
         self.cb_layout = ttk.Combobox(top, textvariable=self.v["layout"], values=LAYOUTS,
                                       width=30, state="readonly")
         self.cb_layout.pack(side="left", padx=(8, 0))
-        pf = ttk.LabelFrame(pg_lay, text="Picture-in-picture places (layout \"Picture-in-picture\")")
-        pf.grid(row=1, column=0, sticky="ew", **pad)
+        # ---- background layout: a picture behind a table of cells
+        bgf = ttk.LabelFrame(pg_lay, text="Background image layout")
+        bgf.grid(row=1, column=0, sticky="ew", **pad)
+        bgf.columnconfigure(1, weight=1)
+        ttk.Label(bgf, text="Background image").grid(row=0, column=0, sticky="w", **pad)
+        self.ent_bg = ttk.Entry(bgf, textvariable=self.v["bg_image"])
+        self.ent_bg.grid(row=0, column=1, sticky="ew", **pad)
+        bgb = ttk.Frame(bgf)
+        bgb.grid(row=0, column=2, padx=(0, 8))
+        self.btn_bg_browse = ttk.Button(bgb, text="Browse…", command=self._browse_bg)
+        self.btn_bg_browse.pack(side="left")
+        self.btn_bg_clear = ttk.Button(bgb, text="Clear", command=lambda: self.v["bg_image"].set(""))
+        self.btn_bg_clear.pack(side="left", padx=(4, 0))
+        ttk.Label(bgf, text="Table").grid(row=1, column=0, sticky="w", **pad)
+        self.cb_bg_arr = ttk.Combobox(bgf, textvariable=self.v["bg_arr"], values=list(BG_ARRANGEMENTS),
+                                      state="readonly", width=44)
+        self.cb_bg_arr.grid(row=1, column=1, columnspan=2, sticky="w", **pad)
+        bgm = ttk.Frame(bgf)
+        bgm.grid(row=2, column=0, columnspan=3, sticky="w", padx=8, pady=(0, 4))
+        ttk.Label(bgm, text="Margin (% of width)").pack(side="left")
+        self.sp_bg_margin = ttk.Spinbox(bgm, from_=0, to=20, width=4, textvariable=self.v["bg_margin"])
+        self.sp_bg_margin.pack(side="left", padx=(6, 16))
+        ttk.Label(bgm, text="Gap between cells (%)").pack(side="left")
+        self.sp_bg_gap = ttk.Spinbox(bgm, from_=0, to=10, width=4, textvariable=self.v["bg_gap"])
+        self.sp_bg_gap.pack(side="left", padx=(6, 0))
+        ttk.Label(bgf, foreground="gray", wraplength=640, justify="left",
+                  text="Camera 1 takes 4/5 of the table; cameras 2-4 take the three small cells in the "
+                       "other 1/5. Use the sliders below to move a camera inside its cell.").grid(
+            row=3, column=0, columnspan=3, sticky="w", padx=8, pady=(0, 6))
+        pf = ttk.LabelFrame(pg_lay, text="Picture-in-picture places / position inside the cell")
+        pf.grid(row=2, column=0, sticky="ew", **pad)
         gl = ttk.Frame(pf)
         gl.grid(row=0, column=0, columnspan=4, sticky="w", padx=8, pady=(8, 0))
         ttk.Label(gl, text="Places grid").pack(side="left")
@@ -1992,9 +2084,10 @@ class App(tk.Tk):
             self.btn_moverst.append(rst)
         self._build_pos_grids()
         ttk.Label(pf, text="One camera can fill the picture; the others sit on it as small insets. "
-                           "Two cameras cannot share a place. The sliders move an inset inside its place.",
-                  foreground="gray").grid(row=3, column=0, columnspan=4, sticky="w", padx=8,
-                                          pady=(0, 6))
+                           "Two cameras cannot share a place. The sliders move a camera inside its "
+                           "place (picture-in-picture) or its cell (background image).",
+                  foreground="gray", wraplength=640, justify="left").grid(
+            row=3, column=0, columnspan=4, sticky="w", padx=8, pady=(0, 6))
 
         # ---- Appearance: shape, box, colour and border of each picture, one line per camera
         af2 = ttk.LabelFrame(pg_app, text="Pictures")
@@ -2505,6 +2598,13 @@ class App(tk.Tk):
             except tk.TclError:
                 pass
 
+    def _browse_bg(self):
+        path = filedialog.askopenfilename(
+            title="Background image",
+            filetypes=[("Pictures", "*.png *.jpg *.jpeg *.webp *.bmp *.gif"), ("All files", "*.*")])
+        if path:
+            self.v["bg_image"].set(path)
+
     def toggle_detach(self):
         """Move the live picture into its own resizable window, or back into the tab."""
         if self._pv_win:
@@ -3011,8 +3111,12 @@ class App(tk.Tk):
             self.xmic_dl[i].state(["!disabled"] if (on and not busy) else ["disabled"])
         any_cam = any(r["on"].get() for r in self.xcam)
         lay = self.v["layout"].get()
-        joined = any_cam and lay not in SPLIT_LAYOUTS
-        self.cb_layout.state(["!disabled", "readonly"] if (any_cam and not busy) else ["disabled"])
+        joined = (any_cam or lay == LAYOUT_BG) and lay not in SPLIT_LAYOUTS
+        self.cb_layout.state(["!disabled", "readonly"] if not busy else ["disabled"])
+        bg_on = lay == LAYOUT_BG and not busy
+        for w in (self.ent_bg, self.btn_bg_browse, self.btn_bg_clear, self.sp_bg_margin, self.sp_bg_gap):
+            w.state(["!disabled"] if bg_on else ["disabled"])
+        self.cb_bg_arr.state(["!disabled", "readonly"] if bg_on else ["disabled"])
         for i in range(4):
             exists = i == 0 or bool(self.xcam[i - 1]["on"].get())
             on = joined and not busy and exists
@@ -3023,7 +3127,8 @@ class App(tk.Tk):
                 exists and not busy) else ["disabled"])
             self.cb_shape[i].state(["!disabled", "readonly"] if on else ["disabled"])
             self.cb_bsize[i].state(["!disabled", "readonly"] if on else ["disabled"])
-            movable = on and lay == LAYOUT_PIP and self._pos_of(i) != "full"
+            movable = on and ((lay == LAYOUT_PIP and self._pos_of(i) != "full")
+                              or (lay == LAYOUT_BG and (i == 0 or exists)))
             for sc in self.sc_move[i]:
                 sc.state(["!disabled"] if movable else ["disabled"])
             self.btn_moverst[i].state(["!disabled"] if movable else ["disabled"])
@@ -3041,7 +3146,14 @@ class App(tk.Tk):
         self.cb_container.state(["disabled"] if (tracks or busy) else ["!disabled", "readonly"])
         self.lbl_container_note.config(
             text="mkv is required: one file with several video tracks" if tracks else "")
-        if any_cam:
+        if lay == LAYOUT_BG:
+            self.lbl_multi_note.config(text=(
+                "Background image layout: the cameras sit on the picture in a table (see the Layout "
+                "tab). Camera 1 is the big one. " if any_cam else
+                "Background image layout: camera 1 sits in the centre of the table on the picture "
+                "(see the Layout tab). Tick Use on Camera 2, 3 or 4 to add more cameras. ") +
+                "Cameras on the same USB controller share its bandwidth.")
+        elif any_cam:
             if lay == LAYOUT_SEP:
                 note = ("Each camera is saved in its own file (…_cam2, …_cam3). Only the main file "
                         "gets the sound; the preview shows the main camera.")
@@ -4760,8 +4872,26 @@ class App(tk.Tk):
                     ["-qp", str(v["quality"])])
         return ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(v["quality"])]
 
+    def _bg_params(self, idx=None):
+        """(arrangement, margin %, gap %, input number of the background picture) of the
+        background layout."""
+        try:
+            mg = max(0, min(20, int(self.v["bg_margin"].get())))
+        except (tk.TclError, ValueError):
+            mg = 4
+        try:
+            gp = max(0, min(10, int(self.v["bg_gap"].get())))
+        except (tk.TclError, ValueError):
+            gp = 1
+        return (self.v["bg_arr"].get(), mg, gp, idx)
+
+    def _bg_file(self):
+        """Path of the background picture, or None (black background)."""
+        path = os.path.expanduser(str(self.v["bg_image"].get()).strip())
+        return path if path and os.path.isfile(path) else None
+
     def _compose_graph(self, pres, cells, layout, W, H, fps, ids, positions, all_fps=False,
-                       srcs=None, ref_w=None):
+                       srcs=None, ref_w=None, bg_idx=None):
         """Filter chains [0:v]..[n-1:v] -> [m0]: every picture gets its own flip/zoom (`pres`),
         is scaled (keeping its shape) into its cell, cut to its shape and boxed, then the cells
         are joined. srcs: the (width, height) each input comes in (only its proportions count);
@@ -4777,12 +4907,14 @@ class App(tk.Tk):
             if pres[i]:
                 parts.append(pres[i])
             cw, ch = cells[i]
-            inset = layout == LAYOUT_PIP and n > 1 and positions[i] != "full"
+            bgl = layout == LAYOUT_BG  # every camera sits in its cell of the table
+            multi = n > 1 or bgl
+            inset = bgl or (layout == LAYOUT_PIP and n > 1 and positions[i] != "full")
             offsets.append(self._move_frac(ids[i]) if inset else (0.0, 0.0))
-            shape = self._shape_of(ids[i]) if n > 1 else "Rectangle"
+            shape = self._shape_of(ids[i]) if multi else "Rectangle"
             if shape == "Rectangle":
                 parts += [f"scale={cw}:{ch}:force_original_aspect_ratio=decrease", "format=yuv420p"]
-                box = self.box_filter(ids[i], cw, ch, k) if n > 1 else ""
+                box = self.box_filter(ids[i], cw, ch, k) if multi else ""
                 if box:
                     parts.append(box)
                 if not inset:  # (an inset is overlaid centred in its cell instead: no black bars)
@@ -4814,7 +4946,8 @@ class App(tk.Tk):
                 fc.append(f"color=c=black:s={_even(cw)}x{_even(ch)}:r={fps}[b{i}]")
                 fc.append(f"[b{i}][{last}]overlay=(main_w-overlay_w)/2:(main_h-overlay_h)/2"
                           f":shortest=1[c{i}]")
-        fc.append(layout_stack(layout, n, cells, W, H, positions, fps, self._pip_n(), offsets))
+        fc.append(layout_stack(layout, n, cells, W, H, positions, fps, self._pip_n(), offsets,
+                               bg=self._bg_params(bg_idx)))
         return fc
 
     def _extra_modes(self, ids, cams, cells, fps, split):
@@ -4882,8 +5015,9 @@ class App(tk.Tk):
         W, H = wh or (1920, 1080)
         n = 1 + len(cams)
         positions = [self._pos_of(i) for i in ids]
-        cells = [(_even(W), _even(H))] * n if (separate or n == 1) else layout_cells(
-            layout, W, H, n, positions, self._pip_n())
+        bgl = layout == LAYOUT_BG
+        cells = [(_even(W), _even(H))] * n if (separate or (n == 1 and not bgl)) else layout_cells(
+            layout, W, H, n, positions, self._pip_n(), self._bg_params())
         modes = self._extra_modes(ids, cams, cells, fps, separate)
         sizes = {}
         for k, path in enumerate(cams, start=1):
@@ -4892,8 +5026,12 @@ class App(tk.Tk):
             cmd += (["-thread_queue_size", "1024"] + offs(k) + ["-f", "v4l2"] + ts_opts +
                     ["-input_format", "mjpeg", "-video_size", size, "-framerate", str(rate),
                      "-i", path])
+        bg_idx = None
+        if bgl and not separate and self._bg_file():
+            bg_idx = n  # the background picture is the input after the cameras
+            cmd += ["-i", self._bg_file()]
         # ---- audio inputs
-        base = n
+        base = n + (1 if bg_idx is not None else 0)
         for (src, _g), d in zip(asrc, adel):
             tot = max(0.0, delay) + d  # the audio delay (positive) + this microphone's Delay
             cmd += (["-thread_queue_size", "1024"] + (["-itsoffset", f"{tot:.3f}"] if tot > 0 else [])
@@ -4902,12 +5040,13 @@ class App(tk.Tk):
         # ---- filter graph
         zoom_vf = self._primary_vf(v, kind)
         fc = []
-        if separate or n == 1:
+        if separate or (n == 1 and not bgl):
             fc.append(f"[0:v]{zoom_vf or 'null'}[m0]")
         else:
             pres = [zoom_vf] + [self._cam_view(ids[k]) for k in range(1, n)]
             srcs = [(W, H)] + [tuple(int(x) for x in sizes[k].split("x")) for k in range(1, n)]
-            fc += self._compose_graph(pres, cells, layout, W, H, fps, ids, positions, srcs=srcs)
+            fc += self._compose_graph(pres, cells, layout, W, H, fps, ids, positions, srcs=srcs,
+                                      bg_idx=bg_idx)
         if separate:
             for k in range(1, n):
                 chain = [f"fps={fps}"]
@@ -5057,7 +5196,8 @@ class App(tk.Tk):
         live view; test=True runs TEST_SECONDS and discards the output (with a mic level check)."""
         v = self._values()
         self._out_extras = []
-        if self.extra_cams() or self.extra_mics() or (self._stream_target(v) and not test):
+        if (self.extra_cams() or self.extra_mics() or v["layout"] == LAYOUT_BG
+                or (self._stream_target(v) and not test)):
             return self._build_multi(v, out_path, preview, test)
         kind = self.src_kind()
         cmd = ["ffmpeg", "-hide_banner"] + ([] if kind == "wayland" else ["-nostdin"])
@@ -5281,14 +5421,15 @@ class App(tk.Tk):
         n = 1 + len(cams)
         positions = [self._pos_of(i) for i in ids]
         pw, ph = self._preview_dims()
-        cells = layout_cells(layout, pw, ph, n, positions, self._pip_n())
+        bgp = self._bg_params()
+        cells = layout_cells(layout, pw, ph, n, positions, self._pip_n(), bgp)
         try:
             fps = int(v["fps"])
         except (TypeError, ValueError):
             fps = 30
         wh = self.screen_out() if kind != "camera" else res_wh(v["res"])
         W, H = wh or (1920, 1080)
-        rec_cells = layout_cells(layout, W, H, n, positions, self._pip_n())
+        rec_cells = layout_cells(layout, W, H, n, positions, self._pip_n(), bgp)
         rec_modes = self._extra_modes(ids, cams, rec_cells, fps, False)
         cmd = (["ffmpeg", "-hide_banner"] + ([] if kind == "wayland" else ["-nostdin"]) +
                ["-loglevel", "warning", "-fflags", "nobuffer"])
@@ -5306,10 +5447,14 @@ class App(tk.Tk):
                 size, rate = pick_preview_mode(self._modes_for(path), size, rate, cells[k][0])
             cmd += ["-f", "v4l2", "-input_format", "mjpeg", "-video_size", size,
                     "-framerate", str(rate), "-i", path]
+        bg_idx = None
+        if layout == LAYOUT_BG and self._bg_file():
+            bg_idx = n
+            cmd += ["-i", self._bg_file()]
         pres = [self._cam_view(ids[k]) for k in range(n)]
         srcs = [(W, H)] + [tuple(int(x) for x in rec_modes[k][0].split("x")) for k in range(n - 1)]
         fc = self._compose_graph(pres, cells, layout, pw, ph, PREVIEW_FPS, ids, positions,
-                                 all_fps=True, srcs=srcs, ref_w=W)
+                                 all_fps=True, srcs=srcs, ref_w=W, bg_idx=bg_idx)
         fc.append(f"[m0]scale={pw}:{ph},format=rgb24[vp]")
         fc, extra = self._tap_graph(fc, ids)
         return cmd + ["-filter_complex", ";".join(fc), "-map", "[vp]", "-f", "rawvideo", "pipe:1"] + extra
@@ -5317,7 +5462,7 @@ class App(tk.Tk):
     def build_preview_command(self):
         """Standalone live preview: a cheap camera mode with the same aspect ratio."""
         cams = self.extra_cams()
-        if cams and self.v["layout"].get() not in SPLIT_LAYOUTS:
+        if (cams or self.v["layout"].get() == LAYOUT_BG) and self.v["layout"].get() not in SPLIT_LAYOUTS:
             return self._build_preview_multi(cams)
         if cams and (self.v["preview_all"].get() or (self._cam_taps and
                                                       self.v["layout"].get() in SPLIT_LAYOUTS)):
