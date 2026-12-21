@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v37"
+APP_VERSION = "v38"
 
 import glob
 import json
@@ -1062,8 +1062,6 @@ def layout_stack(layout, n, cells, W, H, positions=None, fps=30, grid=3, offsets
         for j, i in enumerate(rest):
             pw, ph = cells[i]
             x0, y0, cw_, ch_ = pip_cell(pos[i], W, H, grid)
-            g = max(2, round(W / 320))  # a small gap to the edge of the place: neighbours never touch
-            x0, y0, cw_, ch_ = x0 + g, y0 + g, cw_ - 2 * g, ch_ - 2 * g
             dst = "m0" if j == len(rest) - 1 else f"o{j}"
             # the picture is smaller than its place: centred in it, or moved by the user's
             # fraction (-1..1) of the room it has there, so it never leaves its place
