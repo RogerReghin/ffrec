@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v58"
+APP_VERSION = "v59"
 
 import glob
 import json
@@ -2554,7 +2554,7 @@ def audio_test_run(inputs, filters, seconds=5):
 
 def audio_play(path):
     """Start playing a wav; returns the process (so it can be stopped) or None."""
-    for cmd in (["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", path], ["paplay", path]):
+    for cmd in (["paplay", path], ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", path]):
         if shutil.which(cmd[0]):
             try:
                 return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
