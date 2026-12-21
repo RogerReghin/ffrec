@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v42"
+APP_VERSION = "v43"
 
 import glob
 import json
@@ -136,6 +136,7 @@ DEFAULTS = {
     "monitor": False,   # also record the system sound
     "mic_gain": 100,    # percent
     "mon_gain": 100,    # percent
+    "mic_delay": 0,     # ms: delay of microphone 1
     "audio_delay": 0,   # ms: positive delays the audio, negative delays the video
     "auto_sync": False, # measure the audio/video offset and fix it after recording
     "layout": "Side by side",  # how several cameras share the picture (or separate files)
@@ -161,10 +162,12 @@ LAYOUT_SIDE, LAYOUT_STACK, LAYOUT_GRID, LAYOUT_PIP, LAYOUT_SEP, LAYOUT_TRACKS = 
 LAYOUTS = [LAYOUT_SIDE, LAYOUT_STACK, LAYOUT_GRID, LAYOUT_PIP, LAYOUT_SEP, LAYOUT_TRACKS]
 SPLIT_LAYOUTS = (LAYOUT_SEP, LAYOUT_TRACKS)  # the cameras are not joined into one picture
 BOX_KEYS = ("box_c1", "box_c2", "box_c3", "box_c4")
-AUDIO_CHOICES = ("None", "Mix of all sources", "Microphone", "System sound",
-                 "Extra microphone 1", "Extra microphone 2", "Extra microphone 3")
-AUDIO_KEYMAP = {"None": None, "Mix of all sources": "mix", "Microphone": "mic", "System sound": "sys",
-                "Extra microphone 1": "x0", "Extra microphone 2": "x1", "Extra microphone 3": "x2"}
+AUDIO_CHOICES = ("None", "Mix of all sources", "Microphone 1", "Microphone 2", "Microphone 3",
+                 "Microphone 4", "System sound")
+AUDIO_KEYMAP = {"None": None, "Mix of all sources": "mix", "Microphone 1": "mic", "Microphone 2": "x0",
+                "Microphone 3": "x1", "Microphone 4": "x2", "System sound": "sys"}
+AUDIO_OLD_NAMES = {"Microphone": "Microphone 1", "Extra microphone 1": "Microphone 2",
+                   "Extra microphone 2": "Microphone 3", "Extra microphone 3": "Microphone 4"}
 AUD_KEYS = ("aud1", "aud2", "aud3", "aud4")
 SHAPES = ("Rectangle", "Rounded rectangle", "Ellipse", "Circle")
 SHAPE_KEYS = ("shape1", "shape2", "shape3", "shape4")
@@ -1555,6 +1558,7 @@ class App(tk.Tk):
             "pan_y": tk.DoubleVar(value=cfg["pan_y"]),
             "monitor": tk.BooleanVar(value=cfg["monitor"]),
             "mic_gain": tk.IntVar(value=cfg["mic_gain"]),
+            "mic_delay": tk.IntVar(value=cfg["mic_delay"]),
             "mon_gain": tk.IntVar(value=cfg["mon_gain"]),
             "audio_delay": tk.IntVar(value=cfg["audio_delay"]),
             "auto_sync": tk.BooleanVar(value=cfg["auto_sync"]),
@@ -1572,7 +1576,8 @@ class App(tk.Tk):
                 d = 0
             self.v[k] = tk.IntVar(value=max(0, min(5000, d)))
         for k in AUD_KEYS:
-            self.v[k] = tk.StringVar(value=cfg[k] if cfg[k] in AUDIO_CHOICES else DEFAULTS[k])
+            old = AUDIO_OLD_NAMES.get(cfg[k], cfg[k])
+            self.v[k] = tk.StringVar(value=old if old in AUDIO_CHOICES else DEFAULTS[k])
         for k in SHAPE_KEYS:
             self.v[k] = tk.StringVar(value=cfg[k] if cfg[k] in SHAPES else "Rectangle")
         for k in BSIZE_KEYS:
@@ -1655,6 +1660,9 @@ class App(tk.Tk):
         for k in ("layout",) + BOX_KEYS + BOXS_KEYS + POS_KEYS + SHAPE_KEYS + BSIZE_KEYS + MX_KEYS + MY_KEYS + AUD_KEYS:
             self.v[k].trace_add("write", lambda *_: self._extras_changed())
         self.v["pip_grid"].trace_add("write", lambda *_: self._pip_grid_changed())
+        self.v["audio"].trace_add("write", lambda *_: self._refresh_sound_lists())
+        for row in self.xmic:
+            row["on"].trace_add("write", lambda *_: self._refresh_sound_lists())
         for i, row in enumerate(self.xcam):
             row["dev"].trace_add("write", lambda *_, i=i: self._cam_device_changed(i))
             row["res"].trace_add("write", lambda *_, i=i: self._fill_cam_modes(i, fps_only=True))
@@ -1816,7 +1824,6 @@ class App(tk.Tk):
         # The Video tab has four pages: Sources (what is recorded), Layout (how the pictures are
         # joined and placed), Appearance (the look of each picture) and Encoding.
         vnb = ttk.Notebook(vt)
-        vnb.grid(row=0, column=0, sticky="nsew", **pad)
         pg_src, pg_lay, pg_app, pg_enc = (ttk.Frame(vnb, padding=6) for _ in range(4))
         for pg, title in ((pg_src, "Sources"), (pg_lay, "Layout"), (pg_app, "Appearance"),
                           (pg_enc, "Encoding")):
@@ -1824,45 +1831,42 @@ class App(tk.Tk):
             vnb.add(pg, text=title)
         self.video_nb = vnb
 
-        # ---- Sources: the main camera, then up to three more, each with its own sound
-        vf = ttk.LabelFrame(pg_src, text="Camera 1 (main)")
-        vf.grid(row=0, column=0, sticky="ew", **pad)
-        vf.columnconfigure(1, weight=1)
-
-        ttk.Label(vf, text="Camera").grid(row=0, column=0, sticky="w", **pad)
-        self.cb_device = ttk.Combobox(vf, textvariable=self.v["device"], values=self.cam_labels,
-                                      width=18, state="readonly")
-        self.cb_device.grid(row=0, column=1, sticky="ew", **pad)
-        self.cb_device.bind("<<ComboboxSelected>>", lambda e: self._on_camera_change())
-        self.btn_rescan = ttk.Button(vf, text="Rescan", command=self._rescan)
-        self.btn_rescan.grid(row=0, column=2, **pad)
-
-        ttk.Label(vf, text="Resolution").grid(row=1, column=0, sticky="w", **pad)
-        self.cb_res = ttk.Combobox(vf, textvariable=self.v["res"], width=18,
-                                   state="readonly")
-        self.cb_res.grid(row=1, column=1, sticky="ew", **pad)
-        self.cb_res.bind("<<ComboboxSelected>>",
-                         lambda e: (self._update_fps_list(), self._restart_preview()))
-
-        ttk.Label(vf, text="FPS").grid(row=2, column=0, sticky="w", **pad)
-        self.cb_fps = ttk.Combobox(vf, textvariable=self.v["fps"], width=18,
-                                   state="readonly")
-        self.cb_fps.grid(row=2, column=1, sticky="ew", **pad)
-
+        # ---- Sources: four cameras laid out the same way, each with its own sound
+        vnb.grid(row=0, column=0, sticky="nsew", **pad)
+        self.btn_rescan = ttk.Button(pg_src, text="Rescan cameras", command=self._rescan)
+        self.btn_rescan.grid(row=0, column=0, sticky="e", padx=8, pady=(0, 2))
+        self.cb_device = None  # created with the Camera 1 row below
         self.swatches = []
         self.xcam_chk, self.xcam_cb, self.xcam_res, self.xcam_fps = [], [], [], []
         self.cb_boxstyle, self.btn_boxcolor, self.sp_vdelay = [], [], []
         self.cb_shape, self.cb_bsize, self.sc_move, self.btn_moverst = [], [], [], []
         self.cb_cam_audio = []
+        self.main_use = tk.BooleanVar(value=True)
         for c in range(4):
+            cfm = ttk.LabelFrame(pg_src, text=f"Camera {c + 1}")
+            cfm.grid(row=1 + c, column=0, sticky="ew", padx=8, pady=4)
+            cfm.columnconfigure(1, weight=1)
             if c == 0:
-                cfm = vf
-                line = ttk.Frame(vf)
-                line.grid(row=3, column=0, columnspan=3, sticky="w", padx=8, pady=(0, 6))
+                chk = ttk.Checkbutton(cfm, text="Use", variable=self.main_use)
+                chk.state(["disabled"])  # camera 1 is always recorded
+                chk.grid(row=0, column=0, sticky="w", **pad)
+                self.cb_device = ttk.Combobox(cfm, textvariable=self.v["device"],
+                                              values=self.cam_labels, state="readonly")
+                self.cb_device.grid(row=0, column=1, sticky="ew", **pad)
+                self.cb_device.bind("<<ComboboxSelected>>", lambda e: self._on_camera_change())
+                line = ttk.Frame(cfm)
+                line.grid(row=1, column=0, columnspan=2, sticky="w", padx=8, pady=(0, 6))
+                ttk.Label(line, text="Resolution").pack(side="left")
+                self.cb_res = ttk.Combobox(line, textvariable=self.v["res"], width=11,
+                                           state="readonly")
+                self.cb_res.pack(side="left", padx=(6, 14))
+                self.cb_res.bind("<<ComboboxSelected>>",
+                                 lambda e: (self._update_fps_list(), self._restart_preview()))
+                ttk.Label(line, text="FPS").pack(side="left")
+                self.cb_fps = ttk.Combobox(line, textvariable=self.v["fps"], width=6,
+                                           state="readonly")
+                self.cb_fps.pack(side="left", padx=(6, 14))
             else:
-                cfm = ttk.LabelFrame(pg_src, text=f"Camera {c + 1}")
-                cfm.grid(row=c, column=0, sticky="ew", padx=8, pady=4)
-                cfm.columnconfigure(1, weight=1)
                 row = self.xcam[c - 1]
                 chk = ttk.Checkbutton(cfm, text="Use", variable=row["on"])
                 chk.grid(row=0, column=0, sticky="w", **pad)
@@ -1897,12 +1901,14 @@ class App(tk.Tk):
             self.cb_cam_audio.append(cba)
         self.lbl_multi_note = ttk.Label(
             pg_src, text="", foreground="gray", wraplength=700, justify="left")
-        self.lbl_multi_note.grid(row=4, column=0, sticky="w", **pad)
+        self.lbl_multi_note.grid(row=5, column=0, sticky="w", **pad)
         pg_src.bind("<Configure>", lambda e: self.lbl_multi_note.config(wraplength=max(200, e.width - 30)))
         ttk.Label(pg_src, text="Sound per camera: with Separate files each file gets the sound chosen for "
                                "its camera; with Video tracks (mkv) every camera with a sound adds a "
-                               "titled audio track. Joined layouts always record the mix of all sources.",
-                  foreground="gray", wraplength=700, justify="left").grid(row=5, column=0, sticky="w", **pad)
+                               "titled audio track. A joined picture (or one camera) has one sound track: the "
+                               "microphones ticked in the Audio tab, plus the system sound when a camera "
+                               "chooses it.",
+                  foreground="gray", wraplength=700, justify="left").grid(row=6, column=0, sticky="w", **pad)
 
         # ---- Layout: how the cameras are joined, and (picture-in-picture) where each one sits
         top = ttk.Frame(pg_lay)
@@ -2016,40 +2022,24 @@ class App(tk.Tk):
         # ================= Audio tab
         at = tabs["audio"]
         at.columnconfigure(0, weight=1)
+        self.btn_rescan_mics = ttk.Button(at, text="Rescan microphones",
+                                          command=lambda: self._refresh_mics(log=True))
+        self.btn_rescan_mics.grid(row=0, column=0, sticky="e", padx=8, pady=(8, 0))
         af = ttk.LabelFrame(at, text="Audio")
-        af.grid(row=0, column=0, sticky="ew", **pad)
+        af.grid(row=1, column=0, sticky="ew", **pad)
         af.columnconfigure(1, weight=1)
 
-        self.chk_mic = ttk.Checkbutton(af, text="Record microphone", variable=self.v["audio"])
-        self.chk_mic.grid(row=0, column=0, columnspan=2, sticky="w", **pad)
-        ttk.Label(af, text="Microphone").grid(row=1, column=0, sticky="w", **pad)
-        self.ent_asrc = ttk.Combobox(af, textvariable=self.v["asource"], values=self.mic_labels,
-                                     state="readonly", postcommand=self._refresh_mics)
-        self.ent_asrc.grid(row=1, column=1, sticky="ew", **pad)
-        ttk.Button(af, text="Rescan", command=lambda: self._refresh_mics(log=True)).grid(
-            row=1, column=2, **pad)
-        ttk.Label(af, text="Microphone volume").grid(row=2, column=0, sticky="w", **pad)
-        self.sc_mic = ttk.Scale(af, from_=0, to=200, orient="horizontal",
-                                command=lambda val: self._on_gain("mic_gain", self.lbl_mic_gain, val))
-        self.sc_mic.grid(row=2, column=1, sticky="ew", **pad)
-        self.lbl_mic_gain = ttk.Label(af, text="100%", width=6, anchor="e")
-        self.lbl_mic_gain.grid(row=2, column=2, **pad)
-
-        self.chk_mon = ttk.Checkbutton(af, text="Record system sound (monitor)",
-                                       variable=self.v["monitor"])
-        self.chk_mon.grid(row=3, column=0, columnspan=3, sticky="w", **pad)
-        ttk.Label(af, text="System sound volume").grid(row=4, column=0, sticky="w", **pad)
+        ttk.Label(af, text="System sound volume").grid(row=0, column=0, sticky="w", **pad)
         self.sc_mon = ttk.Scale(af, from_=0, to=200, orient="horizontal",
                                 command=lambda val: self._on_gain("mon_gain", self.lbl_mon_gain, val))
-        self.sc_mon.grid(row=4, column=1, sticky="ew", **pad)
+        self.sc_mon.grid(row=0, column=1, sticky="ew", **pad)
         self.lbl_mon_gain = ttk.Label(af, text="100%", width=6, anchor="e")
-        self.lbl_mon_gain.grid(row=4, column=2, **pad)
-        self.sc_mic.set(self.v["mic_gain"].get())
+        self.lbl_mon_gain.grid(row=0, column=2, **pad)
         self.sc_mon.set(self.v["mon_gain"].get())
 
-        ttk.Label(af, text="Quality (AAC bitrate)").grid(row=5, column=0, sticky="w", **pad)
+        ttk.Label(af, text="Quality (AAC bitrate)").grid(row=1, column=0, sticky="w", **pad)
         qf = ttk.Frame(af)
-        qf.grid(row=5, column=1, columnspan=2, sticky="w", **pad)
+        qf.grid(row=1, column=1, columnspan=2, sticky="w", **pad)
         self.cb_ab = ttk.Combobox(qf, textvariable=self.v["abitrate"],
                                   values=AUDIO_BITRATES, width=8, state="readonly")
         self.cb_ab.pack(side="left")
@@ -2059,30 +2049,50 @@ class App(tk.Tk):
         self.sp_delay.pack(side="left")
         self.chk_sync = ttk.Checkbutton(af, text="Auto-correct audio/video sync after recording",
                                         variable=self.v["auto_sync"])
-        self.chk_sync.grid(row=6, column=0, columnspan=3, sticky="w", **pad)
+        self.chk_sync.grid(row=2, column=0, columnspan=3, sticky="w", **pad)
 
-        # additional microphones, mixed together with the ones above
-        mf = ttk.LabelFrame(at, text="Additional microphones (mixed with the sound above)")
-        mf.grid(row=1, column=0, sticky="ew", **pad)
+        # microphones (1 to 4), mixed together; the system sound is chosen per camera (Video > Sources)
+        mf = ttk.LabelFrame(at, text="Microphones (mixed together)")
+        mf.grid(row=2, column=0, sticky="ew", **pad)
         mf.columnconfigure(1, weight=1)
         self.xmic_chk, self.xmic_cb, self.xmic_sc, self.xmic_lbl = [], [], [], []
         self.xmic_dl = []
+        # Microphone 1 (the main one) has the same rows as the others, without a Delay box
+        self.chk_mic = ttk.Checkbutton(mf, text="Microphone 1", variable=self.v["audio"])
+        self.chk_mic.grid(row=0, column=0, sticky="w", **pad)
+        self.ent_asrc = ttk.Combobox(mf, textvariable=self.v["asource"], values=self.mic_labels,
+                                     state="readonly", postcommand=self._refresh_mics)
+        self.ent_asrc.grid(row=0, column=1, columnspan=2, sticky="ew", **pad)
+        ttk.Label(mf, text="Volume").grid(row=1, column=0, sticky="e", padx=(8, 8), pady=(0, 4))
+        self.sc_mic = ttk.Scale(mf, from_=0, to=200, orient="horizontal",
+                                command=lambda val: self._on_gain("mic_gain", self.lbl_mic_gain, val))
+        self.sc_mic.grid(row=1, column=1, sticky="ew", padx=8, pady=(0, 4))
+        self.lbl_mic_gain = ttk.Label(mf, text="100%", width=6, anchor="e")
+        self.lbl_mic_gain.grid(row=1, column=2, padx=8, pady=(0, 4))
+        dl0 = ttk.Frame(mf)
+        dl0.grid(row=1, column=3, padx=(0, 8), pady=(0, 4))
+        ttk.Label(dl0, text="Delay (ms)").pack(side="left", padx=(0, 6))
+        self.sp_mic_delay = ttk.Spinbox(dl0, from_=0, to=5000, increment=50, width=6,
+                                        textvariable=self.v["mic_delay"])
+        self.sp_mic_delay.pack(side="left")
+        self.sc_mic.set(self.v["mic_gain"].get())
         for i, row in enumerate(self.xmic):
+            r0 = 2 + 2 * i
             chk = ttk.Checkbutton(mf, text=f"Microphone {i + 2}", variable=row["on"])
-            chk.grid(row=2 * i, column=0, sticky="w", **pad)
+            chk.grid(row=r0, column=0, sticky="w", **pad)
             cb = ttk.Combobox(mf, textvariable=row["src"], values=self.mic_labels,
                               state="readonly", postcommand=self._refresh_mics)
-            cb.grid(row=2 * i, column=1, columnspan=2, sticky="ew", **pad)
-            ttk.Label(mf, text="Volume").grid(row=2 * i + 1, column=0, sticky="e", padx=(8, 8), pady=(0, 4))
+            cb.grid(row=r0, column=1, columnspan=2, sticky="ew", **pad)
+            ttk.Label(mf, text="Volume").grid(row=r0 + 1, column=0, sticky="e", padx=(8, 8), pady=(0, 4))
             lbl = ttk.Label(mf, text="100%", width=6, anchor="e")
             sc = ttk.Scale(mf, from_=0, to=200, orient="horizontal",
                            command=lambda val, r=row, l=lbl: self._on_xgain(r, l, val))
-            sc.grid(row=2 * i + 1, column=1, sticky="ew", padx=8, pady=(0, 4))
-            lbl.grid(row=2 * i + 1, column=2, padx=8, pady=(0, 4))
+            sc.grid(row=r0 + 1, column=1, sticky="ew", padx=8, pady=(0, 4))
+            lbl.grid(row=r0 + 1, column=2, padx=8, pady=(0, 4))
             sc.set(row["gain"].get())
             lbl.config(text=f"{row['gain'].get()}%")
             dl = ttk.Frame(mf)
-            dl.grid(row=2 * i + 1, column=3, padx=(0, 8), pady=(0, 4))
+            dl.grid(row=r0 + 1, column=3, padx=(0, 8), pady=(0, 4))
             ttk.Label(dl, text="Delay (ms)").pack(side="left", padx=(0, 6))
             spm = ttk.Spinbox(dl, from_=0, to=5000, increment=50, width=6, textvariable=row["delay"])
             spm.pack(side="left")
@@ -2333,9 +2343,45 @@ class App(tk.Tk):
         return [["mix"]]
 
     def _audio_title(self, cam, key):
-        what = {"mix": "mix of all sources", "mic": "microphone", "sys": "system sound",
-                "x0": "extra microphone 1", "x1": "extra microphone 2", "x2": "extra microphone 3"}
+        what = {"mix": "mix of all sources", "mic": "microphone 1", "sys": "system sound",
+                "x0": "microphone 2", "x1": "microphone 3", "x2": "microphone 4"}
         return f"Camera {cam + 1} sound ({what.get(key, key)})"
+
+    @staticmethod
+    def _mic_delay_s(v):
+        try:
+            return max(0, min(5000, int(v["mic_delay"]))) / 1000.0
+        except (TypeError, ValueError, tk.TclError):
+            return 0.0
+
+    def _sys_wanted(self):
+        """True when a camera in use takes the system sound as its sound source."""
+        for i in range(4):
+            if i > 0 and not self.xcam[i - 1]["on"].get():
+                continue
+            if self.v[AUD_KEYS[i]].get() == "System sound":
+                return True
+        return False
+
+    def _sound_choices(self):
+        """What a camera's Sound box offers: only the microphones ticked in the Audio tab."""
+        out = ["None", "Mix of all sources"]
+        if self.v["audio"].get():
+            out.append("Microphone 1")
+        out += [f"Microphone {i + 2}" for i, r in enumerate(self.xmic) if r["on"].get()]
+        return out + ["System sound"]
+
+    def _refresh_sound_lists(self, *_a):
+        vals = self._sound_choices()
+        for i, cb in enumerate(self.cb_cam_audio):
+            cb["values"] = vals
+            if self.v[AUD_KEYS[i]].get() not in vals:
+                self.v[AUD_KEYS[i]].set("None")  # that microphone was unticked
+
+    def _sync_monitor(self, *_a):
+        want = self._sys_wanted()
+        if bool(self.v["monitor"].get()) != want:
+            self.v["monitor"].set(want)
 
     def extra_mic_delays(self):
         """Seconds each enabled additional microphone is held back (same order as extra_mics)."""
@@ -2587,6 +2633,8 @@ class App(tk.Tk):
             self._resolving = False
 
     def _extras_changed(self):
+        self._refresh_sound_lists()
+        self._sync_monitor()
         self._resolve_duplicates()
         if (self.v["layout"].get() == LAYOUT_TRACKS and self.extra_cams()
                 and self.v["container"].get() != "mkv"):
@@ -2655,9 +2703,9 @@ class App(tk.Tk):
         self.cb_ab.state(["!disabled"] if (mic or mon) else ["disabled"])
         busy = bool(self.proc or self.test_proc)  # the audio mix is fixed once ffmpeg starts
         self.sc_mic.state(["!disabled"] if (mic and not busy) else ["disabled"])
+        self.sp_mic_delay.state(["!disabled"] if (mic and not busy) else ["disabled"])
         self.chk_mic.state(["!disabled"] if not busy else ["disabled"])
-        self.chk_mon.state(["!disabled"] if not busy else ["disabled"])
-        self.sc_mon.state(["!disabled"] if (mon and not busy) else ["disabled"])
+        self.sc_mon.state(["!disabled"] if not busy else ["disabled"])
         free = (mic or mon) and not busy
         self.sp_delay.state(["!disabled"] if free else ["disabled"])
         self.chk_sync.state(["!disabled"] if free else ["disabled"])
@@ -2682,7 +2730,7 @@ class App(tk.Tk):
             self.sp_vdelay[i].state(["!disabled"] if (exists and not busy) else ["disabled"])
             self.btn_boxcolor[i].state(["!disabled"] if on else ["disabled"])
             self.cb_cam_audio[i].state(["!disabled", "readonly"] if (
-                exists and not busy and lay in SPLIT_LAYOUTS) else ["disabled"])
+                exists and not busy) else ["disabled"])
             self.cb_shape[i].state(["!disabled", "readonly"] if on else ["disabled"])
             self.cb_bsize[i].state(["!disabled", "readonly"] if on else ["disabled"])
             movable = on and lay == LAYOUT_PIP and self._pos_of(i) != "full"
@@ -4456,7 +4504,11 @@ class App(tk.Tk):
             asrc.append((self.mic_source(), g_mic))
         if v["monitor"]:
             asrc.append((default_monitor(), g_mon))
-        adel = [0.0] * len(asrc)  # each microphone's own Delay box (the extra ones)
+        adel = []  # each microphone's own Delay box
+        if v["audio"]:
+            adel.append(self._mic_delay_s(v))
+        if v["monitor"]:
+            adel.append(0.0)
         asrc += self.extra_mics()
         adel += self.extra_mic_delays()
         akeys = (["mic"] if v["audio"] else []) + (["sys"] if v["monitor"] else []) + [
@@ -4651,7 +4703,9 @@ class App(tk.Tk):
         mix = mic and mon
         if any_audio:
             if mic:
-                cmd += (["-thread_queue_size", "1024"] + a_off +
+                tot = max(0.0, delay) + self._mic_delay_s(v)
+                cmd += (["-thread_queue_size", "1024"] +
+                        (["-itsoffset", f"{tot:.3f}"] if tot > 0 else []) +
                         ["-f", "pulse", "-i", self.mic_source()])
             if mon:  # the system sound: the monitor of the default output
                 cmd += (["-thread_queue_size", "1024"] + a_off +
