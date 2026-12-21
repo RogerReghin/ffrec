@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v57"
+APP_VERSION = "v58"
 
 import glob
 import json
@@ -1569,8 +1569,17 @@ def detect_modes(device):
             for s in sorted(modes, key=pixels, reverse=True)}
 
 
-def render_name(template, res, fps, now=None):
-    """Tokens: {res} {fps} {timestamp} {date} {time}; strftime codes (%Y %m %d %H ...) also work."""
+def clean_part(text, limit=60):
+    """A piece of text (camera, microphone or preset name) made safe for a file name."""
+    text = re.sub(r"\s*\(/dev/[^)]*\)", "", str(text or ""))          # "(/dev/video0)" is noise
+    text = re.sub(r'[\\/:*?"<>|%\x00-\x1f]+', "_", text)
+    text = re.sub(r"\s+", " ", text).strip(" ._")
+    return text[:limit].strip(" ._")
+
+
+def render_name(template, res, fps, now=None, extra=None):
+    """Tokens: {res} {fps} {timestamp} {date} {time} and, through `extra`, {preset} {cam1}..{cam4}
+    {mic1}..{mic4}; strftime codes (%Y %m %d %H ...) also work."""
     now = now or datetime.now()
     s = (template.replace("{res}", res)
                  .replace("{fps}", str(fps))
@@ -1581,7 +1590,9 @@ def render_name(template, res, fps, now=None):
         s = now.strftime(s)
     except ValueError:
         pass
-    return s.replace("/", "_").strip() or "rec"
+    for key, val in (extra or {}).items():   # after strftime: a name may contain a % sign
+        s = s.replace("{" + key + "}", val)
+    return s.replace("/", "_").strip()[:200] or "rec"
 
 
 def unique_path(path):
@@ -3753,9 +3764,9 @@ class App(tk.Tk):
         ttk.Label(of, text="Filename template").grid(row=1, column=0, sticky="w", **pad)
         ttk.Entry(of, textvariable=self.v["template"]).grid(
             row=1, column=1, columnspan=2, sticky="ew", **pad)
-        ttk.Label(of, text="Tokens: {res} {fps} {timestamp} {date} {time} — "
-                           "strftime codes like %Y-%m-%d also work",
-                  foreground="gray").grid(row=2, column=0, columnspan=3,
+        ttk.Label(of, text="Tokens: {res} {fps} {timestamp} {date} {time} {preset} "
+                           "{cam1}…{cam4} {mic1}…{mic4} — strftime codes like %Y-%m-%d also work",
+                  foreground="gray", wraplength=640, justify="left").grid(row=2, column=0, columnspan=3,
                                           sticky="w", **pad)
         self.lbl_preview = ttk.Label(of, text="", foreground="#1a6")
         self.lbl_preview.grid(row=3, column=0, columnspan=3, sticky="w", **pad)
@@ -5236,9 +5247,27 @@ class App(tk.Tk):
         else:
             self.lbl_multi_note.config(text="Tick Use on Camera 2, 3 or 4 to record more than one "
                                             "camera at the same time.")
-        name = render_name(self.v["template"].get(), self._res_label(),
-                           self.v["fps"].get())
+        name = self._file_name()
         self.lbl_preview.config(text=f"→ {name}.{self._container()}")
+
+    def _name_tokens(self):
+        """{preset}, {cam1}..{cam4} and {mic1}..{mic4} for the file name; a camera or microphone
+        that is not in use gives an empty text."""
+        t = {"preset": clean_part(self.preset)}
+        cams = {1: self.v["device"].get()}
+        for k, row in enumerate(self.xcam):
+            cams[k + 2] = row["dev"].get() if row["on"].get() else ""
+        mics = {1: self.v["asource"].get() if self.v["audio"].get() else ""}
+        for k, row in enumerate(self.xmic):
+            mics[k + 2] = row["src"].get() if row["on"].get() else ""
+        for n in range(1, 5):
+            t[f"cam{n}"] = clean_part(cams.get(n, ""))
+            t[f"mic{n}"] = clean_part(mics.get(n, ""))
+        return t
+
+    def _file_name(self):
+        return render_name(self.v["template"].get(), self._res_label(), self.v["fps"].get(),
+                           extra=self._name_tokens())
 
     def clear_log(self):
         """Empty the log window (works at any time, also while recording)."""
@@ -7923,8 +7952,7 @@ class App(tk.Tk):
                                  "start with rtmp://, rtmps://, srt:// or rtsp://.")
             return
         self._extras_changed()  # (this also switches to mkv for separate video tracks)
-        name = render_name(self.v["template"].get(), self._res_label(),
-                           self.v["fps"].get())
+        name = self._file_name()
         self.out_path = unique_path(os.path.join(
             folder, f"{name}.{self._container()}"))
         self.post_final = None
