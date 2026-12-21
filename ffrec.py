@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v32"
+APP_VERSION = "v33"
 
 import glob
 import json
@@ -1606,10 +1606,11 @@ class App(tk.Tk):
         self.rowconfigure(1, weight=1)
 
         # ---- the profile in use, always visible at the top
-        hdr = ttk.Frame(self)
-        hdr.grid(row=0, column=0, sticky="ew", padx=12, pady=(10, 0))
-        self.lbl_profile = ttk.Label(hdr, text="", font=self._bold_font)
+        hdr = ttk.Frame(self, style="Status.TFrame", padding=(14, 7))  # same colour as the status bar
+        hdr.grid(row=0, column=0, sticky="ew")
+        self.lbl_profile = ttk.Label(hdr, text="", style="Status.TLabel", font=self._bold_font)
         self.lbl_profile.pack(side="left")
+        ttk.Separator(self, orient="horizontal").grid(row=0, column=0, sticky="sew")
         self._show_profile_name()
 
         # ---- tabs: Preview (main), Video (with Encoding), Audio, Output, Profiles, Log
@@ -2267,6 +2268,7 @@ class App(tk.Tk):
                 for k in range(n):
                     code = f"{r},{k}"
                     b = tk.Button(grid, width=size, height=1, relief="flat", bd=0, text="",
+                                  font=("TkDefaultFont", 14, "bold"), disabledforeground="#9aa1ab",
                                   command=lambda i=c, q=code: self._set_pos(i, q))
                     b.grid(row=r, column=k, padx=2, pady=2)
                     btns[code] = b
@@ -2320,16 +2322,25 @@ class App(tk.Tk):
         for idx, btns in self.pos_btns.items():
             mine = self._pos_of(idx)
             others = {self._pos_of(i) for i in ids if i != idx}
-            active = enabled and (idx == 0 or bool(self.xcam[idx - 1]["on"].get()))
+            used = idx == 0 or bool(self.xcam[idx - 1]["on"].get())  # is this camera in use at all?
+            active = enabled and used
             for code, b in btns.items():
-                if code == mine:
-                    b.config(bg=ACCENT, activebackground=ACCENT, fg="#ffffff",
-                             state="normal" if active else "disabled")
-                elif code in others or not active:
+                cell = code != "full"
+                if not used:  # a camera that is not selected shows no place at all
                     b.config(bg=DISABLED_BG, activebackground=DISABLED_BG, fg=DISABLED_FG,
-                             state="disabled")
+                             state="disabled", **({"text": ""} if cell else {}))
+                elif code == mine:
+                    b.config(bg=ACCENT, activebackground=ACCENT, fg="#ffffff",
+                             state="normal" if active else "disabled", **({"text": ""} if cell else {}))
+                elif code in others:  # taken by another camera: crossed out
+                    b.config(bg=DISABLED_BG, activebackground=DISABLED_BG, fg="#9aa1ab",
+                             state="disabled", **({"text": "✕"} if cell else {}))
+                elif not active:
+                    b.config(bg=DISABLED_BG, activebackground=DISABLED_BG, fg=DISABLED_FG,
+                             state="disabled", **({"text": ""} if cell else {}))
                 else:
-                    b.config(bg=BTN, activebackground=BTN_HOVER, fg=TEXT, state="normal")
+                    b.config(bg=BTN, activebackground=BTN_HOVER, fg=TEXT, state="normal",
+                             **({"text": ""} if cell else {}))
 
     def _on_xgain(self, row, label, value):
         pct = int(round(float(value) / 5.0) * 5)
