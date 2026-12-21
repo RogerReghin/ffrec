@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v41"
+APP_VERSION = "v42"
 
 import glob
 import json
@@ -146,6 +146,7 @@ DEFAULTS = {
     "bsize1": "Auto", "bsize2": "Auto", "bsize3": "Auto", "bsize4": "Auto",  # border thickness, px
     "mx1": 0, "mx2": 0, "mx3": 0, "mx4": 0,  # inset moved inside its place, % of its room there
     "my1": 0, "my2": 0, "my3": 0, "my4": 0,
+    "aud1": "Mix of all sources", "aud2": "None", "aud3": "None", "aud4": "None",  # sound per camera
     "vdelay1": 0, "vdelay2": 0, "vdelay3": 0, "vdelay4": 0,  # ms a video source is held back
     "box_touched": "",  # boxes (1-4) whose style or colour the user chose by hand
     "pip_grid": "3x3",  # the places grid: 2x2, 3x3, 4x4 or 5x5
@@ -160,6 +161,11 @@ LAYOUT_SIDE, LAYOUT_STACK, LAYOUT_GRID, LAYOUT_PIP, LAYOUT_SEP, LAYOUT_TRACKS = 
 LAYOUTS = [LAYOUT_SIDE, LAYOUT_STACK, LAYOUT_GRID, LAYOUT_PIP, LAYOUT_SEP, LAYOUT_TRACKS]
 SPLIT_LAYOUTS = (LAYOUT_SEP, LAYOUT_TRACKS)  # the cameras are not joined into one picture
 BOX_KEYS = ("box_c1", "box_c2", "box_c3", "box_c4")
+AUDIO_CHOICES = ("None", "Mix of all sources", "Microphone", "System sound",
+                 "Extra microphone 1", "Extra microphone 2", "Extra microphone 3")
+AUDIO_KEYMAP = {"None": None, "Mix of all sources": "mix", "Microphone": "mic", "System sound": "sys",
+                "Extra microphone 1": "x0", "Extra microphone 2": "x1", "Extra microphone 3": "x2"}
+AUD_KEYS = ("aud1", "aud2", "aud3", "aud4")
 SHAPES = ("Rectangle", "Rounded rectangle", "Ellipse", "Circle")
 SHAPE_KEYS = ("shape1", "shape2", "shape3", "shape4")
 BSIZE_KEYS = ("bsize1", "bsize2", "bsize3", "bsize4")
@@ -1565,6 +1571,8 @@ class App(tk.Tk):
             except (TypeError, ValueError):
                 d = 0
             self.v[k] = tk.IntVar(value=max(0, min(5000, d)))
+        for k in AUD_KEYS:
+            self.v[k] = tk.StringVar(value=cfg[k] if cfg[k] in AUDIO_CHOICES else DEFAULTS[k])
         for k in SHAPE_KEYS:
             self.v[k] = tk.StringVar(value=cfg[k] if cfg[k] in SHAPES else "Rectangle")
         for k in BSIZE_KEYS:
@@ -1644,7 +1652,7 @@ class App(tk.Tk):
         for row in self.xcam + self.xmic:
             for var in row.values():
                 var.trace_add("write", lambda *_: self._extras_changed())
-        for k in ("layout",) + BOX_KEYS + BOXS_KEYS + POS_KEYS + SHAPE_KEYS + BSIZE_KEYS + MX_KEYS + MY_KEYS:
+        for k in ("layout",) + BOX_KEYS + BOXS_KEYS + POS_KEYS + SHAPE_KEYS + BSIZE_KEYS + MX_KEYS + MY_KEYS + AUD_KEYS:
             self.v[k].trace_add("write", lambda *_: self._extras_changed())
         self.v["pip_grid"].trace_add("write", lambda *_: self._pip_grid_changed())
         for i, row in enumerate(self.xcam):
@@ -1805,7 +1813,19 @@ class App(tk.Tk):
         sf_video.grid(row=0, column=0, sticky="nsew")
         vt = sf_video.inner
         vt.columnconfigure(0, weight=1)
-        vf = ttk.LabelFrame(vt, text="Video source")
+        # The Video tab has four pages: Sources (what is recorded), Layout (how the pictures are
+        # joined and placed), Appearance (the look of each picture) and Encoding.
+        vnb = ttk.Notebook(vt)
+        vnb.grid(row=0, column=0, sticky="nsew", **pad)
+        pg_src, pg_lay, pg_app, pg_enc = (ttk.Frame(vnb, padding=6) for _ in range(4))
+        for pg, title in ((pg_src, "Sources"), (pg_lay, "Layout"), (pg_app, "Appearance"),
+                          (pg_enc, "Encoding")):
+            pg.columnconfigure(0, weight=1)
+            vnb.add(pg, text=title)
+        self.video_nb = vnb
+
+        # ---- Sources: the main camera, then up to three more, each with its own sound
+        vf = ttk.LabelFrame(pg_src, text="Camera 1 (main)")
         vf.grid(row=0, column=0, sticky="ew", **pad)
         vf.columnconfigure(1, weight=1)
 
@@ -1829,28 +1849,20 @@ class App(tk.Tk):
                                    state="readonly")
         self.cb_fps.grid(row=2, column=1, sticky="ew", **pad)
 
-        # additional cameras
-        xf = ttk.LabelFrame(vt, text="Cameras")
-        xf.grid(row=1, column=0, sticky="ew", **pad)
-        xf.columnconfigure(0, weight=1)
-        top = ttk.Frame(xf)
-        top.grid(row=0, column=0, sticky="ew", **pad)
-        ttk.Label(top, text="Layout").pack(side="left")
-        self.cb_layout = ttk.Combobox(top, textvariable=self.v["layout"], values=LAYOUTS,
-                                      width=30, state="readonly")
-        self.cb_layout.pack(side="left", padx=(8, 0))
         self.swatches = []
         self.xcam_chk, self.xcam_cb, self.xcam_res, self.xcam_fps = [], [], [], []
         self.cb_boxstyle, self.btn_boxcolor, self.sp_vdelay = [], [], []
         self.cb_shape, self.cb_bsize, self.sc_move, self.btn_moverst = [], [], [], []
+        self.cb_cam_audio = []
         for c in range(4):
-            cfm = ttk.LabelFrame(xf, text="Camera 1 (main)" if c == 0 else f"Camera {c + 1}")
-            cfm.grid(row=1 + c, column=0, sticky="ew", padx=8, pady=4)
-            cfm.columnconfigure(1, weight=1)
             if c == 0:
-                ttk.Label(cfm, textvariable=self.v["device"]).grid(
-                    row=0, column=0, columnspan=2, sticky="w", **pad)
+                cfm = vf
+                line = ttk.Frame(vf)
+                line.grid(row=3, column=0, columnspan=3, sticky="w", padx=8, pady=(0, 6))
             else:
+                cfm = ttk.LabelFrame(pg_src, text=f"Camera {c + 1}")
+                cfm.grid(row=c, column=0, sticky="ew", padx=8, pady=4)
+                cfm.columnconfigure(1, weight=1)
                 row = self.xcam[c - 1]
                 chk = ttk.Checkbutton(cfm, text="Use", variable=row["on"])
                 chk.grid(row=0, column=0, sticky="w", **pad)
@@ -1859,10 +1871,8 @@ class App(tk.Tk):
                 cb.grid(row=0, column=1, sticky="ew", **pad)
                 self.xcam_chk.append(chk)
                 self.xcam_cb.append(cb)
-            line = ttk.Frame(cfm)
-            line.grid(row=1, column=0, columnspan=2, sticky="w", padx=8, pady=(0, 6))
-            if c > 0:
-                row = self.xcam[c - 1]
+                line = ttk.Frame(cfm)
+                line.grid(row=1, column=0, columnspan=2, sticky="w", padx=8, pady=(0, 6))
                 ttk.Label(line, text="Resolution").pack(side="left")
                 cbr = ttk.Combobox(line, textvariable=row["res"], values=[AUTO], width=11,
                                    state="readonly",
@@ -1880,54 +1890,29 @@ class App(tk.Tk):
                               textvariable=self.v[VDELAY_KEYS[c]])
             spd.pack(side="left", padx=(6, 14))
             self.sp_vdelay.append(spd)
-            ttk.Label(line, text="Box").pack(side="left")
-            cbs = ttk.Combobox(line, textvariable=self.v[BOXS_KEYS[c]], values=list(BOX_STYLES),
-                               width=11, state="readonly")
-            cbs.pack(side="left", padx=(6, 8))
-            cbs.bind("<<ComboboxSelected>>", lambda e, i=c: self._box_touch(i))
-            self._make_swatch(line, BOX_KEYS[c]).pack(side="left")
-            bcol = ttk.Button(line, text="Colour…", command=lambda k=BOX_KEYS[c]: self._pick_color(k))
-            bcol.pack(side="left", padx=(6, 0))
-            self.cb_boxstyle.append(cbs)
-            self.btn_boxcolor.append(bcol)
-            # second line: the shape and border size, and where an inset sits inside its place
-            line2 = ttk.Frame(cfm)
-            line2.grid(row=2, column=0, columnspan=2, sticky="w", padx=8, pady=(0, 6))
-            ttk.Label(line2, text="Shape").pack(side="left")
-            cbh = ttk.Combobox(line2, textvariable=self.v[SHAPE_KEYS[c]], values=list(SHAPES),
-                               width=16, state="readonly")
-            cbh.pack(side="left", padx=(6, 14))
-            ttk.Label(line2, text="Border (px)").pack(side="left")
-            cbz = ttk.Combobox(line2, textvariable=self.v[BSIZE_KEYS[c]], values=list(BSIZES),
-                               width=5, state="readonly")
-            cbz.pack(side="left", padx=(6, 14))
-            self.cb_shape.append(cbh)
-            self.cb_bsize.append(cbz)
-            mv = ttk.Frame(cfm)
-            mv.grid(row=3, column=0, columnspan=2, sticky="w", padx=8, pady=(0, 6))
-            scs = []
-            for axis, keys in (("Move ← →", MX_KEYS), ("↑ ↓", MY_KEYS)):
-                ttk.Label(mv, text=axis).pack(side="left")
-                val = ttk.Label(mv, width=5, anchor="e")
-                sc = ttk.Scale(mv, from_=-100, to=100, length=150, orient="horizontal",
-                               command=lambda x, kk=keys[c], lb=val: self._on_move(kk, lb, x))
-                sc.set(self.v[keys[c]].get())
-                sc.pack(side="left", padx=(6, 2))
-                val.pack(side="left", padx=(0, 14))
-                self._on_move(keys[c], val, self.v[keys[c]].get(), quiet=True)
-                scs.append(sc)
-            rst = ttk.Button(mv, text="Centre", command=lambda i=c: self._move_reset(i))
-            rst.pack(side="left")
-            self.sc_move.append(scs)
-            self.btn_moverst.append(rst)
+            ttk.Label(line, text="Sound").pack(side="left")
+            cba = ttk.Combobox(line, textvariable=self.v[AUD_KEYS[c]], values=list(AUDIO_CHOICES),
+                               width=18, state="readonly")
+            cba.pack(side="left", padx=(6, 0))
+            self.cb_cam_audio.append(cba)
         self.lbl_multi_note = ttk.Label(
-            xf, text="", foreground="gray", wraplength=700, justify="left")
-        self.lbl_multi_note.grid(row=5, column=0, sticky="w", **pad)
-        xf.bind("<Configure>", lambda e: self.lbl_multi_note.config(wraplength=max(200, e.width - 30)))
+            pg_src, text="", foreground="gray", wraplength=700, justify="left")
+        self.lbl_multi_note.grid(row=4, column=0, sticky="w", **pad)
+        pg_src.bind("<Configure>", lambda e: self.lbl_multi_note.config(wraplength=max(200, e.width - 30)))
+        ttk.Label(pg_src, text="Sound per camera: with Separate files each file gets the sound chosen for "
+                               "its camera; with Video tracks (mkv) every camera with a sound adds a "
+                               "titled audio track. Joined layouts always record the mix of all sources.",
+                  foreground="gray", wraplength=700, justify="left").grid(row=5, column=0, sticky="w", **pad)
 
-        # picture-in-picture: a place of its own for every camera
-        pf = ttk.LabelFrame(vt, text="Picture-in-picture places (layout \"Picture-in-picture\")")
-        pf.grid(row=2, column=0, sticky="ew", **pad)
+        # ---- Layout: how the cameras are joined, and (picture-in-picture) where each one sits
+        top = ttk.Frame(pg_lay)
+        top.grid(row=0, column=0, sticky="ew", **pad)
+        ttk.Label(top, text="Layout").pack(side="left")
+        self.cb_layout = ttk.Combobox(top, textvariable=self.v["layout"], values=LAYOUTS,
+                                      width=30, state="readonly")
+        self.cb_layout.pack(side="left", padx=(8, 0))
+        pf = ttk.LabelFrame(pg_lay, text="Picture-in-picture places (layout \"Picture-in-picture\")")
+        pf.grid(row=1, column=0, sticky="ew", **pad)
         gl = ttk.Frame(pf)
         gl.grid(row=0, column=0, columnspan=4, sticky="w", padx=8, pady=(8, 0))
         ttk.Label(gl, text="Places grid").pack(side="left")
@@ -1937,16 +1922,71 @@ class App(tk.Tk):
         self.pos_btns, self.pos_cols = {}, {}
         for c in range(4):
             col = ttk.Frame(pf)
-            col.grid(row=1, column=c, padx=14, pady=8)
+            col.grid(row=1, column=c, padx=10, pady=8, sticky="n")
             self.pos_cols[c] = col
+            # where an inset sits inside its place
+            mv = ttk.Frame(pf)
+            mv.grid(row=2, column=c, padx=10, pady=(0, 6), sticky="n")
+            scs = []
+            for axis, keys in (("← →", MX_KEYS), ("↑ ↓", MY_KEYS)):
+                rowf = ttk.Frame(mv)
+                rowf.pack(fill="x")
+                ttk.Label(rowf, text=axis, width=4).pack(side="left")
+                val = ttk.Label(rowf, width=5, anchor="e")
+                sc = ttk.Scale(rowf, from_=-100, to=100, length=110, orient="horizontal",
+                               command=lambda x, kk=keys[c], lb=val: self._on_move(kk, lb, x))
+                sc.set(self.v[keys[c]].get())
+                sc.pack(side="left", padx=(2, 2))
+                val.pack(side="left")
+                self._on_move(keys[c], val, self.v[keys[c]].get(), quiet=True)
+                scs.append(sc)
+            rst = ttk.Button(mv, text="Centre", command=lambda i=c: self._move_reset(i))
+            rst.pack(pady=(4, 0))
+            self.sc_move.append(scs)
+            self.btn_moverst.append(rst)
         self._build_pos_grids()
         ttk.Label(pf, text="One camera can fill the picture; the others sit on it as small insets. "
-                           "Two cameras cannot share a place.", foreground="gray").grid(
-            row=2, column=0, columnspan=4, sticky="w", padx=8, pady=(0, 6))
+                           "Two cameras cannot share a place. The sliders move an inset inside its place.",
+                  foreground="gray").grid(row=3, column=0, columnspan=4, sticky="w", padx=8,
+                                          pady=(0, 6))
 
-        # Encoding (a sub group of the Video tab)
-        ef = ttk.LabelFrame(vt, text="Encoding")
-        ef.grid(row=3, column=0, sticky="ew", **pad)
+        # ---- Appearance: shape, box, colour and border of each picture, one line per camera
+        af2 = ttk.LabelFrame(pg_app, text="Pictures")
+        af2.grid(row=0, column=0, sticky="ew", **pad)
+        for j, h in enumerate(("Camera", "Shape", "Box", "Colour", "Border (px)")):
+            ttk.Label(af2, text=h, foreground="gray").grid(row=0, column=j, sticky="w", padx=8,
+                                                           pady=(6, 2))
+        for c in range(4):
+            r = 1 + c
+            ttk.Label(af2, text="1 (main)" if c == 0 else str(c + 1)).grid(
+                row=r, column=0, sticky="w", padx=8, pady=4)
+            cbh = ttk.Combobox(af2, textvariable=self.v[SHAPE_KEYS[c]], values=list(SHAPES),
+                               width=16, state="readonly")
+            cbh.grid(row=r, column=1, sticky="w", padx=8, pady=4)
+            cbs = ttk.Combobox(af2, textvariable=self.v[BOXS_KEYS[c]], values=list(BOX_STYLES),
+                               width=11, state="readonly")
+            cbs.grid(row=r, column=2, sticky="w", padx=8, pady=4)
+            cbs.bind("<<ComboboxSelected>>", lambda e, i=c: self._box_touch(i))
+            colf = ttk.Frame(af2)
+            colf.grid(row=r, column=3, sticky="w", padx=8, pady=4)
+            self._make_swatch(colf, BOX_KEYS[c]).pack(side="left")
+            bcol = ttk.Button(colf, text="Colour…", command=lambda k=BOX_KEYS[c]: self._pick_color(k))
+            bcol.pack(side="left", padx=(6, 0))
+            cbz = ttk.Combobox(af2, textvariable=self.v[BSIZE_KEYS[c]], values=list(BSIZES),
+                               width=5, state="readonly")
+            cbz.grid(row=r, column=4, sticky="w", padx=8, pady=4)
+            self.cb_shape.append(cbh)
+            self.cb_boxstyle.append(cbs)
+            self.btn_boxcolor.append(bcol)
+            self.cb_bsize.append(cbz)
+        ttk.Label(pg_app, text="Shapes and boxes are used when two or more cameras are joined in one "
+                               "picture. A circle crops the picture to its middle square; Auto "
+                               "border follows the picture size.", foreground="gray",
+                  wraplength=700, justify="left").grid(row=1, column=0, sticky="w", **pad)
+
+        # ---- Encoding
+        ef = ttk.LabelFrame(pg_enc, text="Encoding")
+        ef.grid(row=0, column=0, sticky="ew", **pad)
         ef.columnconfigure(1, weight=1)
 
         ttk.Checkbutton(ef, text="Hardware acceleration (VAAPI H.264)",
@@ -2262,6 +2302,40 @@ class App(tk.Tk):
             label = row["src"].get()
             out.append((self.mic_map.get(label, label), gain))
         return out
+
+    def audio_plan(self, v, ids, n, separate, tracks, test, any_audio, akeys):
+        """Which sound goes where: a list of source keys ('mix', 'mic', 'sys', 'x0'..) for every
+        output file ([[...]] for one file). A joined picture always gets the mix; with separate files
+        every file gets what its camera's Audio choice says, and with video tracks every camera
+        whose choice is not None adds a sound track."""
+        self._plan_cams = []
+        if not any_audio:
+            return [[] for _ in range(n if separate else 1)]
+
+        def choice(k):
+            key = AUDIO_KEYMAP.get(self.v[AUD_KEYS[min(ids[k], 3)]].get())
+            return key if (key == "mix" or key in akeys) else None
+
+        if tracks:
+            if test:
+                self._plan_cams = [0]
+                return [["mix"]]
+            picks = [(k, choice(k)) for k in range(n)]
+            picks = [(k, key) for k, key in picks if key]
+            self._plan_cams = [ids[k] for k, _key in picks]
+            return [[key for _k, key in picks]]
+        if separate:
+            plan = [[] for _ in range(n)]
+            for k in range(n):
+                key = "mix" if (test and k == 0) else (None if test else choice(k))
+                plan[k] = [key] if key else []
+            return plan
+        return [["mix"]]
+
+    def _audio_title(self, cam, key):
+        what = {"mix": "mix of all sources", "mic": "microphone", "sys": "system sound",
+                "x0": "extra microphone 1", "x1": "extra microphone 2", "x2": "extra microphone 3"}
+        return f"Camera {cam + 1} sound ({what.get(key, key)})"
 
     def extra_mic_delays(self):
         """Seconds each enabled additional microphone is held back (same order as extra_mics)."""
@@ -2607,6 +2681,8 @@ class App(tk.Tk):
             self.cb_boxstyle[i].state(["!disabled", "readonly"] if on else ["disabled"])
             self.sp_vdelay[i].state(["!disabled"] if (exists and not busy) else ["disabled"])
             self.btn_boxcolor[i].state(["!disabled"] if on else ["disabled"])
+            self.cb_cam_audio[i].state(["!disabled", "readonly"] if (
+                exists and not busy and lay in SPLIT_LAYOUTS) else ["disabled"])
             self.cb_shape[i].state(["!disabled", "readonly"] if on else ["disabled"])
             self.cb_bsize[i].state(["!disabled", "readonly"] if on else ["disabled"])
             movable = on and lay == LAYOUT_PIP and self._pos_of(i) != "full"
@@ -4383,6 +4459,8 @@ class App(tk.Tk):
         adel = [0.0] * len(asrc)  # each microphone's own Delay box (the extra ones)
         asrc += self.extra_mics()
         adel += self.extra_mic_delays()
+        akeys = (["mic"] if v["audio"] else []) + (["sys"] if v["monitor"] else []) + [
+            f"x{i}" for i, r in enumerate(self.xmic) if r["on"].get()]  # same order as asrc
         any_audio = bool(asrc)
         ts_opts = ["-ts", "mono2abs"] if (any_audio and v["auto_sync"]) else []
 
@@ -4456,41 +4534,77 @@ class App(tk.Tk):
                 encoded[k] = f"e{k}"
             else:
                 encoded[k] = src_label
+        # ---- sound: which output gets which source (see audio_plan)
+        plan = self.audio_plan(v, ids, n, separate, tracks, test, any_audio, akeys)
         if any_audio:
+            mix_needed = any("mix" in outs for outs in plan)
+            direct = {}
+            for outs in plan:
+                for key in outs:
+                    if key != "mix":
+                        direct[key] = direct.get(key, 0) + 1
+            pools = {}
             for j, (_src, g) in enumerate(asrc):
+                users = (1 if mix_needed else 0) + direct.get(akeys[j], 0)
+                pools[j] = []
+                if users == 0:
+                    continue  # nobody uses this source: leave the input unconnected
                 chain = ([f"volume={g:.2f}"] if abs(g - 1) > 0.001 else []) + [
                     "aresample=async=1:first_pts=0"]
-                fc.append(f"[{base + j}:a]{','.join(chain)}[a{j}]")
+                fc.append(f"[{base + j}:a]{','.join(chain)}[s{j}]")
+                if users == 1:
+                    pools[j] = [f"s{j}"]
+                else:
+                    pools[j] = [f"s{j}_{t}" for t in range(users)]
+                    fc.append(f"[s{j}]asplit={users}" + "".join(f"[{nm}]" for nm in pools[j]))
             tail = ",volumedetect" if test else ""
-            if len(asrc) == 1:
-                fc.append(f"[a0]anull{tail}[aout]")
-            else:
-                fc.append("".join(f"[a{j}]" for j in range(len(asrc))) +
-                          f"amix=inputs={len(asrc)}:duration=longest:normalize=0,"
-                          f"alimiter=limit=0.95:level=disabled{tail}[aout]")
+            labels = {}  # key -> labels, one for every output that uses it
+            if mix_needed:
+                m = sum(outs.count("mix") for outs in plan)
+                ins = [pools[j].pop(0) for j in range(len(asrc))]
+                if len(asrc) == 1:
+                    mixed = f"[{ins[0]}]anull{tail}"
+                else:
+                    mixed = ("".join(f"[{nm}]" for nm in ins) +
+                             f"amix=inputs={len(asrc)}:duration=longest:normalize=0,"
+                             f"alimiter=limit=0.95:level=disabled{tail}")
+                if m == 1:
+                    fc.append(mixed + "[aout]")
+                    labels["mix"] = ["aout"]
+                else:
+                    fc.append(mixed + f",asplit={m}" + "".join(f"[aout_{t}]" for t in range(m)))
+                    labels["mix"] = [f"aout_{t}" for t in range(m)]
+            for key in direct:
+                j = akeys.index(key)
+                labels[key] = [pools[j].pop(0) for _ in range(direct[key])]
         cmd += ["-filter_complex", ";".join(fc)]
 
         # ---- outputs
         enc = self._enc_opts(v)
         base_path, ext = os.path.splitext(out_path or "")
         self._out_extras = []
-        if tracks:  # one file, one video track per camera
+        def sound(outs, first_audio_index=0):
+            """-map options of the sound streams of one output file (or -an)."""
+            o, idx = [], first_audio_index
+            for key in outs:
+                o += ["-map", f"[{labels[key].pop(0)}]"]
+                idx += 1
+            return o + (["-c:a", "aac", "-b:a", v["abitrate"]] if outs else ["-an"])
+
+        if tracks:  # one file, one video track per camera, and sound tracks
             o = []
             for k in range(n):
                 o += ["-map", f"[{encoded[k]}]", f"-metadata:s:v:{k}", f"title=Camera {ids[k] + 1}"]
-            if any_audio:
-                o += ["-map", "[aout]", "-c:a", "aac", "-b:a", v["abitrate"]]
-            else:
-                o += ["-an"]
+            outs = plan[0]
+            o += sound(outs)
+            for t in range(len(outs)):
+                o += [f"-metadata:s:a:{t}", f"title={self._audio_title(self._plan_cams[t], outs[t])}"]
             o += enc
             o += ["-t", str(TEST_SECONDS), "-f", "null", "-"] if test else [out_path]
             cmd += o
         for k in range(0 if tracks else (n if separate else 1)):
             o = ["-map", f"[{encoded[k]}]"]
-            if k == 0 and any_audio:
-                o += ["-map", "[aout]", "-c:a", "aac", "-b:a", v["abitrate"]]
-            else:
-                o += ["-an"]
+            o += sound(plan[k])
             o += enc
             if test:
                 o += ["-t", str(TEST_SECONDS), "-f", "null", "-"]
