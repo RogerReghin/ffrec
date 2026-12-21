@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v27"
+APP_VERSION = "v28"
 
 import glob
 import json
@@ -83,6 +83,7 @@ DEFAULTS = {
     "box_s1": "Solid", "box_s2": "Solid", "box_s3": "Solid", "box_s4": "Solid",
     "box_c1": "#ffffff", "box_c2": "#ffffff", "box_c3": "#ffffff", "box_c4": "#ffffff",
     "pos1": "full", "pos2": "br", "pos3": "bl", "pos4": "tr",   # picture-in-picture places
+    "pip_grid": "3x3",  # the places grid: 2x2, 3x3, 4x4 or 5x5
     "camcfg": "{}",     # JSON: zoom, pan, flip, focus, image settings of cameras 2-4
     "xcams": "[]",      # JSON: the additional cameras [{"on": bool, "dev": label}]
     "xmics": "[]",      # JSON: the additional microphones [{"on": bool, "src": label, "gain": %}]
@@ -97,9 +98,34 @@ BOX_KEYS = ("box_c1", "box_c2", "box_c3", "box_c4")
 BOXS_KEYS = ("box_s1", "box_s2", "box_s3", "box_s4")
 BOX_STYLES = ("Solid", "Transparent", "None")
 POS_KEYS = ("pos1", "pos2", "pos3", "pos4")
-PIP_CELLS = ("tl", "tc", "tr", "ml", "mc", "mr", "bl", "bc", "br")  # the 3x3 places of an inset
-PIP_ALL = ("full",) + PIP_CELLS
-PIP_ORDER = ("br", "bl", "tr", "tl", "bc", "tc", "mr", "ml", "mc")  # preference for a free place
+PIP_GRIDS = ("2x2", "3x3", "4x4", "5x5")  # how many places an inset can take
+PIP_LEGACY = {"tl": (0, 0), "tc": (0, 1), "tr": (0, 2), "ml": (1, 0), "mc": (1, 1),
+              "mr": (1, 2), "bl": (2, 0), "bc": (2, 1), "br": (2, 2)}  # old 3x3 names
+
+
+def pip_code(code, n, old_n=3):
+    """A place as 'row,col' (0-based, in an n x n grid) or 'full'. Accepts the old 3x3 names and
+    places of another grid size (moved to the matching place)."""
+    if code == "full":
+        return "full"
+    if code in PIP_LEGACY:
+        r, c = PIP_LEGACY[code]
+    else:
+        try:
+            r, c = (int(x) for x in str(code).split(","))
+        except ValueError:
+            return None
+    if old_n != n and old_n > 1:
+        r, c = round(r * (n - 1) / (old_n - 1)), round(c * (n - 1) / (old_n - 1))
+    return f"{max(0, min(n - 1, r))},{max(0, min(n - 1, c))}"
+
+
+def pip_order(n):
+    """Places in the order they are offered to a camera that needs a free one."""
+    corners = [(n - 1, n - 1), (n - 1, 0), (0, n - 1), (0, 0)]
+    rest = [(r, c) for r in range(n - 1, -1, -1) for c in range(n - 1, -1, -1)
+            if (r, c) not in corners]
+    return [f"{r},{c}" for r, c in corners + rest]
 AUTO = "Auto"
 PER_CAM_KEYS = ("zoom_mode", "zoom_digital", "zoom_hw", "hw_pan", "hw_tilt", "pan_x", "pan_y",
                 "flip_h", "flip_v", "autofocus", "focus", "image")
@@ -886,10 +912,19 @@ def _even(x):
     return max(2, int(x) // 2 * 2)
 
 
-def layout_cells(layout, W, H, n, positions=None):
+PIP_MARGIN = 20
+
+
+def pip_cell_w(W, H, n):
+    """Width of one 16:9 place of an n x n grid: n places fit side by side and one above the
+    other, inside the margins."""
+    return max(16, min((W - 2 * PIP_MARGIN) / n - 2, ((H - 2 * PIP_MARGIN) / n - 2) * 16 / 9))
+
+
+def layout_cells(layout, W, H, n, positions=None, pip_n=3):
     """(w, h) of the cell of each of the n pictures, inside a canvas of W x H."""
     if layout == LAYOUT_PIP:
-        pw = _even(W / 4)
+        pw = _even(pip_cell_w(W, H, pip_n))
         small = (pw, _even(pw * 9 / 16))
         pos = positions or (["full"] + ["br"] * (n - 1))
         return [(_even(W), _even(H)) if pos[i] == "full" else small for i in range(n)]
@@ -900,15 +935,16 @@ def layout_cells(layout, W, H, n, positions=None):
     return [(_even(W / n), _even(H))] * n  # side by side (and a grid of two)
 
 
-def pip_xy(code, W, H, pw, ph, margin=20):
-    """Top-left corner of an inset of pw x ph at the 3x3 place `code` (tl, tc, tr, ml, ...)."""
-    row_c, col_c = code[0], code[1]
-    x = {"l": margin, "c": (int(W) - pw) // 2, "r": int(W) - pw - margin}[col_c]
-    y = {"t": margin, "m": (int(H) - ph) // 2, "b": int(H) - ph - margin}[row_c]
-    return x, y
+def pip_xy(code, W, H, pw, ph, n=3, margin=PIP_MARGIN):
+    """Top-left corner of the place 'row,col' of an n x n grid (each place is a pw x ph box).
+    The places sit side by side, spread over the picture, so they never overlap."""
+    r, c = (int(x) for x in code.split(","))
+    sx = (int(W) - 2 * margin - pw) / max(1, n - 1)
+    sy = (int(H) - 2 * margin - ph) / max(1, n - 1)
+    return int(margin + c * max(sx, pw)), int(margin + r * max(sy, ph))
 
 
-def layout_stack(layout, n, cells, W, H, positions=None, fps=30):
+def layout_stack(layout, n, cells, W, H, positions=None, fps=30, grid=3):
     """Filter text that joins the pictures [c0]..[c{n-1}] into [m0]."""
     ins = "".join(f"[c{i}]" for i in range(n))
     if n == 1:
@@ -925,7 +961,7 @@ def layout_stack(layout, n, cells, W, H, positions=None, fps=30):
             cur, rest = "bg", list(range(n))
         for j, i in enumerate(rest):
             pw, ph = cells[i]
-            x, y = pip_xy(pos[i], W, H, pw, ph)
+            x, y = pip_xy(pos[i], W, H, pw, ph, grid)
             dst = "m0" if j == len(rest) - 1 else f"o{j}"
             # the picture is as large as it is (its cell is only a virtual box): centre it there
             out.append(f"[{cur}][c{i}]overlay={x}+({pw}-w)/2:{y}+({ph}-h)/2[{dst}]")
@@ -1414,8 +1450,12 @@ class App(tk.Tk):
             self.v[k] = tk.StringVar(value=c if re.fullmatch(r"#[0-9a-fA-F]{6}", c) else "#ffffff")
         for k in BOXS_KEYS:
             self.v[k] = tk.StringVar(value=cfg[k] if cfg[k] in BOX_STYLES else "Solid")
+        grid_txt = cfg["pip_grid"] if cfg["pip_grid"] in PIP_GRIDS else "3x3"
+        self.v["pip_grid"] = tk.StringVar(value=grid_txt)
+        self._pip_prev = int(grid_txt[0])
         for k in POS_KEYS:
-            self.v[k] = tk.StringVar(value=cfg[k] if cfg[k] in PIP_ALL else DEFAULTS[k])
+            self.v[k] = tk.StringVar(value=pip_code(cfg[k], self._pip_prev)
+                                     or pip_code(DEFAULTS[k], self._pip_prev))
         # settings of each camera (zoom, pan, flip, focus, image); the variables above always
         # hold the camera selected under "Controls for", the others wait in self.cams
         self.ctl = 0
@@ -1475,6 +1515,7 @@ class App(tk.Tk):
                 var.trace_add("write", lambda *_: self._extras_changed())
         for k in ("layout",) + BOX_KEYS + BOXS_KEYS + POS_KEYS:
             self.v[k].trace_add("write", lambda *_: self._extras_changed())
+        self.v["pip_grid"].trace_add("write", lambda *_: self._pip_grid_changed())
         for i, row in enumerate(self.xcam):
             row["dev"].trace_add("write", lambda *_, i=i: self._cam_device_changed(i))
             row["res"].trace_add("write", lambda *_, i=i: self._fill_cam_modes(i, fps_only=True))
@@ -1513,7 +1554,7 @@ class App(tk.Tk):
         left.grid(row=0, column=0, sticky="nsew")
         left.columnconfigure(0, weight=1)
         left.rowconfigure(0, weight=1)
-        self.preview_box = tk.Frame(left, width=PREVIEW_MIN[0], height=PREVIEW_MIN[1], bg="#111111")
+        self.preview_box = tk.Frame(left, width=640, height=400, bg="#111111")
         self.preview_box.grid(row=0, column=0, sticky="nsew")
         self.preview_box.grid_propagate(False)
         self.preview_label = tk.Label(self.preview_box, text="Preview off", bg="#111111",
@@ -1555,8 +1596,8 @@ class App(tk.Tk):
         self.zoom_scale.grid(row=0, column=1, sticky="ew", padx=8)
         self.lbl_zoom = ttk.Label(zf, text="×1.0", width=12, anchor="e")
         self.lbl_zoom.grid(row=0, column=2)
-        ttk.Button(zf, text="Reset", command=self._zoom_reset).grid(
-            row=1, column=2, sticky="ew", pady=(6, 0))
+        self.btn_zreset = ttk.Button(zf, text="Reset", command=self._zoom_reset)
+        self.btn_zreset.grid(row=1, column=2, sticky="ew", pady=(6, 0))
         ttk.Label(zf, text="Type").grid(row=1, column=0, sticky="w", pady=(6, 0))
         self.cb_zoom_mode = ttk.Combobox(zf, textvariable=self.v["zoom_mode"],
                                          values=[ZOOM_DIGITAL], state="readonly", width=22)
@@ -1610,6 +1651,7 @@ class App(tk.Tk):
         self.btn_image.pack(side="left")
         row12 = ttk.Frame(zf)
         row12.grid(row=12, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        self.row_reselect = row12
         self.btn_reselect = ttk.Button(row12, text="🖵 Choose what to share…",
                                        command=self.reselect_screen)
         self.btn_reselect.pack(side="left")
@@ -1707,29 +1749,21 @@ class App(tk.Tk):
         # picture-in-picture: a place of its own for every camera
         pf = ttk.LabelFrame(vt, text="Picture-in-picture places (layout \"Picture-in-picture\")")
         pf.grid(row=2, column=0, sticky="ew", **pad)
-        self.pos_btns = {}
+        gl = ttk.Frame(pf)
+        gl.grid(row=0, column=0, columnspan=4, sticky="w", padx=8, pady=(8, 0))
+        ttk.Label(gl, text="Places grid").pack(side="left")
+        self.cb_pipgrid = ttk.Combobox(gl, textvariable=self.v["pip_grid"], values=list(PIP_GRIDS),
+                                       width=6, state="readonly")
+        self.cb_pipgrid.pack(side="left", padx=(8, 0))
+        self.pos_btns, self.pos_cols = {}, {}
         for c in range(4):
             col = ttk.Frame(pf)
-            col.grid(row=0, column=c, padx=14, pady=8)
-            ttk.Label(col, text=f"Camera {c + 1}").pack()
-            grid = tk.Frame(col, bg=BG)
-            grid.pack(pady=(4, 4))
-            btns = {}
-            for r, rows in enumerate(("t", "m", "b")):
-                for k, colname in enumerate(("l", "c", "r")):
-                    code = rows + colname
-                    b = tk.Button(grid, width=2, height=1, relief="flat", bd=0, text="",
-                                  command=lambda i=c, q=code: self._set_pos(i, q))
-                    b.grid(row=r, column=k, padx=2, pady=2)
-                    btns[code] = b
-            full = tk.Button(col, text="Full picture", relief="flat", bd=0, padx=8, pady=2,
-                             command=lambda i=c: self._set_pos(i, "full"))
-            full.pack(fill="x")
-            btns["full"] = full
-            self.pos_btns[c] = btns
+            col.grid(row=1, column=c, padx=14, pady=8)
+            self.pos_cols[c] = col
+        self._build_pos_grids()
         ttk.Label(pf, text="One camera can fill the picture; the others sit on it as small insets. "
                            "Two cameras cannot share a place.", foreground="gray").grid(
-            row=1, column=0, columnspan=4, sticky="w", padx=8, pady=(0, 6))
+            row=2, column=0, columnspan=4, sticky="w", padx=8, pady=(0, 6))
 
         # Encoding (a sub group of the Video tab)
         ef = ttk.LabelFrame(vt, text="Encoding")
@@ -1921,11 +1955,8 @@ class App(tk.Tk):
         self.lbl_saved = ttk.Label(bar, text="", style="StatusMuted.TLabel")
         self.lbl_saved.pack(side="right")
 
-        # a comfortable first size (the user can resize freely)
-        self.update_idletasks()
-        w = min(max(1100, self.winfo_reqwidth()), self.winfo_screenwidth() - 60)
-        h = min(max(760, self.winfo_reqheight()), self.winfo_screenheight() - 90)
-        self.geometry(f"{w}x{h}")
+        # (no geometry call anywhere: the first size follows from the widgets, and where the
+        # window goes, and where it comes back after the tray, is up to the desktop)
 
     # ------------------------------------------------------------ helpers
     def _callback_error(self, exc, val, tb):
@@ -2090,6 +2121,51 @@ class App(tk.Tk):
     def _pos_of(self, idx):
         return self.v[POS_KEYS[min(idx, 3)]].get()
 
+    def _pip_n(self):
+        try:
+            return int(self.v["pip_grid"].get()[0])
+        except (ValueError, IndexError):
+            return 3
+
+    def _build_pos_grids(self):
+        """One n x n grid of places (plus 'Full picture') for each camera."""
+        n = self._pip_n()
+        size = {2: 4, 3: 2, 4: 2, 5: 1}[n]
+        for c, col in self.pos_cols.items():
+            for w in col.winfo_children():
+                w.destroy()
+            ttk.Label(col, text=f"Camera {c + 1}").pack()
+            grid = tk.Frame(col, bg=BG)
+            grid.pack(pady=(4, 4))
+            btns = {}
+            for r in range(n):
+                for k in range(n):
+                    code = f"{r},{k}"
+                    b = tk.Button(grid, width=size, height=1, relief="flat", bd=0, text="",
+                                  command=lambda i=c, q=code: self._set_pos(i, q))
+                    b.grid(row=r, column=k, padx=2, pady=2)
+                    btns[code] = b
+            full = tk.Button(col, text="Full picture", relief="flat", bd=0, padx=8, pady=2,
+                             command=lambda i=c: self._set_pos(i, "full"))
+            full.pack(fill="x")
+            btns["full"] = full
+            self.pos_btns[c] = btns
+
+    def _pip_grid_changed(self):
+        """A different grid: every camera keeps the matching place, then clashes are resolved."""
+        n, old = self._pip_n(), self._pip_prev
+        if n == old:
+            return
+        self._pip_prev = n
+        self._fixing_pos = True
+        try:
+            for k in POS_KEYS:
+                self.v[k].set(pip_code(self.v[k].get(), n, old) or "full")
+        finally:
+            self._fixing_pos = False
+        self._build_pos_grids()
+        self._extras_changed()
+
     def _fix_positions(self):
         """Give every camera in use a place of its own (the first free one when it is taken)."""
         if getattr(self, "_fixing_pos", False):
@@ -2098,10 +2174,11 @@ class App(tk.Tk):
         try:
             used = set()
             for idx in self._ctl_ids():
-                code = self._pos_of(idx)
-                if code in used or code not in PIP_ALL:
+                code = pip_code(self._pos_of(idx), self._pip_n(), self._pip_n())
+                if code is None or code in used:
                     code = "full" if ("full" not in used and idx == 0) else next(
-                        (q for q in PIP_ORDER if q not in used), "br")
+                        (q for q in pip_order(self._pip_n()) if q not in used), "full")
+                if code != self._pos_of(idx):
                     self.v[POS_KEYS[idx]].set(code)
                 used.add(code)
         finally:
@@ -2262,8 +2339,10 @@ class App(tk.Tk):
             on = bool(row["on"].get()) and not busy
             self.xcam_res[i].state(["!disabled", "readonly"] if on else ["disabled"])
             self.xcam_fps[i].state(["!disabled", "readonly"] if on else ["disabled"])
+        pip_on = lay == LAYOUT_PIP and any_cam and not busy
+        self.cb_pipgrid.state(["!disabled", "readonly"] if pip_on else ["disabled"])
         try:
-            self._refresh_pos_buttons(lay == LAYOUT_PIP and any_cam and not busy)
+            self._refresh_pos_buttons(pip_on)
         except tk.TclError:
             pass
         tracks = any_cam and lay == LAYOUT_TRACKS
@@ -2281,6 +2360,8 @@ class App(tk.Tk):
                         "Video > Video Track. The preview shows the main camera.")
             else:
                 note = ("All cameras are joined into one picture of the selected resolution, each "
+                        "(Auto resolution = the smallest camera mode that is not enlarged to fill "
+                        "its box.) "
                         "inside its own box (colour and style per camera). Zoom, pan, flip, focus "
                         "and image settings are per camera: pick the camera under 'Controls for' "
                         "on the Preview tab.")
@@ -2482,11 +2563,13 @@ class App(tk.Tk):
         self.cams[self.ctl]["cfg"] = c
 
     def _cam_hw(self, i):
+        if self._kind_of(i) != "camera":
+            return False
         return self._cfg(i)["zoom_mode"] == ZOOM_CAMERA and bool(self._caps(i)["hw_zoom"])
 
     def _cam_dzoom(self, i):
         """Zoom factor of the ffmpeg crop filter for camera i (1.0 = none)."""
-        if self._cam_hw(i):
+        if self._cam_hw(i) or self._kind_of(i) != "camera":
             return 1.0
         try:
             z = float(self._cfg(i)["zoom_digital"])
@@ -2495,6 +2578,8 @@ class App(tk.Tk):
         return min(z, 8.0) if z > 1.0 else 1.0
 
     def _cam_dpan(self, i):
+        if self._kind_of(i) != "camera":
+            return (0.0, 0.0)
         c = self._cfg(i)
         out = []
         for k in ("pan_x", "pan_y"):
@@ -2510,6 +2595,8 @@ class App(tk.Tk):
 
     def _cam_flip(self, i):
         """ffmpeg flips of camera i, only for the directions the camera cannot flip itself."""
+        if self._kind_of(i) != "camera":
+            return ""
         c, caps = self._cfg(i), self._caps(i)
         parts = []
         if c["flip_h"] and not caps["hw_flip"]["flip_h"]:
@@ -2913,6 +3000,8 @@ class App(tk.Tk):
         self.hw_af, self.hw_focus = caps["hw_af"], caps["hw_focus"]
         if self.img_win is not None:  # it belongs to the previous camera
             self._close_image_dialog()
+        if scr:
+            self._reset_screen_values()  # selecting a screen share turns all of these off
         if self.hw_focus:
             lo, hi, _st, dflt = self.hw_focus
             try:
@@ -2947,6 +3036,29 @@ class App(tk.Tk):
             if not lo <= cur <= hi:
                 self.v["zoom_hw"].set(dflt)
         self._sync_zoom_ui()
+
+    def _screen_controls_off(self, _busy=False):
+        """A screen share has no zoom, pan, flip or focus: all off, and greyed out."""
+        self.zoom_scale.state(["disabled"])
+        self.cb_zoom_mode.state(["disabled"])
+        self.btn_zreset.state(["disabled"])
+        for _key, _lb, sc, _lv in self.pan_widgets:
+            sc.state(["disabled"])
+        self.chk_flip_h.state(["disabled"])
+        self.chk_flip_v.state(["disabled"])
+        self.chk_af.state(["disabled"])
+        self.focus_scale.state(["disabled"])
+        self.btn_zcheck.state(["disabled"])
+        self.lbl_zoom_hint.config(text="Zoom, pan, flip and focus are off for a screen share.")
+        self.lbl_flip_note.config(text="")
+
+    def _reset_screen_values(self):
+        self._zoom_pref = ZOOM_DIGITAL
+        self.v["zoom_mode"].set(ZOOM_DIGITAL)
+        for k, val in (("zoom_digital", 1.0), ("pan_x", 0.0), ("pan_y", 0.0), ("hw_pan", 0),
+                       ("hw_tilt", 0), ("flip_h", False), ("flip_v", False),
+                       ("autofocus", False)):
+            self.v[k].set(val)
 
     def _sync_zoom_ui(self):
         """Point the slider at the active zoom type (camera control or digital)."""
@@ -3034,20 +3146,24 @@ class App(tk.Tk):
                     "the picture. It is heavy at 4K, so check the speed with 'Test camera'."
                     + ("" if self.hw_zoom else " (This camera has no zoom control of its own.)"))
         self.lbl_zoom_hint.config(text=hint)
+        self.btn_zreset.state(["disabled"] if self._kind_of(self.ctl) != "camera" else ["!disabled"])
         can_check = self._hw_mode() and not (recording or testing or self.zcheck)
         self.btn_zcheck.state(["!disabled"] if can_check else ["disabled"])
         if self._kind_of(self.ctl) != "camera":
             self.lbl_pan_note.config(text="")
             self.lbl_focus_note.config(text="Not available for a screen.")
-            self.lbl_zoom_hint.config(text=("Digital zoom crops the screen picture; use the pan "
-                                            "sliders to choose the area. Fixed once recording starts."
-                                            if not recording else
-                                            "Digital zoom is fixed while recording."))
             self.btn_image.state(["disabled"])
         else:
             self.btn_image.state(["!disabled"])
-        can_pick = (self.src_kind() == "wayland" and not (recording or testing or self._feed_job))
+        shared = self.ctl == 0 and self.src_kind() == "wayland"  # the only case with a chooser
+        if shared:
+            self.row_reselect.grid()
+        else:
+            self.row_reselect.grid_remove()
+        can_pick = shared and not (recording or testing or self._feed_job)
         self.btn_reselect.state(["!disabled"] if can_pick else ["disabled"])
+        if self._kind_of(self.ctl) != "camera":
+            self._screen_controls_off(recording or testing)
         self._refresh_state()  # runs at the same moments (start/stop/test), so the audio
                                # controls lock and unlock together with the zoom
 
@@ -3659,7 +3775,7 @@ class App(tk.Tk):
                 parts.append(f"pad={cw}:{ch}:(ow-iw)/2:(oh-ih)/2:black")
             parts.append("setsar=1")
             fc.append(f"[{i}:v]" + ",".join(parts) + f"[c{i}]")
-        fc.append(layout_stack(layout, n, cells, W, H, positions, fps))
+        fc.append(layout_stack(layout, n, cells, W, H, positions, fps, self._pip_n()))
         return fc
 
     def _extra_modes(self, ids, cams, cells, fps, split):
