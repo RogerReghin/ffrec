@@ -3,8 +3,6 @@
 
 Requirements (Ubuntu / Zorin):
     sudo apt install ffmpeg v4l-utils python3-tk
-Optional (nicer GNOME-like look, follows your light/dark setting):
-    pip install sv-ttk      (inside a venv, or with --break-system-packages)
 """
 
 import glob
@@ -53,10 +51,7 @@ DEFAULTS = {
     "container": "mp4",
     "stop_delay": 5,
     "rec_preview": True,
-    "ui_font": "System default",
-    "ui_font_size": 10,
 }
-SYSTEM_FONT = "System default"
 
 
 def default_videos_dir():
@@ -399,74 +394,11 @@ def apply_flat_theme(root):
     root.option_add("*TCombobox*Listbox.borderWidth", 0)
 
 
-def font_choices():
-    fams = sorted({f for f in tkfont.families() if not f.startswith("@")}, key=str.lower)
-    return [SYSTEM_FONT] + fams
-
-
-def set_ui_font(root, family, size):
-    """Apply an interface font to the Tk/ttk named fonts (sv-ttk has its own named fonts)."""
-    body = ("TkDefaultFont", "TkTextFont", "TkMenuFont",
-            "SunValleyBodyFont", "SunValleyBodyStrongFont")
-    for name in tkfont.names(root):
-        if name.startswith("SunValley") or name in body + ("TkHeadingFont", "TkCaptionFont"):
-            f = tkfont.nametofont(name, root)
-            if family:
-                f.configure(family=family)
-            if size and name in body:
-                f.configure(size=size)
-
-
-def gnome_settings():
-    """Return (dark, font_family, font_size) from GNOME settings. FFREC_THEME=light|dark overrides."""
-    def gs(key):
-        try:
-            out = subprocess.run(["gsettings", "get", "org.gnome.desktop.interface", key],
-                                 capture_output=True, text=True, timeout=2).stdout.strip()
-            return out.strip("'")
-        except Exception:
-            return ""
-
-    forced = os.environ.get("FFREC_THEME", "").lower()
-    if forced in ("light", "dark"):
-        dark = forced == "dark"
-    else:
-        dark = "dark" in gs("color-scheme") or "dark" in gs("gtk-theme").lower()
-    family, size = "", 0
-    m = re.match(r"(.+?)\s+(\d+(?:\.\d+)?)$", gs("font-name"))
-    if m:
-        family, size = m.group(1), int(float(m.group(2)))
-    return dark, family, size
-
-
-def apply_theme(root):
-    """Use sv-ttk (rounded, libadwaita-like) following the GNOME light/dark setting and system
-    font; fall back to the built-in flat theme if sv-ttk is not installed.
-    Returns (field_bg, text_fg, border, is_dark) for the plain tk widgets."""
-    try:
-        import sv_ttk
-    except ImportError:
-        apply_flat_theme(root)
-        return FIELD, TEXT, BORDER, False
-
-    dark, family, size = gnome_settings()
-    sv_ttk.set_theme("dark" if dark else "light", root)
-    if dark:
-        bg, fg, field, border, danger = "#1c1c1c", "#fafafa", "#2a2a2a", "#3d3d3d", "#ff7b63"
-    else:
-        bg, fg, field, border, danger = "#fafafa", "#1c1c1c", "#ffffff", "#d5d5d5", "#c01c28"
-    root.configure(bg=bg)
-
-    root.system_font = family  # used when the font setting is "System default"
-
-    ttk.Style(root).configure("Danger.TButton", foreground=danger)
-    return field, fg, border, dark
-
-
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.log_colors = apply_theme(self)
+        apply_flat_theme(self)
+        self.log_colors = (FIELD, TEXT, BORDER, False)  # colors for the plain tk widgets
         self.title("FFmpeg Webcam Recorder")
         self.resizable(False, False)
 
@@ -513,12 +445,7 @@ class App(tk.Tk):
             "container": tk.StringVar(value=cfg["container"]),
             "stop_delay": tk.IntVar(value=cfg["stop_delay"]),
             "rec_preview": tk.BooleanVar(value=cfg["rec_preview"]),
-            "ui_font": tk.StringVar(value=cfg["ui_font"]),
-            "ui_font_size": tk.IntVar(value=cfg["ui_font_size"]),
         }
-        self._apply_font()
-        for key in ("ui_font", "ui_font_size"):
-            self.v[key].trace_add("write", lambda *_: self._apply_font())
 
         self._build_ui()
         for var in self.v.values():
@@ -567,10 +494,10 @@ class App(tk.Tk):
         ef.columnconfigure(1, weight=1)
 
         ttk.Checkbutton(ef, text="Hardware acceleration (VAAPI H.264)",
-                        variable=self.v["hw"], style="Switch.TCheckbutton").grid(row=0, column=0, columnspan=3,
+                        variable=self.v["hw"]).grid(row=0, column=0, columnspan=3,
                                                     sticky="w", **pad)
         self.chk_lp = ttk.Checkbutton(ef, text="Low-power encoder (-low_power 1)",
-                                      variable=self.v["lowpower"], style="Switch.TCheckbutton")
+                                      variable=self.v["lowpower"])
         self.chk_lp.grid(row=1, column=0, columnspan=3, sticky="w", padx=24, pady=2)
         ttk.Label(ef, text="VAAPI device").grid(row=2, column=0, sticky="w", **pad)
         self.ent_vaapi = ttk.Entry(ef, textvariable=self.v["vaapi_device"])
@@ -590,8 +517,7 @@ class App(tk.Tk):
         af.grid(row=2, column=0, sticky="ew", **pad)
         af.columnconfigure(1, weight=1)
 
-        ttk.Checkbutton(af, text="Record audio", variable=self.v["audio"],
-                        style="Switch.TCheckbutton").grid(
+        ttk.Checkbutton(af, text="Record audio", variable=self.v["audio"]).grid(
             row=0, column=0, columnspan=2, sticky="w", **pad)
         ttk.Label(af, text="Source").grid(row=1, column=0, sticky="w", **pad)
         self.ent_asrc = ttk.Entry(af, textvariable=self.v["asource"])
@@ -670,20 +596,9 @@ class App(tk.Tk):
         self.btn_preview.pack(side="left", padx=(0, 6))
         self.btn_test = ttk.Button(pb, text="✔ Test camera", command=self.test_camera)
         self.btn_test.pack(side="left")
-        ttk.Checkbutton(pf, text="Show preview while recording", variable=self.v["rec_preview"],
-                        style="Switch.TCheckbutton").pack(anchor="w", padx=10, pady=(10, 0))
+        ttk.Checkbutton(pf, text="Show preview while recording", variable=self.v["rec_preview"]).pack(anchor="w", padx=10, pady=(10, 0))
         self.lbl_result = ttk.Label(pf, text="", wraplength=PREVIEW_MAX[0], justify="left")
         self.lbl_result.pack(anchor="w", fill="x", padx=10, pady=10)
-
-        apf = ttk.LabelFrame(rc, text="Appearance")
-        apf.pack(fill="x", pady=(8, 0))
-        apf.columnconfigure(1, weight=1)
-        ttk.Label(apf, text="Font").grid(row=0, column=0, sticky="w", padx=(10, 6), pady=8)
-        ttk.Combobox(apf, textvariable=self.v["ui_font"], values=font_choices(),
-                     state="readonly", width=22).grid(row=0, column=1, sticky="ew", pady=8)
-        ttk.Label(apf, text="Size").grid(row=0, column=2, padx=(10, 4))
-        ttk.Spinbox(apf, from_=8, to=18, width=4, textvariable=self.v["ui_font_size"]).grid(
-            row=0, column=3, padx=(0, 10))
 
         logf = ttk.Frame(rc)
         logf.pack(fill="both", expand=True, pady=(8, 0))
@@ -1115,15 +1030,6 @@ class App(tk.Tk):
         self.btn_open.config(state=state)
         self.btn_open_more.config(state=state)
 
-    def _apply_font(self):
-        family = self.v["ui_font"].get()
-        if family == SYSTEM_FONT:
-            family = getattr(self, "system_font", "")
-        try:
-            size = int(self.v["ui_font_size"].get())
-        except (tk.TclError, ValueError):
-            return
-        set_ui_font(self, family, max(7, min(24, size)))
 
     def _force_kill(self):
         if self.proc and self.proc.poll() is None:
