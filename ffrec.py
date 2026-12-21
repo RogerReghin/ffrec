@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v61"
+APP_VERSION = "v62"
 
 import glob
 import json
@@ -1248,6 +1248,16 @@ def rewrite_inputs(cmd):
 
 
 HIDDEN_CAMS = set()   # /dev/videoN nodes ffrec writes to (virtual webcam output)
+
+
+def natural_key(text):
+    """Alphabetical order that ignores case and puts 'Cam 2' before 'Cam 10'."""
+    return [int(t) if t.isdigit() else t.casefold() for t in re.split(r"(\d+)", str(text))]
+
+
+def sorted_devices(pairs):
+    """[(label, path)] in alphabetical order of the label (cameras and microphones lists)."""
+    return sorted(pairs, key=lambda p: natural_key(p[0]))
 
 
 def list_cameras():
@@ -5669,8 +5679,8 @@ class App(tk.Tk):
             pass
         cams = list_cameras()
         screens = list_screens(self.session, (self.winfo_screenwidth(), self.winfo_screenheight()))
-        self.cam_map = dict(cams + screens) or {"/dev/video0": "/dev/video0"}
-        self.mic_map = dict(list_microphones())
+        self.cam_map = dict(sorted_devices(cams + screens)) or {"/dev/video0": "/dev/video0"}
+        self.mic_map = dict(sorted_devices(list_microphones()))
         self.cam_labels = list(self.cam_map)
         self.mic_labels = list(self.mic_map)
 
@@ -5724,7 +5734,7 @@ class App(tk.Tk):
         """Re-read the microphone list. Also runs every time the dropdown is opened, so a
         headset that was connected after the app started shows up without a rescan."""
         sel = self.v["asource"].get()
-        self.mic_map = dict(list_microphones())
+        self.mic_map = dict(sorted_devices(list_microphones()))
         self.mic_labels = list(self.mic_map)
         self.ent_asrc["values"] = self.mic_labels
         new = match_label(sel, self.mic_map, DEFAULT_MIC)
@@ -5737,7 +5747,7 @@ class App(tk.Tk):
             if fixed != cur:
                 row["src"].set(fixed)
         if log:
-            names = self.mic_labels[1:]
+            names = [m for m in self.mic_labels if m != DEFAULT_MIC]
             self._log("Microphones: " + (", ".join(names) if names else "none found besides the default"))
 
     def _on_camera_change(self):
