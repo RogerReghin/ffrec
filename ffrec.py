@@ -58,6 +58,8 @@ DEFAULTS = {
     "zoom_mode": ZOOM_CAMERA,   # falls back to digital when the camera has no zoom control
     "zoom_digital": 1.0,
     "zoom_hw": -1,
+    "pan_x": 0.0,       # digital zoom pan: -1 = left edge, 0 = centre, 1 = right edge
+    "pan_y": 0.0,       # -1 = top, 0 = centre, 1 = bottom
     "monitor": False,   # also record the system sound
     "mic_gain": 100,    # percent
     "mon_gain": 100,    # percent
@@ -320,11 +322,15 @@ def res_wh(res):
         return None
 
 
-def zoom_crop(z):
-    """ffmpeg crop filter keeping the centre 1/z of the picture ('' when there is no zoom)."""
+def zoom_crop(z, px=0.0, py=0.0):
+    """ffmpeg crop filter keeping 1/z of the picture ('' when there is no zoom).
+    px/py move the kept area: -1 = against the left/top edge, 0 = centre, 1 = right/bottom."""
     if z <= 1.001:
         return ""
-    return f"crop=trunc(iw/{z:.3f}/2)*2:trunc(ih/{z:.3f}/2)*2"
+    fx = (max(-1.0, min(1.0, px)) + 1) / 2
+    fy = (max(-1.0, min(1.0, py)) + 1) / 2
+    return (f"crop=trunc(iw/{z:.3f}/2)*2:trunc(ih/{z:.3f}/2)*2:"
+            f"trunc((iw-ow)*{fx:.4f}/2)*2:trunc((ih-oh)*{fy:.4f}/2)*2")
 
 
 def detect_modes(device):
@@ -737,6 +743,8 @@ class App(tk.Tk):
             "zoom_mode": tk.StringVar(value=cfg["zoom_mode"]),
             "zoom_digital": tk.DoubleVar(value=cfg["zoom_digital"]),
             "zoom_hw": tk.IntVar(value=cfg["zoom_hw"]),
+            "pan_x": tk.DoubleVar(value=cfg["pan_x"]),
+            "pan_y": tk.DoubleVar(value=cfg["pan_y"]),
             "monitor": tk.BooleanVar(value=cfg["monitor"]),
             "mic_gain": tk.IntVar(value=cfg["mic_gain"]),
             "mon_gain": tk.IntVar(value=cfg["mon_gain"]),
@@ -934,9 +942,20 @@ class App(tk.Tk):
                                          values=[ZOOM_DIGITAL], state="readonly", width=22)
         self.cb_zoom_mode.grid(row=1, column=1, sticky="w", padx=8, pady=(6, 0))
         self.cb_zoom_mode.bind("<<ComboboxSelected>>", lambda e: self._on_zoom_mode())
+        self.pan_widgets = []
+        for r, (label, key) in enumerate((("Pan ↔", "pan_x"), ("Pan ↕", "pan_y")), start=2):
+            lb = ttk.Label(zf, text=label)
+            lb.grid(row=r, column=0, sticky="w", pady=(6, 0))
+            sc = ttk.Scale(zf, from_=-1.0, to=1.0, orient="horizontal",
+                           command=lambda val, k=key: self._on_pan(k, val))
+            sc.grid(row=r, column=1, sticky="ew", padx=8, pady=(6, 0))
+            sc.set(self.v[key].get())
+            lv = ttk.Label(zf, text="", width=12, anchor="e")
+            lv.grid(row=r, column=2, pady=(6, 0))
+            self.pan_widgets.append((key, lb, sc, lv))
         self.lbl_zoom_hint = ttk.Label(zf, text="", foreground="gray",
                                        wraplength=PREVIEW_MAX[0] - 20, justify="left")
-        self.lbl_zoom_hint.grid(row=2, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        self.lbl_zoom_hint.grid(row=4, column=0, columnspan=3, sticky="w", pady=(4, 0))
 
         pb = ttk.Frame(pf)
         pb.pack(fill="x", padx=10)
@@ -1149,8 +1168,40 @@ class App(tk.Tk):
             return 1.0
         return min(z, 8.0) if z > 1.0 else 1.0
 
+    def digital_pan(self):
+        """(x, y) pan of the digital zoom, each -1..1 (0 = centre)."""
+        out = []
+        for k in ("pan_x", "pan_y"):
+            try:
+                out.append(max(-1.0, min(1.0, float(self.v[k].get()))))
+            except (tk.TclError, ValueError):
+                out.append(0.0)
+        return tuple(out)
+
+    def _crop_filter(self):
+        px, py = self.digital_pan()
+        return zoom_crop(self.digital_zoom(), px, py)
+
     def _hw_mode(self):
         return self.v["zoom_mode"].get() == ZOOM_CAMERA and bool(self.hw_zoom)
+
+    def _on_pan(self, key, value):
+        if self._zoom_busy:
+            return
+        x = round(float(value), 2)
+        if abs(x) < 0.04:
+            x = 0.0  # snap to the centre
+        if x == round(float(self.v[key].get()), 2):
+            return
+        self.v[key].set(x)
+        self._show_pan_labels()
+        self._schedule_preview_restart()
+
+    def _show_pan_labels(self):
+        for key, _lb, _sc, lv in self.pan_widgets:
+            p = float(self.v[key].get())
+            names = ("left", "right") if key == "pan_x" else ("top", "bottom")
+            lv.config(text="centre" if abs(p) < 0.005 else f"{abs(p) * 100:.0f}% {names[0] if p < 0 else names[1]}")
 
     def _detect_zoom(self):
         self.hw_zoom = detect_hw_zoom(self.cam_path())
@@ -1179,9 +1230,18 @@ class App(tk.Tk):
             else:
                 self.zoom_scale.config(from_=1.0, to=4.0)
                 self.zoom_scale.set(self.v["zoom_digital"].get())
+            for key, lb, sc, lv in self.pan_widgets:
+                if self._hw_mode():
+                    for w in (lb, sc, lv):
+                        w.grid_remove()
+                else:
+                    for w in (lb, sc, lv):
+                        w.grid()
+                    sc.set(self.v[key].get())
         finally:
             self._zoom_busy = False
         self._show_zoom_label()
+        self._show_pan_labels()
         self._refresh_zoom_state()
 
     def _show_zoom_label(self):
@@ -1196,6 +1256,9 @@ class App(tk.Tk):
         recording, testing = bool(self.proc), bool(self.test_proc)
         locked = testing or (recording and not self._hw_mode())
         self.zoom_scale.state(["disabled"] if locked else ["!disabled"])
+        pan_locked = testing or recording or self.digital_zoom() <= 1.0
+        for _key, _lb, sc, _lv in self.pan_widgets:
+            sc.state(["disabled"] if pan_locked else ["!disabled"])
         self.cb_zoom_mode.state(["disabled"] if (recording or testing) else ["!disabled"])
         if self._hw_mode():
             hint = ("Camera zoom is done by the camera itself and can be changed live. The preview "
@@ -1205,7 +1268,8 @@ class App(tk.Tk):
             hint = "Digital zoom is fixed while recording; it applies the next time you start."
         else:
             hint = ("Digital zoom is done by ffmpeg on the CPU and is fixed once recording "
-                    "starts. It is heavy at 4K, so check the speed with 'Test camera'."
+                    "starts. Zoom in, then use the pan sliders to move to another part of "
+                    "the picture. It is heavy at 4K, so check the speed with 'Test camera'."
                     + ("" if self.hw_zoom else " (This camera has no zoom control of its own.)"))
         self.lbl_zoom_hint.config(text=hint)
         can_check = self._hw_mode() and not (recording or testing or self.zcheck)
@@ -1232,12 +1296,25 @@ class App(tk.Tk):
                 return
             self.v["zoom_digital"].set(z)
             self._show_zoom_label()
+            self._refresh_zoom_state()
             self._schedule_preview_restart()
 
     def _on_zoom_mode(self):
-        self._zoom_pref = self.v["zoom_mode"].get()
+        new = self.v["zoom_mode"].get()
+        changed = new != self._zoom_pref
+        self._zoom_pref = new
+        if changed:
+            # Switching type starts from "no zoom": the camera goes back to its widest view
+            # (even when the new type is digital) and the digital zoom and pan are cleared.
+            if self.hw_zoom:
+                self.v["zoom_hw"].set(self.hw_zoom[3])
+                self._send_hw_zoom(self.hw_zoom[3])
+            self.v["zoom_digital"].set(1.0)
+            self.v["pan_x"].set(0.0)
+            self.v["pan_y"].set(0.0)
         self._sync_zoom_ui()
-        self._apply_hw_zoom()
+        if not changed:
+            self._apply_hw_zoom()
         self._schedule_preview_restart()
 
     def _zoom_reset(self):
@@ -1245,6 +1322,8 @@ class App(tk.Tk):
             self.v["zoom_hw"].set(self.hw_zoom[3])
         else:
             self.v["zoom_digital"].set(1.0)
+            self.v["pan_x"].set(0.0)
+            self.v["pan_y"].set(0.0)
         self._sync_zoom_ui()
         self._apply_hw_zoom()
         self._schedule_preview_restart()
@@ -1265,6 +1344,9 @@ class App(tk.Tk):
             val = int(self.v["zoom_hw"].get())
         except (tk.TclError, ValueError):
             return
+        self._send_hw_zoom(val)
+
+    def _send_hw_zoom(self, val):
         dev = self.cam_path()
 
         def run():
@@ -1601,7 +1683,7 @@ class App(tk.Tk):
                 cmd += ["-filter_complex", fc, "-map", "0:v:0", "-map", "[aout]"]
         # digital zoom: crop the centre, then scale back to the chosen size (none at 1.0x)
         wh = res_wh(v["res"])
-        crop = zoom_crop(self.digital_zoom()) if wh else ""
+        crop = self._crop_filter() if wh else ""
         # Crop the centre and scale back up to the chosen size on the CPU. (scale_vaapi would
         # do it on the GPU, but it needs video-processing support many drivers don't have.)
         zoom_vf = f"{crop},scale={wh[0]}:{wh[1]}:flags=bilinear" if crop else ""
@@ -1625,7 +1707,7 @@ class App(tk.Tk):
             cmd.append(out_path)
         if preview:
             pw, ph = preview_size(v["res"])
-            pz = zoom_crop(self.digital_zoom())
+            pz = self._crop_filter()
             vf = f"fps={PREVIEW_FPS}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
             if mix:
                 cmd += ["-map", "0:v:0"]
@@ -1649,7 +1731,7 @@ class App(tk.Tk):
             # the exact mode that will be recorded, and shows the zoom you will really get.
             mode_res, mode_fps = res, fps
         pw, ph = preview_size(res)
-        pz = zoom_crop(self.digital_zoom())
+        pz = self._crop_filter()
         vf = f"fps={PREVIEW_FPS}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
         return ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "warning",
                 "-fflags", "nobuffer", "-f", "v4l2", "-input_format", "mjpeg",
