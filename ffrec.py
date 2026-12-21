@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v35"
+APP_VERSION = "v36"
 
 import glob
 import json
@@ -142,6 +142,10 @@ DEFAULTS = {
     "box_s1": "Solid", "box_s2": "Solid", "box_s3": "Solid", "box_s4": "Solid",
     "box_c1": "#ffffff", "box_c2": "#ffffff", "box_c3": "#ffffff", "box_c4": "#ffffff",
     "pos1": "full", "pos2": "br", "pos3": "bl", "pos4": "tr",   # picture-in-picture places
+    "shape1": "Rectangle", "shape2": "Rectangle", "shape3": "Rectangle", "shape4": "Rectangle",
+    "bsize1": "Auto", "bsize2": "Auto", "bsize3": "Auto", "bsize4": "Auto",  # border thickness, px
+    "mx1": 0, "mx2": 0, "mx3": 0, "mx4": 0,  # inset moved inside its place, % of the place
+    "my1": 0, "my2": 0, "my3": 0, "my4": 0,
     "vdelay1": 0, "vdelay2": 0, "vdelay3": 0, "vdelay4": 0,  # ms a video source is held back
     "box_touched": "",  # boxes (1-4) whose style or colour the user chose by hand
     "pip_grid": "3x3",  # the places grid: 2x2, 3x3, 4x4 or 5x5
@@ -156,6 +160,12 @@ LAYOUT_SIDE, LAYOUT_STACK, LAYOUT_GRID, LAYOUT_PIP, LAYOUT_SEP, LAYOUT_TRACKS = 
 LAYOUTS = [LAYOUT_SIDE, LAYOUT_STACK, LAYOUT_GRID, LAYOUT_PIP, LAYOUT_SEP, LAYOUT_TRACKS]
 SPLIT_LAYOUTS = (LAYOUT_SEP, LAYOUT_TRACKS)  # the cameras are not joined into one picture
 BOX_KEYS = ("box_c1", "box_c2", "box_c3", "box_c4")
+SHAPES = ("Rectangle", "Rounded rectangle", "Ellipse", "Circle")
+SHAPE_KEYS = ("shape1", "shape2", "shape3", "shape4")
+BSIZE_KEYS = ("bsize1", "bsize2", "bsize3", "bsize4")
+MX_KEYS = ("mx1", "mx2", "mx3", "mx4")
+MY_KEYS = ("my1", "my2", "my3", "my4")
+BSIZES = ("Auto",) + tuple(str(x) for x in range(1, 41))
 VDELAY_KEYS = ("vdelay1", "vdelay2", "vdelay3", "vdelay4")
 BOXS_KEYS = ("box_s1", "box_s2", "box_s3", "box_s4")
 BOX_STYLES = ("Solid", "Transparent", "None")
@@ -1006,7 +1016,37 @@ def pip_xy(code, W, H, pw, ph, n=3, margin=PIP_MARGIN):
     return int(margin + c * max(sx, pw)), int(margin + r * max(sy, ph))
 
 
-def layout_stack(layout, n, cells, W, H, positions=None, fps=30, grid=3):
+def shape_sdf(shape, w, h):
+    """geq expression: signed distance (pixels, negative inside) to the edge of the shape in a w x h
+    picture. Used for the cut-out (mask) and for the outline."""
+    cx, cy = w / 2, h / 2
+    if shape == "Rounded rectangle":
+        r = max(2, round(min(w, h) * 0.18))
+        qx = f"(abs(X+0.5-{cx})-{w / 2 - r})"
+        qy = f"(abs(Y+0.5-{cy})-{h / 2 - r})"
+        return f"(hypot(max({qx},0),max({qy},0))+min(max({qx},{qy}),0)-{r})"
+    return f"((hypot((X+0.5-{cx})/{w / 2},(Y+0.5-{cy})/{h / 2})-1)*{min(w, h) / 2})"  # ellipse, circle
+
+
+def shape_masks(label, shape, w, h, t, fps, colour, alpha=1.0, outline=True):
+    """Filter chains making the pictures [p] shaped: the cut-out and the outline are drawn once and
+    repeated (a mask is the same in every frame). Returns (chains, name of the shaped picture)."""
+    sdf = shape_sdf(shape, w, h)
+    src = f"nullsrc=s={w}x{h}:r={fps},trim=end_frame=1,format=gray"
+    rep = f"loop=-1:1,setpts=N/{fps}/TB"
+    ch = [f"{src},geq=lum='255*clip(0.5-{sdf},0,1)',{rep}[m{label}]",
+          f"[p{label}][m{label}]alphamerge[q{label}]"]
+    if not outline or t <= 0:
+        return ch, f"q{label}"
+    ring = f"255*{alpha}*clip(0.5-{sdf},0,1)*(1-clip(0.5-({sdf}+{t}),0,1))"
+    ch += [f"{src},geq=lum='{ring}',{rep}[r{label}]",
+           f"color=c=0x{colour}:s={w}x{h}:r={fps},format=yuv420p[k{label}]",
+           f"[k{label}][r{label}]alphamerge[g{label}]",
+           f"[q{label}][g{label}]overlay=format=auto[s{label}]"]
+    return ch, f"s{label}"
+
+
+def layout_stack(layout, n, cells, W, H, positions=None, fps=30, grid=3, offsets=None):
     """Filter text that joins the pictures [c0]..[c{n-1}] into [m0]."""
     ins = "".join(f"[c{i}]" for i in range(n))
     if n == 1:
@@ -1025,8 +1065,11 @@ def layout_stack(layout, n, cells, W, H, positions=None, fps=30, grid=3):
             pw, ph = cells[i]
             x, y = pip_xy(pos[i], W, H, pw, ph, grid)
             dst = "m0" if j == len(rest) - 1 else f"o{j}"
-            # the picture is as large as it is (its cell is only a virtual box): centre it there
-            out.append(f"[{cur}][c{i}]overlay={x}+({pw}-w)/2:{y}+({ph}-h)/2[{dst}]")
+            # the picture is as large as it is (its cell is only a virtual box): centre it there,
+            # then move it by the user's offset (kept inside the picture)
+            ox, oy = offsets[i] if offsets else (0, 0)
+            out.append(f"[{cur}][c{i}]overlay=x=min(max(0\\,{x}+({pw}-w)/2+{ox})\\,main_w-w)"
+                       f":y=min(max(0\\,{y}+({ph}-h)/2+{oy})\\,main_h-h)[{dst}]")
             cur = dst
         return ";".join(out)
     if layout == LAYOUT_STACK:
@@ -1520,6 +1563,16 @@ class App(tk.Tk):
             except (TypeError, ValueError):
                 d = 0
             self.v[k] = tk.IntVar(value=max(0, min(5000, d)))
+        for k in SHAPE_KEYS:
+            self.v[k] = tk.StringVar(value=cfg[k] if cfg[k] in SHAPES else "Rectangle")
+        for k in BSIZE_KEYS:
+            self.v[k] = tk.StringVar(value=str(cfg[k]) if str(cfg[k]) in BSIZES else "Auto")
+        for k in MX_KEYS + MY_KEYS:
+            try:
+                d = int(cfg[k])
+            except (TypeError, ValueError):
+                d = 0
+            self.v[k] = tk.IntVar(value=max(-100, min(100, d)))
         self.v["box_touched"] = tk.StringVar(value=str(cfg["box_touched"]))
         grid_txt = cfg["pip_grid"] if cfg["pip_grid"] in PIP_GRIDS else "3x3"
         self.v["pip_grid"] = tk.StringVar(value=grid_txt)
@@ -1589,7 +1642,7 @@ class App(tk.Tk):
         for row in self.xcam + self.xmic:
             for var in row.values():
                 var.trace_add("write", lambda *_: self._extras_changed())
-        for k in ("layout",) + BOX_KEYS + BOXS_KEYS + POS_KEYS:
+        for k in ("layout",) + BOX_KEYS + BOXS_KEYS + POS_KEYS + SHAPE_KEYS + BSIZE_KEYS + MX_KEYS + MY_KEYS:
             self.v[k].trace_add("write", lambda *_: self._extras_changed())
         self.v["pip_grid"].trace_add("write", lambda *_: self._pip_grid_changed())
         for i, row in enumerate(self.xcam):
@@ -1785,6 +1838,7 @@ class App(tk.Tk):
         self.swatches = []
         self.xcam_chk, self.xcam_cb, self.xcam_res, self.xcam_fps = [], [], [], []
         self.cb_boxstyle, self.btn_boxcolor, self.sp_vdelay = [], [], []
+        self.cb_shape, self.cb_bsize, self.sc_move, self.btn_moverst = [], [], [], []
         for c in range(4):
             cfm = ttk.LabelFrame(xf, text="Camera 1 (main)" if c == 0 else f"Camera {c + 1}")
             cfm.grid(row=1 + c, column=0, sticky="ew", padx=8, pady=4)
@@ -1832,6 +1886,36 @@ class App(tk.Tk):
             bcol.pack(side="left", padx=(6, 0))
             self.cb_boxstyle.append(cbs)
             self.btn_boxcolor.append(bcol)
+            # second line: the shape and border size, and where an inset sits inside its place
+            line2 = ttk.Frame(cfm)
+            line2.grid(row=2, column=0, columnspan=2, sticky="w", padx=8, pady=(0, 6))
+            ttk.Label(line2, text="Shape").pack(side="left")
+            cbh = ttk.Combobox(line2, textvariable=self.v[SHAPE_KEYS[c]], values=list(SHAPES),
+                               width=16, state="readonly")
+            cbh.pack(side="left", padx=(6, 14))
+            ttk.Label(line2, text="Border (px)").pack(side="left")
+            cbz = ttk.Combobox(line2, textvariable=self.v[BSIZE_KEYS[c]], values=list(BSIZES),
+                               width=5, state="readonly")
+            cbz.pack(side="left", padx=(6, 14))
+            self.cb_shape.append(cbh)
+            self.cb_bsize.append(cbz)
+            mv = ttk.Frame(cfm)
+            mv.grid(row=3, column=0, columnspan=2, sticky="w", padx=8, pady=(0, 6))
+            scs = []
+            for axis, keys in (("Move ← →", MX_KEYS), ("↑ ↓", MY_KEYS)):
+                ttk.Label(mv, text=axis).pack(side="left")
+                val = ttk.Label(mv, width=5, anchor="e")
+                sc = ttk.Scale(mv, from_=-100, to=100, length=150, orient="horizontal",
+                               command=lambda x, kk=keys[c], lb=val: self._on_move(kk, lb, x))
+                sc.set(self.v[keys[c]].get())
+                sc.pack(side="left", padx=(6, 2))
+                val.pack(side="left", padx=(0, 14))
+                self._on_move(keys[c], val, self.v[keys[c]].get(), quiet=True)
+                scs.append(sc)
+            rst = ttk.Button(mv, text="Centre", command=lambda i=c: self._move_reset(i))
+            rst.pack(side="left")
+            self.sc_move.append(scs)
+            self.btn_moverst.append(rst)
         self.lbl_multi_note = ttk.Label(
             xf, text="", foreground="gray", wraplength=700, justify="left")
         self.lbl_multi_note.grid(row=5, column=0, sticky="w", **pad)
@@ -2194,6 +2278,17 @@ class App(tk.Tk):
             self._modes_cache[path] = detect_modes(path) or dict(DEFAULT_MODES)
         return self._modes_cache[path]
 
+    def _on_move(self, key, label, value, quiet=False):
+        pct = int(round(float(value) / 5.0) * 5)
+        label.config(text=f"{pct}%")
+        if not quiet and self.v[key].get() != pct:
+            self.v[key].set(pct)
+
+    def _move_reset(self, i):
+        for keys, sc in zip((MX_KEYS, MY_KEYS), self.sc_move[i]):
+            self.v[keys[i]].set(0)
+            sc.set(0)
+
     def _make_swatch(self, parent, key):
         """A coloured square that shows (and opens the chooser for) one camera's box colour."""
         lab = tk.Label(parent, width=3, relief="solid", bd=1, cursor="hand2")
@@ -2239,7 +2334,27 @@ class App(tk.Tk):
         if self.v["box_s1"].get() != want:
             self.v["box_s1"].set(want)
 
-    def box_filter(self, idx, cw, ch):
+    def _shape_of(self, idx):
+        return self.v[SHAPE_KEYS[min(idx, 3)]].get()
+
+    def _border_px(self, idx, cw, ch, k=1.0):
+        """Border thickness in pixels of camera idx: its own number, or automatic by the size.
+        k scales a chosen size for a smaller picture (the preview)."""
+        txt = self.v[BSIZE_KEYS[min(idx, 3)]].get()
+        if txt in BSIZES and txt != "Auto":
+            return max(1, int(round(int(txt) * k)))
+        return max(3, min(8, int(round(min(cw, ch) / 90))))
+
+    def _move_px(self, idx, cell):
+        """Offset (pixels) of an inset inside its place: the sliders are % of the place."""
+        try:
+            fx = max(-100, min(100, int(self.v[MX_KEYS[min(idx, 3)]].get()))) / 100.0
+            fy = max(-100, min(100, int(self.v[MY_KEYS[min(idx, 3)]].get()))) / 100.0
+        except (tk.TclError, ValueError):
+            return 0, 0
+        return int(round(fx * cell[0])), int(round(fy * cell[1]))
+
+    def box_filter(self, idx, cw, ch, k=1.0):
         """drawbox for the picture of camera number idx (0 = main); '' for 'None'."""
         style = self.v[BOXS_KEYS[min(idx, 3)]].get()
         if style == "None":
@@ -2248,7 +2363,7 @@ class App(tk.Tk):
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", c):
             c = "#ffffff"
         alpha = "@0.4" if style == "Transparent" else ""
-        t = max(3, min(8, int(round(min(cw, ch) / 90))))
+        t = self._border_px(idx, cw, ch, k)
         return f"drawbox=x=0:y=0:w=iw:h=ih:color=0x{c[1:]}{alpha}:t={t}"
 
     # ---- picture-in-picture places: one 3x3 grid per camera, no two cameras on the same place
@@ -2487,6 +2602,12 @@ class App(tk.Tk):
             self.cb_boxstyle[i].state(["!disabled", "readonly"] if on else ["disabled"])
             self.sp_vdelay[i].state(["!disabled"] if (exists and not busy) else ["disabled"])
             self.btn_boxcolor[i].state(["!disabled"] if on else ["disabled"])
+            self.cb_shape[i].state(["!disabled", "readonly"] if on else ["disabled"])
+            self.cb_bsize[i].state(["!disabled", "readonly"] if on else ["disabled"])
+            movable = on and lay == LAYOUT_PIP and self._pos_of(i) != "full"
+            for sc in self.sc_move[i]:
+                sc.state(["!disabled"] if movable else ["disabled"])
+            self.btn_moverst[i].state(["!disabled"] if movable else ["disabled"])
         for i, row in enumerate(self.xcam):
             on = bool(row["on"].get()) and not busy
             self.xcam_res[i].state(["!disabled", "readonly"] if on else ["disabled"])
@@ -4163,11 +4284,16 @@ class App(tk.Tk):
                     ["-qp", str(v["quality"])])
         return ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(v["quality"])]
 
-    def _compose_graph(self, pres, cells, layout, W, H, fps, ids, positions, all_fps=False):
+    def _compose_graph(self, pres, cells, layout, W, H, fps, ids, positions, all_fps=False,
+                       srcs=None, ref_w=None):
         """Filter chains [0:v]..[n-1:v] -> [m0]: every picture gets its own flip/zoom (`pres`),
-        is scaled (keeping its shape) into its cell and boxed, then the cells are joined."""
+        is scaled (keeping its shape) into its cell, cut to its shape and boxed, then the cells
+        are joined. srcs: the (width, height) each input comes in (only its proportions count);
+        ref_w: the width of the real picture when this one is a smaller preview."""
         n = len(ids)
+        k = (W / ref_w) if ref_w else 1.0
         fc = []
+        offsets = []
         for i in range(n):
             parts = []
             if i > 0 or all_fps:
@@ -4175,16 +4301,44 @@ class App(tk.Tk):
             if pres[i]:
                 parts.append(pres[i])
             cw, ch = cells[i]
-            parts += [f"scale={cw}:{ch}:force_original_aspect_ratio=decrease", "format=yuv420p"]
-            box = self.box_filter(ids[i], cw, ch) if n > 1 else ""
-            if box:
-                parts.append(box)
             inset = layout == LAYOUT_PIP and n > 1 and positions[i] != "full"
-            if not inset:  # (an inset is overlaid centred in its cell instead: no black bars)
-                parts.append(f"pad={cw}:{ch}:(ow-iw)/2:(oh-ih)/2:black")
-            parts.append("setsar=1")
-            fc.append(f"[{i}:v]" + ",".join(parts) + f"[c{i}]")
-        fc.append(layout_stack(layout, n, cells, W, H, positions, fps, self._pip_n()))
+            offsets.append(self._move_px(ids[i], cells[i]) if inset else (0, 0))
+            shape = self._shape_of(ids[i]) if n > 1 else "Rectangle"
+            if shape == "Rectangle":
+                parts += [f"scale={cw}:{ch}:force_original_aspect_ratio=decrease", "format=yuv420p"]
+                box = self.box_filter(ids[i], cw, ch, k) if n > 1 else ""
+                if box:
+                    parts.append(box)
+                if not inset:  # (an inset is overlaid centred in its cell instead: no black bars)
+                    parts.append(f"pad={cw}:{ch}:(ow-iw)/2:(oh-ih)/2:black")
+                parts.append("setsar=1")
+                fc.append(f"[{i}:v]" + ",".join(parts) + f"[c{i}]")
+                continue
+            # a shaped picture: exactly w x h (a circle is cut from the middle square)
+            sw, sh = (srcs[i] if srcs and srcs[i] else (cw, ch))
+            if shape == "Circle":
+                parts.append("crop=w=min(iw\\,ih):h=min(iw\\,ih)")
+                sw = sh = min(sw, sh)
+            sc = min(cw / sw, ch / sh)
+            w, h = min(_even(sw * sc), _even(cw)), min(_even(sh * sc), _even(ch))
+            parts += [f"scale={w}:{h}:force_original_aspect_ratio=increase", f"crop={w}:{h}",
+                      "format=yuv420p", "setsar=1"]
+            fc.append(f"[{i}:v]" + ",".join(parts) + f"[p{i}]")
+            style = self.v[BOXS_KEYS[min(ids[i], 3)]].get()
+            colour = self.v[BOX_KEYS[min(ids[i], 3)]].get()
+            if not re.fullmatch(r"#[0-9a-fA-F]{6}", colour):
+                colour = "#ffffff"
+            chain, last = shape_masks(
+                i, shape, w, h, self._border_px(ids[i], w, h, k), fps, colour[1:],
+                alpha=0.4 if style == "Transparent" else 1.0, outline=style != "None")
+            fc += chain
+            if inset:
+                fc.append(f"[{last}]null[c{i}]")
+            else:  # a cell of the joined picture: the shaped picture on black
+                fc.append(f"color=c=black:s={_even(cw)}x{_even(ch)}:r={fps}[b{i}]")
+                fc.append(f"[b{i}][{last}]overlay=(main_w-overlay_w)/2:(main_h-overlay_h)/2"
+                          f":shortest=1[c{i}]")
+        fc.append(layout_stack(layout, n, cells, W, H, positions, fps, self._pip_n(), offsets))
         return fc
 
     def _extra_modes(self, ids, cams, cells, fps, split):
@@ -4270,7 +4424,8 @@ class App(tk.Tk):
             fc.append(f"[0:v]{zoom_vf or 'null'}[m0]")
         else:
             pres = [zoom_vf] + [self._cam_view(ids[k]) for k in range(1, n)]
-            fc += self._compose_graph(pres, cells, layout, W, H, fps, ids, positions)
+            srcs = [(W, H)] + [tuple(int(x) for x in sizes[k].split("x")) for k in range(1, n)]
+            fc += self._compose_graph(pres, cells, layout, W, H, fps, ids, positions, srcs=srcs)
         if separate:
             for k in range(1, n):
                 chain = [f"fps={fps}"]
@@ -4487,8 +4642,9 @@ class App(tk.Tk):
             cmd += ["-f", "v4l2", "-input_format", "mjpeg", "-video_size", size,
                     "-framerate", str(rate), "-i", path]
         pres = [self._cam_view(ids[k]) for k in range(n)]
+        srcs = [(W, H)] + [tuple(int(x) for x in rec_modes[k][0].split("x")) for k in range(n - 1)]
         fc = self._compose_graph(pres, cells, layout, pw, ph, PREVIEW_FPS, ids, positions,
-                                 all_fps=True)
+                                 all_fps=True, srcs=srcs, ref_w=W)
         fc.append(f"[m0]scale={pw}:{ph},format=rgb24[vp]")
         return cmd + ["-filter_complex", ";".join(fc), "-map", "[vp]", "-f", "rawvideo", "pipe:1"]
 
