@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v30"
+APP_VERSION = "v31"
 
 import glob
 import json
@@ -1512,9 +1512,14 @@ class App(tk.Tk):
                 gain = int(d.get("gain", 100))
             except (TypeError, ValueError):
                 gain = 100
+            try:
+                mdelay = int(d.get("delay", 0))
+            except (TypeError, ValueError):
+                mdelay = 0
             self.xmic.append({"on": tk.BooleanVar(value=bool(d.get("on"))),
                               "src": tk.StringVar(value=src),
-                              "gain": tk.IntVar(value=max(0, min(200, gain)))})
+                              "gain": tk.IntVar(value=max(0, min(200, gain))),
+                              "delay": tk.IntVar(value=max(0, min(5000, mdelay)))})
 
         self.report_callback_exception = self._callback_error
         self._build_ui()
@@ -1864,6 +1869,7 @@ class App(tk.Tk):
         mf.grid(row=1, column=0, sticky="ew", **pad)
         mf.columnconfigure(1, weight=1)
         self.xmic_chk, self.xmic_cb, self.xmic_sc, self.xmic_lbl = [], [], [], []
+        self.xmic_dl = []
         for i, row in enumerate(self.xmic):
             chk = ttk.Checkbutton(mf, text=f"Microphone {i + 2}", variable=row["on"])
             chk.grid(row=2 * i, column=0, sticky="w", **pad)
@@ -1878,6 +1884,12 @@ class App(tk.Tk):
             lbl.grid(row=2 * i + 1, column=2, padx=8, pady=(0, 4))
             sc.set(row["gain"].get())
             lbl.config(text=f"{row['gain'].get()}%")
+            dl = ttk.Frame(mf)
+            dl.grid(row=2 * i + 1, column=3, padx=(0, 8), pady=(0, 4))
+            ttk.Label(dl, text="Delay (ms)").pack(side="left", padx=(0, 6))
+            spm = ttk.Spinbox(dl, from_=0, to=5000, increment=50, width=6, textvariable=row["delay"])
+            spm.pack(side="left")
+            self.xmic_dl.append(spm)
             self.xmic_chk.append(chk)
             self.xmic_cb.append(cb)
             self.xmic_sc.append(sc)
@@ -2091,6 +2103,18 @@ class App(tk.Tk):
                 gain = 1.0
             label = row["src"].get()
             out.append((self.mic_map.get(label, label), gain))
+        return out
+
+    def extra_mic_delays(self):
+        """Seconds each enabled additional microphone is held back (same order as extra_mics)."""
+        out = []
+        for row in self.xmic:
+            if not row["on"].get():
+                continue
+            try:
+                out.append(max(0, min(5000, int(row["delay"].get()))) / 1000.0)
+            except (tk.TclError, ValueError):
+                out.append(0.0)
         return out
 
     def _modes_for(self, path):
@@ -2367,14 +2391,16 @@ class App(tk.Tk):
             self.xmic_chk[i].state(["!disabled"] if not busy else ["disabled"])
             self.xmic_cb[i].state(["!disabled", "readonly"] if (on and not busy) else ["disabled"])
             self.xmic_sc[i].state(["!disabled"] if (on and not busy) else ["disabled"])
+            self.xmic_dl[i].state(["!disabled"] if (on and not busy) else ["disabled"])
         any_cam = any(r["on"].get() for r in self.xcam)
         lay = self.v["layout"].get()
         joined = any_cam and lay not in SPLIT_LAYOUTS
         self.cb_layout.state(["!disabled", "readonly"] if (any_cam and not busy) else ["disabled"])
         for i in range(4):
-            on = joined and not busy and (i == 0 or bool(self.xcam[i - 1]["on"].get()))
+            exists = i == 0 or bool(self.xcam[i - 1]["on"].get())
+            on = joined and not busy and exists
             self.cb_boxstyle[i].state(["!disabled", "readonly"] if on else ["disabled"])
-            self.sp_vdelay[i].state(["!disabled"] if on else ["disabled"])
+            self.sp_vdelay[i].state(["!disabled"] if (exists and not busy) else ["disabled"])
             self.btn_boxcolor[i].state(["!disabled"] if on else ["disabled"])
         for i, row in enumerate(self.xcam):
             on = bool(row["on"].get()) and not busy
@@ -2484,7 +2510,12 @@ class App(tk.Tk):
                     g = int(r["gain"].get())
                 except (tk.TclError, ValueError):
                     g = 100
-                xm.append({"on": bool(r["on"].get()), "src": r["src"].get(), "gain": g})
+                try:
+                    dl = int(r["delay"].get())
+                except (tk.TclError, ValueError):
+                    dl = 0
+                xm.append({"on": bool(r["on"].get()), "src": r["src"].get(), "gain": g,
+                           "delay": dl})
             data["xmics"] = json.dumps(xm)
             with open(CONFIG_FILE, "w") as f:
                 json.dump(data, f, indent=2)
@@ -3854,14 +3885,16 @@ class App(tk.Tk):
             asrc.append((self.mic_source(), g_mic))
         if v["monitor"]:
             asrc.append((default_monitor(), g_mon))
+        adel = [0.0] * len(asrc)  # each microphone's own Delay box (the extra ones)
         asrc += self.extra_mics()
+        adel += self.extra_mic_delays()
         any_audio = bool(asrc)
         ts_opts = ["-ts", "mono2abs"] if (any_audio and v["auto_sync"]) else []
 
         # ---- video inputs: the main one, then the additional cameras. Each source can also be
         # held back (Delay), e.g. the camera, to line it up with a screen share that arrives late.
         def offs(k):
-            extra = self._vdelay(ids[k]) if n_inputs > 1 else 0.0
+            extra = self._vdelay(ids[k])
             base_off = -delay if delay < 0 else 0.0
             tot = base_off + extra
             return ["-itsoffset", f"{tot:.3f}"] if tot > 0 else []
@@ -3889,8 +3922,10 @@ class App(tk.Tk):
                      "-i", path])
         # ---- audio inputs
         base = n
-        for src, _g in asrc:
-            cmd += ["-thread_queue_size", "1024"] + a_off + ["-f", "pulse", "-i", src]
+        for (src, _g), d in zip(asrc, adel):
+            tot = max(0.0, delay) + d  # the audio delay (positive) + this microphone's Delay
+            cmd += (["-thread_queue_size", "1024"] + (["-itsoffset", f"{tot:.3f}"] if tot > 0 else [])
+                    + ["-f", "pulse", "-i", src])
 
         # ---- filter graph
         zoom_vf = self._primary_vf(v, kind)
@@ -3990,7 +4025,8 @@ class App(tk.Tk):
             cmd += ["-vaapi_device", v["vaapi_device"]]
         # manual audio/video offset: positive delays the audio, negative delays the video
         delay = max(-5000, min(5000, int(v["audio_delay"]))) / 1000.0
-        v_off = ["-itsoffset", f"{-delay:.3f}"] if delay < 0 else []
+        v_hold = max(0.0, -delay) + self._vdelay(0)  # the audio delay (negative) + the Delay box
+        v_off = ["-itsoffset", f"{v_hold:.3f}"] if v_hold > 0 else []
         a_off = ["-itsoffset", f"{delay:.3f}"] if delay > 0 else []
         # absolute camera timestamps make the camera's start time comparable with the audio's
         mic, mon = bool(v["audio"]), bool(v["monitor"])  # independent: none, either, or both
