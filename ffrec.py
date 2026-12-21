@@ -57,6 +57,9 @@ DEFAULTS = {
     "zoom_mode": ZOOM_CAMERA,   # falls back to digital when the camera has no zoom control
     "zoom_digital": 1.0,
     "zoom_hw": -1,
+    "monitor": False,   # also record the system sound
+    "mic_gain": 100,    # percent
+    "mon_gain": 100,    # percent
 }
 
 
@@ -168,6 +171,36 @@ def _pactl_sources():
         if m and desc is None:
             desc = m.group(1).strip()
     return found
+
+
+def default_monitor():
+    """PulseAudio/PipeWire source that carries the system sound: the monitor of whatever
+    output (speakers, headset...) is the default one right now."""
+    env = {**os.environ, "LC_ALL": "C"}
+    try:
+        out = subprocess.run(["pactl", "get-default-sink"], capture_output=True, text=True,
+                             timeout=3, env=env).stdout.strip()
+        if out:
+            return out + ".monitor"
+    except Exception:
+        pass
+    try:
+        out = subprocess.run(["pactl", "info"], capture_output=True, text=True,
+                             timeout=3, env=env).stdout
+        m = re.search(r"Default Sink:\s*(\S+)", out)
+        if m:
+            return m.group(1) + ".monitor"
+    except Exception:
+        pass
+    return "@DEFAULT_MONITOR@"
+
+
+def shorten(text, n=70):
+    """Shorten a long file name in the middle, keeping the start and the extension."""
+    if len(text) <= n:
+        return text
+    head = n // 2 - 1
+    return text[:head] + "…" + text[-(n - head - 1):]
 
 
 def list_microphones():
@@ -377,7 +410,7 @@ def explain_error(text, hw):
     return "ffmpeg failed:\n" + "\n".join(tail) if tail else "ffmpeg failed (no details)."
 
 
-def analyze_test(rc, text, res, want_fps, with_audio, hw):
+def analyze_test(rc, text, res, want_fps, with_audio, hw, monitor=False):
     """Turn the output of the test run into (level, message); level is ok, warn or error."""
     if rc != 0:
         return "error", "✖ " + explain_error(text, hw)
@@ -430,10 +463,11 @@ def analyze_test(rc, text, res, want_fps, with_audio, hw):
         else:
             peak = float(m.group(1))
             if peak < -55:
-                warn(f"The microphone looks silent (peak {peak:.0f} dB). Check the Source, "
+                what = "The audio (microphone and system sound)" if monitor else "The microphone"
+                warn(f"{what} looks silent (peak {peak:.0f} dB). Check the microphone choice, "
                      "the mute switch, and speak during the test.")
             else:
-                extra.append(f"Microphone OK (peak {peak:.0f} dB)")
+                extra.append(f"{'Audio' if monitor else 'Microphone'} OK (peak {peak:.0f} dB)")
 
     head = "✔ Camera works" if level == "ok" else "⚠ Camera works, with warnings"
     stat = f"Received {got:.1f} fps"
@@ -448,6 +482,7 @@ FIELD = "#ffffff"
 BORDER = "#d5d9e0"
 TEXT = "#1f2328"
 MUTED = "#6b7280"
+STATUSBAR = "#e9ebef"
 BTN = "#e6e8ec"
 BTN_HOVER = "#d9dce2"
 BTN_PRESSED = "#cbd0d8"
@@ -478,6 +513,9 @@ def apply_flat_theme(root):
     style.configure(".", background=BG, foreground=TEXT, bordercolor=BORDER,
                     lightcolor=BORDER, darkcolor=BORDER, focuscolor=BG, troughcolor=BG)
     style.configure("TLabel", background=BG, foreground=TEXT)
+    style.configure("Status.TFrame", background=STATUSBAR)
+    style.configure("Status.TLabel", background=STATUSBAR, foreground=TEXT)
+    style.configure("StatusMuted.TLabel", background=STATUSBAR, foreground=MUTED)
 
     # Group boxes: thin 1px outline instead of the grooved/raised frame
     style.configure("TLabelframe", background=BG, borderwidth=1, relief="solid",
@@ -573,6 +611,7 @@ class App(tk.Tk):
         self._restart_after = None
         self._guard_running = False
         self._busy_since = None
+        self._last_zoom_apply = 0.0
         # live preview / camera test state
         self.frame_reader = None
         self._photo = None
@@ -618,6 +657,9 @@ class App(tk.Tk):
             "zoom_mode": tk.StringVar(value=cfg["zoom_mode"]),
             "zoom_digital": tk.DoubleVar(value=cfg["zoom_digital"]),
             "zoom_hw": tk.IntVar(value=cfg["zoom_hw"]),
+            "monitor": tk.BooleanVar(value=cfg["monitor"]),
+            "mic_gain": tk.IntVar(value=cfg["mic_gain"]),
+            "mon_gain": tk.IntVar(value=cfg["mon_gain"]),
         }
         self._zoom_pref = cfg["zoom_mode"]  # the zoom type the user wants, when the camera allows it
 
@@ -700,10 +742,29 @@ class App(tk.Tk):
         self.ent_asrc.grid(row=1, column=1, sticky="ew", **pad)
         ttk.Button(af, text="Rescan", command=lambda: self._refresh_mics(log=True)).grid(
             row=1, column=2, **pad)
-        ttk.Label(af, text="Quality (AAC bitrate)").grid(row=2, column=0, sticky="w", **pad)
+        ttk.Label(af, text="Microphone volume").grid(row=2, column=0, sticky="w", **pad)
+        self.sc_mic = ttk.Scale(af, from_=0, to=200, orient="horizontal",
+                                command=lambda val: self._on_gain("mic_gain", self.lbl_mic_gain, val))
+        self.sc_mic.grid(row=2, column=1, sticky="ew", **pad)
+        self.lbl_mic_gain = ttk.Label(af, text="100%", width=6, anchor="e")
+        self.lbl_mic_gain.grid(row=2, column=2, **pad)
+
+        self.chk_mon = ttk.Checkbutton(af, text="Also record system sound (monitor)",
+                                       variable=self.v["monitor"])
+        self.chk_mon.grid(row=3, column=0, columnspan=3, sticky="w", **pad)
+        ttk.Label(af, text="System sound volume").grid(row=4, column=0, sticky="w", **pad)
+        self.sc_mon = ttk.Scale(af, from_=0, to=200, orient="horizontal",
+                                command=lambda val: self._on_gain("mon_gain", self.lbl_mon_gain, val))
+        self.sc_mon.grid(row=4, column=1, sticky="ew", **pad)
+        self.lbl_mon_gain = ttk.Label(af, text="100%", width=6, anchor="e")
+        self.lbl_mon_gain.grid(row=4, column=2, **pad)
+        self.sc_mic.set(self.v["mic_gain"].get())
+        self.sc_mon.set(self.v["mon_gain"].get())
+
+        ttk.Label(af, text="Quality (AAC bitrate)").grid(row=5, column=0, sticky="w", **pad)
         self.cb_ab = ttk.Combobox(af, textvariable=self.v["abitrate"],
                                   values=AUDIO_BITRATES, width=8, state="readonly")
-        self.cb_ab.grid(row=2, column=1, sticky="w", **pad)
+        self.cb_ab.grid(row=5, column=1, sticky="w", **pad)
 
         # Output
         of = ttk.LabelFrame(root, text="Output")
@@ -753,8 +814,6 @@ class App(tk.Tk):
                                  activebackground="#3584e4", activeforeground="#ffffff")
         self.open_menu.add_command(label="Open video", command=self.open_video)
         self.open_menu.add_command(label="Open video folder", command=self.open_folder)
-        self.lbl_status = ttk.Label(cf, text="Idle")
-        self.lbl_status.pack(side="left", padx=12)
 
         # Right column: live preview, camera test and log
         rc = ttk.Frame(root)
@@ -813,6 +872,16 @@ class App(tk.Tk):
 
         self.locked_widgets = [self.cb_device, self.cb_res, self.cb_fps]
 
+        # Status bar along the bottom of the window: metrics on the left, saved file on the right
+        self.columnconfigure(0, weight=1)
+        ttk.Separator(self, orient="horizontal").grid(row=1, column=0, sticky="ew")
+        bar = ttk.Frame(self, style="Status.TFrame", padding=(14, 7))
+        bar.grid(row=2, column=0, sticky="ew")
+        self.lbl_status = ttk.Label(bar, text="Idle", style="Status.TLabel")
+        self.lbl_status.pack(side="left")
+        self.lbl_saved = ttk.Label(bar, text="", style="StatusMuted.TLabel")
+        self.lbl_saved.pack(side="right")
+
     # ------------------------------------------------------------ helpers
     def _browse(self):
         d = filedialog.askdirectory(initialdir=self.v["folder"].get())
@@ -848,6 +917,12 @@ class App(tk.Tk):
         audio = self.v["audio"].get()
         self.ent_asrc.state(["!disabled"] if audio else ["disabled"])
         self.cb_ab.state(["!disabled"] if audio else ["disabled"])
+        busy = bool(self.proc or self.test_proc)  # the audio mix is fixed once ffmpeg starts
+        free = audio and not busy
+        self.sc_mic.state(["!disabled"] if free else ["disabled"])
+        self.chk_mon.state(["!disabled"] if free else ["disabled"])
+        mon_on = free and bool(self.v["monitor"].get())
+        self.sc_mon.state(["!disabled"] if mon_on else ["disabled"])
         name = render_name(self.v["template"].get(), self.v["res"].get(),
                            self.v["fps"].get())
         self.lbl_preview.config(text=f"→ {name}.{self.v['container'].get()}")
@@ -898,6 +973,13 @@ class App(tk.Tk):
         self._log("Cameras: " + ", ".join(self.cam_labels))
         self._refresh_mics(log=True)
         self._on_camera_change()
+
+    def _on_gain(self, key, label, value):
+        """Volume slider moved: snap to steps of 5 %, store, and show it."""
+        pct = int(round(float(value) / 5.0) * 5)
+        if self.v[key].get() != pct:
+            self.v[key].set(pct)
+        label.config(text=f"{pct}%")
 
     def _refresh_mics(self, log=False):
         """Re-read the microphone list. Also runs every time the dropdown is opened, so a
@@ -986,6 +1068,8 @@ class App(tk.Tk):
                     "starts. It is heavy at 4K, so check the speed with 'Test camera'."
                     + ("" if self.hw_zoom else " (This camera has no zoom control of its own.)"))
         self.lbl_zoom_hint.config(text=hint)
+        self._refresh_state()  # runs at the same moments (start/stop/test), so the audio
+                               # controls lock and unlock together with the zoom
 
     def _on_zoom(self, value):
         if self._zoom_busy:
@@ -1053,35 +1137,41 @@ class App(tk.Tk):
         self._apply_hw_zoom()
 
     def _zoom_guard(self):
-        """While the camera is in use, keep its hardware zoom at the requested value: read it
-        back and set it again whenever the camera has reset it (checked often at first, because
-        the reset happens when the stream starts, after ffmpeg has opened the camera)."""
+        """While the camera is in use, keep sending it the requested hardware zoom.
+
+        Many cameras reset their zoom when a stream starts, after ffmpeg has opened the camera.
+        The value can NOT be read back to check for that: the Linux UVC driver keeps a cached
+        copy of every control and keeps reporting the value we set even after the camera has
+        reset itself. So the zoom is simply sent again and again: every half second while the
+        camera is starting up (the first 12 s), then every 3 s. Sending the same value twice
+        changes nothing, so this is harmless once the zoom has taken effect."""
         busy = bool(self.proc or self.preview_proc or self.test_proc)
         now = time.time()
         if not busy:
             self._busy_since = None
+            self._last_zoom_apply = 0.0
         elif self._busy_since is None:
             self._busy_since = now
         if busy and self._hw_mode() and not self._guard_running:
-            try:
-                want = int(self.v["zoom_hw"].get())
-            except (tk.TclError, ValueError):
-                want = None
-            if want is not None:
-                self._guard_running = True
-                threading.Thread(target=self._guard_worker, args=(self.cam_path(), want),
-                                 daemon=True).start()
-        fast = busy and self._busy_since is not None and now - self._busy_since < 15
-        self.after(250 if fast else 1000, self._zoom_guard)
+            interval = 0.5 if now - self._busy_since < 12 else 3.0
+            if now - self._last_zoom_apply >= interval:
+                try:
+                    want = int(self.v["zoom_hw"].get())
+                except (tk.TclError, ValueError):
+                    want = None
+                if want is not None:
+                    if self._last_zoom_apply == 0.0:
+                        self._log(f"Camera zoom {want}: re-applied while the camera is in use")
+                    self._last_zoom_apply = now
+                    self._guard_running = True
+                    threading.Thread(target=self._guard_worker, args=(self.cam_path(), want),
+                                     daemon=True).start()
+        self.after(200, self._zoom_guard)
 
     def _guard_worker(self, dev, want):
         try:
-            out = subprocess.run(["v4l2-ctl", "-d", dev, "--get-ctrl", "zoom_absolute"],
-                                 capture_output=True, text=True, timeout=3).stdout
-            m = re.search(r"zoom_absolute:\s*(-?\d+)", out)
-            if not m or int(m.group(1)) != want:
-                subprocess.run(["v4l2-ctl", "-d", dev, "-c", f"zoom_absolute={want}"],
-                               capture_output=True, timeout=3)
+            subprocess.run(["v4l2-ctl", "-d", dev, "-c", f"zoom_absolute={want}"],
+                           capture_output=True, timeout=3)
         except Exception:
             pass
         finally:
@@ -1225,7 +1315,8 @@ class App(tk.Tk):
         except ValueError:
             want = 30
         level, msg = analyze_test(rc, text, self.v["res"].get(), want,
-                                  bool(self.v["audio"].get()), bool(self.v["hw"].get()))
+                                  bool(self.v["audio"].get()), bool(self.v["hw"].get()),
+                                  monitor=bool(self.v["audio"].get() and self.v["monitor"].get()))
         self._set_result(level, msg)
         self._log("Camera test: " + msg.replace("\n", " | "))
         if level == "error":
@@ -1275,10 +1366,24 @@ class App(tk.Tk):
         cmd += ["-thread_queue_size", "1024", "-f", "v4l2", "-input_format", "mjpeg",
                 "-video_size", v["res"], "-framerate", str(v["fps"]),
                 "-i", self.cam_path()]
+        mix = bool(v["audio"] and v["monitor"])
         if v["audio"]:
-            af = "aresample=async=1:first_pts=0" + (",volumedetect" if test else "")
-            cmd += ["-thread_queue_size", "1024", "-f", "pulse", "-i", self.mic_source(),
-                    "-af", af]
+            cmd += ["-thread_queue_size", "1024", "-f", "pulse", "-i", self.mic_source()]
+            if mix:  # the system sound: the monitor of the default output
+                cmd += ["-thread_queue_size", "1024", "-f", "pulse", "-i", default_monitor()]
+            g_mic = max(0, min(200, int(v["mic_gain"]))) / 100
+            g_mon = max(0, min(200, int(v["mon_gain"]))) / 100
+            tail = "aresample=async=1:first_pts=0"
+            if not mix:
+                chain = ([f"volume={g_mic:.2f}"] if abs(g_mic - 1) > 0.001 else []) + [tail]
+                cmd += ["-af", ",".join(chain + (["volumedetect"] if test else []))]
+            else:
+                fc = (f"[1:a]volume={g_mic:.2f},{tail}[mic];"
+                      f"[2:a]volume={g_mon:.2f},{tail}[sys];"
+                      "[mic][sys]amix=inputs=2:duration=longest:normalize=0,"
+                      "alimiter=limit=0.95:level=disabled"
+                      + (",volumedetect" if test else "") + "[aout]")
+                cmd += ["-filter_complex", fc, "-map", "0:v:0", "-map", "[aout]"]
         # digital zoom: crop the centre, then scale back to the chosen size (none at 1.0x)
         wh = res_wh(v["res"])
         crop = zoom_crop(self.digital_zoom()) if wh else ""
@@ -1307,6 +1412,8 @@ class App(tk.Tk):
             pw, ph = preview_size(v["res"])
             pz = zoom_crop(self.digital_zoom())
             vf = f"fps={PREVIEW_FPS}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
+            if mix:
+                cmd += ["-map", "0:v:0"]
             cmd += ["-an", "-vf", vf, "-pix_fmt", "rgb24"]
             if test:
                 cmd += ["-t", str(TEST_SECONDS)]
@@ -1375,6 +1482,7 @@ class App(tk.Tk):
             self._show_placeholder("Starting camera…")
 
         self.stopping = False
+        self.lbl_saved.config(text="")
         self.start_time = time.time()
         threading.Thread(target=self._reader, args=(self.proc,), daemon=True).start()
         self.btn_start.config(state="disabled")
@@ -1505,7 +1613,8 @@ class App(tk.Tk):
         if ok:
             self.last_saved = self.out_path
             self._set_open_enabled(True)
-            self.lbl_status.config(text=f"Saved: {os.path.basename(self.out_path)}")
+            self.lbl_status.config(text="Idle")
+            self.lbl_saved.config(text="Saved: " + shorten(os.path.basename(self.out_path)))
             self._log(f"Finished ({elapsed:.0f}s). Saved to {self.out_path}")
         else:
             self.lbl_status.config(text="Failed — see log")
