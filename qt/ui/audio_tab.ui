@@ -1,0 +1,284 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>AudioTab</class>
+ <widget class="QWidget" name="AudioTab">
+  <layout class="QVBoxLayout" name="layout_root">
+   <item>
+    <layout class="QHBoxLayout" name="row_top">
+     <item>
+      <spacer name="spacer_top"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="btn_rescan">
+       <property name="text"><string>Rescan microphones</string></property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QGroupBox" name="grp_audio">
+     <property name="title"><string>Audio</string></property>
+     <layout class="QGridLayout" name="gridLayout_audio">
+      <property name="columnStretch"><string>0,1,0,0</string></property>
+      <item row="0" column="0">
+       <widget class="QLabel" name="label_mon_gain">
+        <property name="text"><string>System sound volume</string></property>
+       </widget>
+      </item>
+      <item row="0" column="1">
+       <widget class="QSlider" name="cfg_mon_gain">
+        <property name="minimum"><number>0</number></property>
+        <property name="maximum"><number>200</number></property>
+        <property name="singleStep"><number>5</number></property>
+        <property name="pageStep"><number>5</number></property>
+        <property name="value"><number>100</number></property>
+        <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       </widget>
+      </item>
+      <item row="0" column="2">
+       <widget class="QLabel" name="val_mon_gain">
+        <property name="text"><string>100%</string></property>
+       </widget>
+      </item>
+      <item row="1" column="0">
+       <widget class="QLabel" name="label_codec">
+        <property name="text"><string>Sound codec / bitrate</string></property>
+       </widget>
+      </item>
+      <item row="1" column="1" colspan="3">
+       <layout class="QHBoxLayout" name="row_codec">
+        <item>
+         <widget class="QComboBox" name="cfg_acodec">
+          <property name="editable"><bool>false</bool></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QComboBox" name="cfg_abitrate">
+          <property name="editable"><bool>false</bool></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QLabel" name="label_audio_delay">
+          <property name="text"><string>Audio delay (ms)</string></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QSpinBox" name="cfg_audio_delay">
+          <property name="minimum"><number>-2000</number></property>
+          <property name="maximum"><number>2000</number></property>
+          <property name="singleStep"><number>10</number></property>
+         </widget>
+        </item>
+        <item>
+         <spacer name="spacer_codec"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+        </item>
+       </layout>
+      </item>
+      <item row="2" column="0" colspan="4">
+       <widget class="QCheckBox" name="cfg_auto_sync">
+        <property name="text"><string>Auto-correct audio/video sync after recording</string></property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QGroupBox" name="grp_mics">
+     <property name="title"><string>Microphones (mixed together)</string></property>
+     <layout class="QGridLayout" name="gridLayout_mics">
+      <property name="columnStretch"><string>0,1,0,0</string></property>
+      <item row="0" column="0">
+       <widget class="QCheckBox" name="cfg_audio">
+        <property name="text"><string>Microphone 1</string></property>
+       </widget>
+      </item>
+      <item row="0" column="1" colspan="3">
+       <widget class="QComboBox" name="cfg_asource">
+        <property name="editable"><bool>false</bool></property>
+       </widget>
+      </item>
+      <item row="1" column="0">
+       <widget class="QLabel" name="label_vol_1">
+        <property name="text"><string>Volume</string></property>
+       </widget>
+      </item>
+      <item row="1" column="1">
+       <widget class="QSlider" name="cfg_mic_gain">
+        <property name="minimum"><number>0</number></property>
+        <property name="maximum"><number>200</number></property>
+        <property name="singleStep"><number>5</number></property>
+        <property name="pageStep"><number>5</number></property>
+        <property name="value"><number>100</number></property>
+        <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       </widget>
+      </item>
+      <item row="1" column="2">
+       <widget class="QLabel" name="val_mic_gain">
+        <property name="text"><string>100%</string></property>
+       </widget>
+      </item>
+      <item row="1" column="3">
+       <layout class="QHBoxLayout" name="row_delay_1">
+        <item>
+         <widget class="QLabel" name="label_delay_1">
+          <property name="text"><string>Delay (ms)</string></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QSpinBox" name="cfg_mic_delay">
+          <property name="minimum"><number>0</number></property>
+          <property name="maximum"><number>5000</number></property>
+          <property name="singleStep"><number>50</number></property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+      <item row="2" column="0">
+       <widget class="QCheckBox" name="cfg_mic2_on">
+        <property name="text"><string>Microphone 2</string></property>
+       </widget>
+      </item>
+      <item row="2" column="1" colspan="3">
+       <widget class="QComboBox" name="cfg_mic2_src">
+        <property name="editable"><bool>false</bool></property>
+       </widget>
+      </item>
+      <item row="3" column="0">
+       <widget class="QLabel" name="label_vol_2">
+        <property name="text"><string>Volume</string></property>
+       </widget>
+      </item>
+      <item row="3" column="1">
+       <widget class="QSlider" name="cfg_mic2_gain">
+        <property name="minimum"><number>0</number></property>
+        <property name="maximum"><number>200</number></property>
+        <property name="singleStep"><number>5</number></property>
+        <property name="pageStep"><number>5</number></property>
+        <property name="value"><number>100</number></property>
+        <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       </widget>
+      </item>
+      <item row="3" column="2">
+       <widget class="QLabel" name="val_mic2_gain">
+        <property name="text"><string>100%</string></property>
+       </widget>
+      </item>
+      <item row="3" column="3">
+       <layout class="QHBoxLayout" name="row_delay_2">
+        <item>
+         <widget class="QLabel" name="label_delay_2">
+          <property name="text"><string>Delay (ms)</string></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QSpinBox" name="cfg_mic2_delay">
+          <property name="minimum"><number>0</number></property>
+          <property name="maximum"><number>5000</number></property>
+          <property name="singleStep"><number>50</number></property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+      <item row="4" column="0">
+       <widget class="QCheckBox" name="cfg_mic3_on">
+        <property name="text"><string>Microphone 3</string></property>
+       </widget>
+      </item>
+      <item row="4" column="1" colspan="3">
+       <widget class="QComboBox" name="cfg_mic3_src">
+        <property name="editable"><bool>false</bool></property>
+       </widget>
+      </item>
+      <item row="5" column="0">
+       <widget class="QLabel" name="label_vol_3">
+        <property name="text"><string>Volume</string></property>
+       </widget>
+      </item>
+      <item row="5" column="1">
+       <widget class="QSlider" name="cfg_mic3_gain">
+        <property name="minimum"><number>0</number></property>
+        <property name="maximum"><number>200</number></property>
+        <property name="singleStep"><number>5</number></property>
+        <property name="pageStep"><number>5</number></property>
+        <property name="value"><number>100</number></property>
+        <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       </widget>
+      </item>
+      <item row="5" column="2">
+       <widget class="QLabel" name="val_mic3_gain">
+        <property name="text"><string>100%</string></property>
+       </widget>
+      </item>
+      <item row="5" column="3">
+       <layout class="QHBoxLayout" name="row_delay_3">
+        <item>
+         <widget class="QLabel" name="label_delay_3">
+          <property name="text"><string>Delay (ms)</string></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QSpinBox" name="cfg_mic3_delay">
+          <property name="minimum"><number>0</number></property>
+          <property name="maximum"><number>5000</number></property>
+          <property name="singleStep"><number>50</number></property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+      <item row="6" column="0">
+       <widget class="QCheckBox" name="cfg_mic4_on">
+        <property name="text"><string>Microphone 4</string></property>
+       </widget>
+      </item>
+      <item row="6" column="1" colspan="3">
+       <widget class="QComboBox" name="cfg_mic4_src">
+        <property name="editable"><bool>false</bool></property>
+       </widget>
+      </item>
+      <item row="7" column="0">
+       <widget class="QLabel" name="label_vol_4">
+        <property name="text"><string>Volume</string></property>
+       </widget>
+      </item>
+      <item row="7" column="1">
+       <widget class="QSlider" name="cfg_mic4_gain">
+        <property name="minimum"><number>0</number></property>
+        <property name="maximum"><number>200</number></property>
+        <property name="singleStep"><number>5</number></property>
+        <property name="pageStep"><number>5</number></property>
+        <property name="value"><number>100</number></property>
+        <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       </widget>
+      </item>
+      <item row="7" column="2">
+       <widget class="QLabel" name="val_mic4_gain">
+        <property name="text"><string>100%</string></property>
+       </widget>
+      </item>
+      <item row="7" column="3">
+       <layout class="QHBoxLayout" name="row_delay_4">
+        <item>
+         <widget class="QLabel" name="label_delay_4">
+          <property name="text"><string>Delay (ms)</string></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QSpinBox" name="cfg_mic4_delay">
+          <property name="minimum"><number>0</number></property>
+          <property name="maximum"><number>5000</number></property>
+          <property name="singleStep"><number>50</number></property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <spacer name="spacer_bottom"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>40</height></size></property></spacer>
+   </item>
+  </layout>
+ </widget>
+  <resources/>
+  <connections/>
+</ui>

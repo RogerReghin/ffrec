@@ -13,7 +13,11 @@ Designer without touching this code. A few naming rules connect the file to ffre
                   lbl_vcam. Any of them (or any other widget) can be deleted in Designer.
   lst_presets     the list of presets (Presets tab; a QListWidget the code cannot work without).
 
-Tabs: ui/output_tab.ui (Output) and ui/presets_tab.ui (Presets).
+  cfg_mic<N>_on|src|gain|delay   (N = 2..4) fields of the extra microphones (kept by ffrec in "xmics").
+  val_<setting>   label that shows a slider's value (as a percentage).
+  txt_log         the log (a QPlainTextEdit; Log tab, required).
+
+Tabs: ui/audio_tab.ui, ui/output_tab.ui, ui/log_tab.ui and ui/presets_tab.ui.
 
 The logic is the real ffrec.py (file names, output plan, muxer checks, presets): this file only
 draws and connects. When the .ui file is saved in Designer the window rebuilds itself and keeps the
@@ -23,23 +27,26 @@ import argparse
 import importlib.util
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QFile, QFileSystemWatcher, QObject, QTimer, Qt
+from PySide6.QtCore import QEvent, QFile, QFileSystemWatcher, QObject, QTimer, Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication, QCheckBox, QComboBox,
                                QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-                               QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton,
-                               QSpinBox, QTabWidget, QVBoxLayout, QWidget)
+                               QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit,
+                               QPushButton, QSlider, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 DEFAULT_UI_DIR = HERE / "ui"
 DEFAULT_UI = DEFAULT_UI_DIR / "output_tab.ui"
 PRESETS_UI = DEFAULT_UI_DIR / "presets_tab.ui"
+AUDIO_UI = DEFAULT_UI_DIR / "audio_tab.ui"
+LOG_UI = DEFAULT_UI_DIR / "log_tab.ui"
 
 
 def load_core(path=None):
@@ -63,7 +70,7 @@ def use_presets_file(core, path):
 def widget_get(w):
     if isinstance(w, QCheckBox):
         return w.isChecked()
-    if isinstance(w, QSpinBox):
+    if isinstance(w, (QSpinBox, QSlider)):
         return w.value()
     if isinstance(w, QLineEdit):
         return w.text()
@@ -77,7 +84,7 @@ def widget_set(w, value):
     try:
         if isinstance(w, QCheckBox):
             w.setChecked(bool(value))
-        elif isinstance(w, QSpinBox):
+        elif isinstance(w, (QSpinBox, QSlider)):
             try:
                 w.setValue(int(value))
             except (TypeError, ValueError):
@@ -98,7 +105,7 @@ def widget_set(w, value):
 def widget_signal(w):
     if isinstance(w, QCheckBox):
         return w.toggled
-    if isinstance(w, QSpinBox):
+    if isinstance(w, (QSpinBox, QSlider)):
         return w.valueChanged
     if isinstance(w, QLineEdit):
         return w.textChanged
@@ -107,7 +114,9 @@ def widget_signal(w):
     raise TypeError(type(w).__name__)
 
 
-BINDABLE = (QCheckBox, QSpinBox, QLineEdit, QComboBox)
+BINDABLE = (QCheckBox, QSpinBox, QSlider, QLineEdit, QComboBox)
+MIC_FIELD = re.compile(r"^cfg_mic([2-4])_(on|src|gain|delay)$")   # fields of the extra microphones
+MIC_DEFAULT = {"on": False, "src": "", "gain": 100, "delay": 0}
 
 
 class UiPage(QObject):
@@ -165,54 +174,134 @@ class UiPage(QObject):
                         sig.connect(lambda _checked=False, h=handler: h())
 
 
-class OutputPage(UiPage):
-    """The Output tab: filled from `cfg` (a dict of ffrec settings) and kept in step with it."""
+class SettingsPage(UiPage):
+    """A tab that shows settings. `cfg` is the dict of settings shared by all the tabs of the window;
+    widgets named cfg_<setting> read from it and write to it. The extra microphones 2 to 4 (kept by
+    ffrec as one JSON list, "xmics") are cfg_mic<N>_on / _src / _gain / _delay. A slider's value is
+    shown in the label val_<setting> (as a percentage)."""
 
-    def __init__(self, core, cfg, preset, ui_path=DEFAULT_UI, parent=None):
+    def __init__(self, core, cfg, preset, ui_path, parent=None):
         super().__init__(core, ui_path, parent)
         self.cfg, self.preset = cfg, preset
-        self.vcam_map = {}
-        self.bound = {}              # setting -> widget
+        self.bound = {}              # setting (or micN_field) -> widget
         self._bind()
-        self._fill_choices()
-        self.rescan_vcams()
-        self.refresh()
+        self._fill()
 
     def _bind(self):
         for name, wd in sorted(self.w.items()):
-            if name.startswith("cfg_"):
-                key = name[4:]
-                if key not in self.core.DEFAULTS:
-                    self.problems.append(f"{name}: ffrec has no setting called '{key}'")
-                elif not isinstance(wd, BINDABLE):
-                    self.problems.append(f"{name}: a {type(wd).__name__} cannot hold a setting "
-                                         "(use a line edit, check box, spin box or combo box)")
-                else:
-                    self.bound[key] = wd
+            if not name.startswith("cfg_"):
+                continue
+            key = name[4:]
+            if not (key in self.core.DEFAULTS or MIC_FIELD.match(name)):
+                self.problems.append(f"{name}: ffrec has no setting called '{key}'")
+            elif not isinstance(wd, BINDABLE):
+                self.problems.append(f"{name}: a {type(wd).__name__} cannot hold a setting (use a line "
+                                     "edit, check box, spin box, slider or combo box)")
+            else:
+                self.bound[key] = wd
         self.bind_actions()
 
-    def _fill_choices(self):
-        """Lists that come from ffrec, not from the .ui file; then values and change signals."""
-        sres = self.bound.get("stream_res")
-        if isinstance(sres, QComboBox) and sres.count() == 0:
-            sres.addItems(list(self.core.STREAM_RES))
-        for key, wd in self.bound.items():
-            widget_set(wd, self.cfg.get(key, self.core.DEFAULTS[key]))
-            widget_signal(wd).connect(lambda *_a, k=key: self._changed(k))
-        key = self.get("cfg_stream_key")
-        if key is not None:
-            key.setEchoMode(QLineEdit.Password)
+    # ---- the extra microphones live inside cfg["xmics"]
+    def _xmics(self):
+        try:
+            data = json.loads(self.cfg.get("xmics", "[]")) if isinstance(self.cfg.get("xmics"), str) \
+                else list(self.cfg.get("xmics") or [])
+        except ValueError:
+            data = []
+        data = [d if isinstance(d, dict) else {} for d in data if True][:3]
+        while len(data) < 3:
+            data.append({})
+        return [{**MIC_DEFAULT, "src": self.core.DEFAULT_MIC, **d} for d in data]
 
-    # ---- values
+    def get_setting(self, key):
+        m = re.match(r"^mic([2-4])_(\w+)$", key)
+        if m:
+            return self._xmics()[int(m.group(1)) - 2][m.group(2)]
+        return self.cfg.get(key, self.core.DEFAULTS[key])
+
+    def put_setting(self, key, value):
+        m = re.match(r"^mic([2-4])_(\w+)$", key)
+        if m:
+            xm = self._xmics()
+            xm[int(m.group(1)) - 2][m.group(2)] = value
+            self.cfg["xmics"] = json.dumps(xm)
+        else:
+            self.cfg[key] = value
+
+    # ---- widgets <-> cfg
+    def _fill(self):
+        """Values into the widgets, then connect the change signals."""
+        self.choices()
+        for key, wd in self.bound.items():
+            widget_set(wd, self.get_setting(key))
+            widget_signal(wd).connect(lambda *_a, k=key: self._changed(k))
+        self.after_fill()
+        self.refresh()
+
+    def choices(self):
+        """Lists that come from ffrec, not from the .ui file (before the values are set)."""
+
+    def after_fill(self):
+        """Things to do once the widgets hold their values."""
+
     def _changed(self, key):
-        self.cfg[key] = widget_get(self.bound[key])
+        wd = self.bound[key]
+        if isinstance(wd, QSlider):                  # steps of the slider's single step (5 %)
+            step = max(1, wd.singleStep())
+            snapped = int(round(wd.value() / step) * step)
+            if snapped != wd.value():
+                wd.blockSignals(True)
+                wd.setValue(snapped)
+                wd.blockSignals(False)
+        self.put_setting(key, widget_get(wd))
         self.refresh()
 
     def collect(self):
         """The settings as the widgets hold them now."""
         for key, wd in self.bound.items():
-            self.cfg[key] = widget_get(wd)
+            self.put_setting(key, widget_get(wd))
         return self.cfg
+
+    def changes(self):
+        """What this tab writes into a preset: {setting: value}."""
+        self.collect()
+        out = {k: self.cfg[k] for k in self.bound if k in self.core.DEFAULTS}
+        if any(k not in self.core.DEFAULTS for k in self.bound):
+            out["xmics"] = self.cfg["xmics"]
+        return out
+
+    def refresh(self):
+        for key, wd in self.bound.items():
+            if isinstance(wd, QSlider):
+                self.say("val_" + key, f"{wd.value()}%")
+
+    def save(self):
+        """Write the settings of this tab into the current preset of ffrec's presets file. Other
+        settings of the preset (and other presets) are left as they are."""
+        store = self.core.load_store()
+        preset = self.preset if self.preset in store["presets"] else store["current"]
+        store["presets"][preset].update(self.changes())
+        self.core.save_store(store)
+        return preset
+
+
+class OutputPage(SettingsPage):
+    """The Output tab."""
+
+    def __init__(self, core, cfg, preset, ui_path=DEFAULT_UI, parent=None):
+        self.vcam_map = {}
+        super().__init__(core, cfg, preset, ui_path, parent)
+
+    def choices(self):
+        sres = self.bound.get("stream_res")
+        if isinstance(sres, QComboBox) and sres.count() == 0:
+            sres.addItems(list(self.core.STREAM_RES))
+
+    def after_fill(self):
+        key = self.get("cfg_stream_key")
+        if key is not None:
+            key.setEchoMode(QLineEdit.Password)
+        self.rescan_vcams()
 
     def values(self):
         """The settings the way ffrec's own _values() makes them (what really gets encoded)."""
@@ -244,6 +333,7 @@ class OutputPage(UiPage):
         return Plan()._out_plan(v, False, False, make=False)
 
     def refresh(self):
+        super().refresh()
         core = self.core
         v = self.values()
         self.say("lbl_preview", f"→ {self.file_name()}.{v['container']}")
@@ -316,19 +406,128 @@ class OutputPage(UiPage):
         if key is not None:
             key.setEchoMode(QLineEdit.Normal if checked else QLineEdit.Password)
 
-    # ---- saving
-    def save(self):
-        """Write the settings of this tab into the current preset of ffrec's presets file. Other
-        settings of the preset (and other presets) are left as they are."""
-        core = self.core
-        store = core.load_store()
-        preset = self.preset if self.preset in store["presets"] else store["current"]
-        store["presets"][preset].update({k: v for k, v in self.collect().items() if k in self.bound})
-        core.save_store(store)
-        return preset
+
+# ---------------------------------------------------------------- the Audio tab
+class OpenFilter(QObject):
+    """Calls `fn` just before a combo box opens its list (click, F4 or Alt+Down)."""
+
+    def __init__(self, fn, parent=None):
+        super().__init__(parent)
+        self.fn = fn
+
+    def eventFilter(self, obj, ev):
+        t = ev.type()
+        if t == QEvent.MouseButtonPress or (t == QEvent.KeyPress and (
+                ev.key() == Qt.Key_F4 or (ev.key() == Qt.Key_Down and ev.modifiers() & Qt.AltModifier))):
+            self.fn()
+        return False
 
 
+class AudioPage(SettingsPage):
+    """The Audio tab: system sound volume, sound codec, delay, sync, and the microphones 1 to 4."""
+    MIC_COMBOS = ("asource", "mic2_src", "mic3_src", "mic4_src")
 
+    def __init__(self, core, cfg, preset, ui_path=AUDIO_UI, host=None, parent=None):
+        self.host = host
+        self.mic_map, self.mic_labels = {}, []
+        super().__init__(core, cfg, preset, ui_path, parent)
+
+    def choices(self):
+        for key, items in (("acodec", self.core.AUDIO_CODECS), ("abitrate", self.core.AUDIO_BITRATES)):
+            cb = self.bound.get(key)
+            if isinstance(cb, QComboBox) and cb.count() == 0:
+                cb.addItems(list(items))
+        self.load_mics()
+
+    def after_fill(self):
+        self.refresh_mics()                       # saved device names and paths become labels
+        self._filters = []
+        for key in self.MIC_COMBOS:               # the list is read again when it is opened
+            cb = self.bound.get(key)
+            if isinstance(cb, QComboBox):
+                f = OpenFilter(self.refresh_mics, cb)
+                cb.installEventFilter(f)
+                self._filters.append(f)
+
+    # ---- microphones
+    def load_mics(self):
+        self.mic_map = dict(self.core.sorted_devices(self.core.list_microphones()))
+        self.mic_labels = list(self.mic_map)
+        for key in self.MIC_COMBOS:
+            cb = self.bound.get(key)
+            if isinstance(cb, QComboBox):
+                cb.blockSignals(True)
+                cb.clear()
+                cb.addItems(self.mic_labels)
+                cb.blockSignals(False)
+
+    def refresh_mics(self, log=False):
+        """Read the microphone list again and keep every choice (a label, or an older device name)."""
+        self.load_mics()
+        for key in self.MIC_COMBOS:
+            cb = self.bound.get(key)
+            if isinstance(cb, QComboBox):
+                new = self.core.match_label(self.get_setting(key), self.mic_map, self.core.DEFAULT_MIC)
+                widget_set(cb, new)
+                self.put_setting(key, new)
+        if log and self.host is not None:
+            names = [m for m in self.mic_labels if m != self.core.DEFAULT_MIC]
+            self.host.log("Microphones: " + (", ".join(names) if names else
+                                              "none found besides the default"))
+
+    def on_rescan(self):
+        self.refresh_mics(log=True)
+
+    # ---- what is usable when
+    def enable(self, name, on):
+        wd = self.get(name)
+        if wd is not None:
+            wd.setEnabled(bool(on))
+
+    def refresh(self):
+        super().refresh()
+        mic, mon = bool(self.cfg.get("audio")), bool(self.cfg.get("monitor"))
+        for name, on in (("cfg_asource", mic), ("cfg_abitrate", mic or mon),
+                         ("cfg_mic_gain", mic), ("val_mic_gain", mic), ("cfg_mic_delay", mic),
+                         ("cfg_audio_delay", mic or mon), ("cfg_auto_sync", mic or mon)):
+            self.enable(name, on)
+        for n, row in zip((2, 3, 4), self._xmics()):
+            for f in ("src", "gain", "delay"):
+                self.enable(f"cfg_mic{n}_{f}", row["on"])
+            self.enable(f"val_mic{n}_gain", row["on"])
+
+
+# ---------------------------------------------------------------- the Log tab
+class LogPage(UiPage):
+    """The Log tab: the messages of the program, with Clear. The window keeps the lines, so they
+    survive a reload of the .ui file."""
+
+    def __init__(self, core, host, ui_path=LOG_UI, parent=None):
+        super().__init__(core, ui_path, parent)
+        self.host = host
+        self.txt = self.need("txt_log", QPlainTextEdit)
+        self.bind_actions()
+        if self.txt is not None:
+            self.txt.setReadOnly(True)
+            self.txt.setPlainText("\n".join(host.log_lines))
+            self.scroll_to_end()
+
+    def scroll_to_end(self):
+        if self.txt is not None:
+            bar = self.txt.verticalScrollBar()
+            bar.setValue(bar.maximum())
+
+    def append(self, line):
+        if self.txt is not None:
+            self.txt.appendPlainText(line)
+            self.scroll_to_end()
+
+    def clear(self):
+        if self.txt is not None:
+            self.txt.clear()
+
+    def on_clear(self):
+        self.host.clear_log()
 
 
 # ---------------------------------------------------------------- the Presets tab
@@ -529,7 +728,9 @@ class PresetsPage(UiPage):
 
 
 class Window(QMainWindow):
-    TABS = (("output", "Output", "output_tab.ui"), ("presets", "Presets", "presets_tab.ui"))
+    TABS = (("audio", "Audio", "audio_tab.ui"), ("output", "Output", "output_tab.ui"),
+            ("log", "Log", "log_tab.ui"), ("presets", "Presets", "presets_tab.ui"))
+    SETTINGS_TABS = ("audio", "output")      # the tabs that show settings of the preset
 
     def __init__(self, core, ui_dir=DEFAULT_UI_DIR, preset=None, watch=True):
         super().__init__()
@@ -538,6 +739,7 @@ class Window(QMainWindow):
         self.preset = preset if preset in store["presets"] else store["current"]
         self.cfg = self._cfg_of(store, self.preset)
         self.pages = {}
+        self.log_lines = []
         self.reloads = 0
         self._dirty = set()
         self._show_title()
@@ -587,16 +789,64 @@ class Window(QMainWindow):
         """The Output tab."""
         return self.pages.get("output")
 
+    @property
+    def audio(self):
+        return self.pages.get("audio")
+
+    def settings_pages(self):
+        return [self.pages[k] for k in self.SETTINGS_TABS if k in self.pages]
+
+    def show_tab(self, which):
+        keys = [k for k, _t, _f in self.TABS]
+        self.tabs.setCurrentIndex(keys.index(which) if isinstance(which, str) else
+                                  max(0, min(int(which), len(keys) - 1)))
+
+    # ---- the log
+    def secrets(self):
+        out = []
+        for name in ("stream_key", "whip_token"):
+            key = str(self.cfg.get(name, "")).strip()
+            if len(key) >= 3:
+                out.append(key)
+        return out
+
+    def log(self, text):
+        for key in self.secrets():
+            text = text.replace(key, "****")       # never write a stream key or token in the log
+        line = text.rstrip()
+        self.log_lines.append(line)
+        del self.log_lines[:-5000]
+        if self.pages.get("log"):
+            self.pages["log"].append(line)
+
+    def clear_log(self):
+        self.log_lines.clear()
+        if self.pages.get("log"):
+            self.pages["log"].clear()
+
+    # ---- the preset in use
+    def collect_all(self):
+        for pg in self.settings_pages():
+            pg.collect()
+        return self.cfg
+
     def save_current(self):
-        if self.page:
-            self.page.save()
+        """Everything the settings tabs show goes into the current preset, in one write."""
+        changes = {}
+        for pg in self.settings_pages():
+            changes.update(pg.changes())
+        store = self.core.load_store()
+        preset = self.preset if self.preset in store["presets"] else store["current"]
+        store["presets"][preset].update(changes)
+        self.core.save_store(store)
+        return preset
 
     def preset_renamed(self, new):
         self.preset = new
         self._show_title()
-        if self.page:
-            self.page.preset = new
-            self.page.refresh()
+        for pg in self.settings_pages():
+            pg.preset = new
+            pg.refresh()
 
     def load_preset(self, name):
         self.save_current()                      # the preset being left keeps its latest settings
@@ -608,27 +858,35 @@ class Window(QMainWindow):
         self.core.save_store(store)
         self.preset = name
         self._show_title()
-        self.reload_ui("output", cfg=self._cfg_of(store, name))
+        self.cfg.clear()
+        self.cfg.update(self._cfg_of(store, name))
+        self.reload_ui(list(self.SETTINGS_TABS), collect=False)   # the new preset's values, not the old tabs'
         self.pages["presets"].refresh()
         self.set_status(f"Loaded preset '{name}'.")
+        self.log(f"Preset '{name}' loaded.")
 
     # ---- (re)building the tabs from their .ui files
-    def _build(self, key, path, cfg):
+    def _build(self, key, path):
+        if key == "audio":
+            return AudioPage(self.core, self.cfg, self.preset, path, host=self)
         if key == "output":
-            return OutputPage(self.core, cfg, self.preset, path)
+            return OutputPage(self.core, self.cfg, self.preset, path)
+        if key == "log":
+            return LogPage(self.core, self, path)
         return PresetsPage(self.core, self, path)
 
-    def reload_ui(self, only=None, cfg=None):
-        keys = [only] if only else [k for k, _t, _f in self.TABS]
+    def reload_ui(self, only=None, collect=True):
+        keys = [k for k, _t, _f in self.TABS] if only is None else ([only] if isinstance(only, str) else list(only))
         cur = self.tabs.currentIndex()
+        if collect:
+            self.collect_all()                   # what was typed is kept when a tab is rebuilt
         errors = []
         for key, title, fn in self.TABS:
             if key not in keys:
                 continue
             old = self.pages.get(key)
-            use = cfg if cfg is not None else (old.collect() if (old and key == "output") else self.cfg)
             try:
-                page = self._build(key, self.ui_dir / fn, use)
+                page = self._build(key, self.ui_dir / fn)
             except Exception as e:     # a half-saved or broken .ui: keep what is on screen
                 errors.append(f"Could not load {fn}: {e}")
                 continue
@@ -647,9 +905,11 @@ class Window(QMainWindow):
             self.set_status("  ".join(errors), error=True)
             return
         probs = [f"{k}: " + "; ".join(p.problems) for k, p in self.pages.items() if p.problems]
-        msg = f"Loaded {', '.join(f for k, _t, f in self.TABS if k in keys)} at {time.strftime('%H:%M:%S')}."
-        if self.page and "output" in keys:
-            msg += f" {len(self.page.bound)} settings connected."
+        done = ", ".join(f for k, _t, f in self.TABS if k in keys)
+        msg = f"Loaded {done} at {time.strftime('%H:%M:%S')}."
+        n = sum(len(p.bound) for p in self.settings_pages())
+        if any(k in keys for k in self.SETTINGS_TABS):
+            msg += f" {n} settings connected."
         if probs:
             msg += "  Problems: " + " | ".join(probs)
         self.set_status(msg, error=bool(probs))
@@ -676,29 +936,34 @@ class Window(QMainWindow):
         self.status.setText(text)
 
     def save(self):
-        name = self.page.save()
-        self.set_status(f"Saved the Output settings to preset '{name}'.")
+        name = self.save_current()
+        self.set_status(f"Saved the settings of the Audio and Output tabs to preset '{name}'.")
+        self.log(f"Settings saved to preset '{name}'.")
 
     def revert(self):
-        self.cfg = self._cfg_of(self.core.load_store(), self.preset) \
-            if self.preset in self.core.load_store()["presets"] else self.cfg
-        for key, wd in self.page.bound.items():
-            widget_set(wd, self.cfg.get(key, self.core.DEFAULTS[key]))
-        self.page.cfg = self.cfg
-        self.page.refresh()
+        store = self.core.load_store()
+        if self.preset in store["presets"]:
+            self.cfg.clear()
+            self.cfg.update(self._cfg_of(store, self.preset))
+        for pg in self.settings_pages():
+            for key, wd in pg.bound.items():
+                widget_set(wd, pg.get_setting(key))
+            if hasattr(pg, "refresh_mics"):
+                pg.refresh_mics()
+            pg.refresh()
         self.set_status("Back to the saved values of the preset.")
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="ffrec Qt proof of concept: the Output and Presets tabs")
+    ap = argparse.ArgumentParser(description="ffrec Qt proof of concept: the Audio, Output, Log and Presets tabs")
     ap.add_argument("--ui-dir", default=str(DEFAULT_UI_DIR),
-                    help="folder with output_tab.ui and presets_tab.ui (default: qt/ui)")
+                    help="folder with the .ui files (default: qt/ui)")
     ap.add_argument("--presets", help="use this presets file instead of ~/.config/ffrec/presets.json")
     ap.add_argument("--preset", help="preset to show (default: the current one)")
     ap.add_argument("--no-watch", action="store_true", help="do not reload when a .ui file changes")
     ap.add_argument("--screenshot", metavar="PNG",
-                    help="save a picture of the window and quit (with --tab 1 the Presets tab)")
-    ap.add_argument("--tab", type=int, default=0, help="tab to show first (0 Output, 1 Presets)")
+                    help="save a picture of the window and quit (of the tab chosen with --tab)")
+    ap.add_argument("--tab", default="audio", help="tab to show first: audio, output, log or presets")
     args = ap.parse_args(argv)
     if args.screenshot:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -708,7 +973,7 @@ def main(argv=None):
     app = QApplication(sys.argv[:1])
     app.setStyle("Fusion")
     win = Window(core, args.ui_dir, args.preset, watch=not args.no_watch)
-    win.tabs.setCurrentIndex(max(0, min(args.tab, win.tabs.count() - 1)))
+    win.show_tab(int(args.tab) if args.tab.isdigit() else args.tab)
     win.show()
     if args.screenshot:
         win.resize(760, 700)       # only for the picture; normal runs leave the size to Qt

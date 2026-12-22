@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>LogTab</class>
+ <widget class="QWidget" name="LogTab">
+  <layout class="QVBoxLayout" name="layout_root">
+   <item>
+    <layout class="QHBoxLayout" name="row_top">
+     <item>
+      <widget class="QLabel" name="lbl_title">
+       <property name="text"><string>ffmpeg output and messages</string></property>
+       <property name="styleSheet"><string notr="true">color: gray;</string></property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="spacer_top"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="btn_clear">
+       <property name="text"><string>Clear log</string></property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QPlainTextEdit" name="txt_log">
+     <property name="readOnly"><bool>true</bool></property>
+     <property name="font"><font><family>monospace</family><pointsize>9</pointsize></font></property>
+     <property name="lineWrapMode"><enum>QPlainTextEdit::WidgetWidth</enum></property>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+  <resources/>
+  <connections/>
+</ui>
