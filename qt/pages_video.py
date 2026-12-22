@@ -101,9 +101,18 @@ class VideoPage(EnginePage):
     # ---- cameras and screens
     def scan_cameras(self):
         core = self.core
+        eng = self.engine()
+        session = eng.session if eng is not None else core.session_type()
+        size = (eng.winfo_screenwidth(), eng.winfo_screenheight()) if eng is not None else (1920, 1080)
+        core.HIDDEN_CAMS.clear()                     # a virtual camera we feed is not a camera to record
+        try:
+            if self.cfg.get("vcam_on") and eng is not None and eng._vcam_node():
+                core.HIDDEN_CAMS.add(eng._vcam_node())
+        except Exception:
+            pass
         cams = core.list_cameras()
         try:
-            screens = core.list_screens(None, (1920, 1080))
+            screens = core.list_screens(session, size)
         except Exception:
             screens = []
         self.cam_map = dict(core.sorted_devices(cams + screens)) or {"/dev/video0": "/dev/video0"}
@@ -330,16 +339,32 @@ class VideoPage(EnginePage):
             self._resolving = False
 
     def after_change(self, key):
-        if key in ("device",):
+        eng = self.engine()
+        if key == "device":
             self.fill_modes()
+            if eng is not None:                      # the same as the Tk program does for a new Camera 1
+                eng._modes_cache.pop(eng.cam_path(), None)
+                if eng.ctl == 0:
+                    eng._detect_zoom()
+                eng._refresh_ctl_list()
+                eng._restart_preview()
         elif key == "res":
             self.fill_modes()
+            if eng is not None:
+                eng._refresh_zoom_state()
+                eng._restart_preview()
         elif key in ("cam2_dev", "cam3_dev", "cam4_dev"):
             self.fill_extra_modes(int(key[3]))
+            if eng is not None:
+                eng._cam_device_changed(int(key[3]) - 2)
         elif key in ("cam2_res", "cam3_res", "cam4_res"):
             self.fill_extra_modes(int(key[3]), fps_only=True)
+            if eng is not None:
+                eng._refresh_zoom_state()
         elif key == "pip_grid":
             self.pip_grid_changed()
+        elif key == "preview_all" and eng is not None:
+            eng._restart_preview()
 
     # ------------------------------------------------------------ picture-in-picture places
     def pip_n(self):
@@ -848,6 +873,8 @@ class PreviewPage(EnginePage):
             eng._focus_after = eng.after(80, eng._apply_focus)
         elif key in ("flip_h", "flip_v"):
             eng._on_flip()
+        elif key == "preview_all":
+            eng._restart_preview()
 
     def refresh(self):
         keep = {k: self.get("val_" + k) for k in self.SKIP_VAL}

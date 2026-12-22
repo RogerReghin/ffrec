@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ffrec, Qt proof of concept: the Output tab, built at run time from ui/output_tab.ui.
+"""ffrec in Qt: all the tabs and the Start/Stop bar, built at run time from the .ui files in ui/.
 
 The window is made by reading the .ui file that Qt Designer saves, so the layout can be changed in
 Designer without touching this code. A few naming rules connect the file to ffrec:
@@ -17,7 +17,9 @@ Designer without touching this code. A few naming rules connect the file to ffre
   val_<setting>   label that shows a slider's value (as a percentage).
   txt_log         the log (a QPlainTextEdit; Log tab, required).
 
-Tabs: ui/audio_tab.ui, ui/output_tab.ui, ui/log_tab.ui and ui/presets_tab.ui.
+Tabs: ui/preview_tab.ui, video_tab.ui, audio_tab.ui, effects_tab.ui, output_tab.ui, log_tab.ui and
+presets_tab.ui; the bar under them: ui/controls_bar.ui; the dialog: ui/image_dialog.ui.
+Recording, preview, tests and tools are the Tk program's own code, run through host.py.
 
 The logic is the real ffrec.py (file names, output plan, muxer checks, presets): this file only
 draws and connects. When the .ui file is saved in Designer the window rebuilds itself and keeps the
@@ -465,8 +467,8 @@ class PresetsPage(UiPage):
 
 
 class ControlsPage(UiPage):
-    """The bar under the tabs: Start, Stop and Open video. Recording is not part of the proof of concept,
-    so Start only says so (in the bar and in the log)."""
+    """The bar under the tabs: Start, Stop, Open video and Open folder. They call the recording code
+    (host.py); the status line and the name of the last file are shown here."""
 
     def __init__(self, core, host, ui_path=CONTROLS_UI, parent=None):
         super().__init__(core, ui_path, parent)
@@ -539,8 +541,6 @@ class Window(QMainWindow):
                 self.watcher.addPath(str(self.ui_dir / fn))
             self.watcher.fileChanged.connect(self._file_changed)
         self.reload_ui()
-        self.engine._zoom_pref = self.cfg.get("zoom_mode", core.DEFAULTS["zoom_mode"])
-        self.engine._after_widgets()
         self.engine.start_loops()
 
     # ---- the preset in use
@@ -677,6 +677,11 @@ class Window(QMainWindow):
             pg.refresh()
 
     def load_preset(self, name):
+        e = self.engine
+        if (e.proc and e.proc.poll() is None) or (e.test_proc and e.test_proc.poll() is None):
+            e.messagebox.showinfo("Load preset", "Stop the recording or test first, then load the preset.")
+            return
+        e._stop_preview()
         self.save_current()                      # the preset being left keeps its latest settings
         store = self.core.load_store()
         if name not in store["presets"]:
@@ -738,6 +743,11 @@ class Window(QMainWindow):
                 page.changed.connect(lambda p=page: self.cross_refresh(p))
             self.reloads += 1
         self.tabs.setCurrentIndex(max(cur, 0))
+        if any(k in self.SETTINGS_TABS for k in keys):
+            self.engine._caps_cache.clear()
+            self.engine._modes_cache.clear()
+            self.engine._zoom_pref = self.cfg.get("zoom_mode", self.core.DEFAULTS["zoom_mode"])
+            self.engine._after_widgets()
         if only is None or only == "controls" or (not isinstance(only, str) and "controls" in only):
             try:
                 bar = ControlsPage(self.core, self, self.ui_dir / self.CONTROLS)
