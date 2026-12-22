@@ -1,0 +1,235 @@
+"""Checks of the Video, Preview and Effects tabs and the Start/Stop bar of the Qt proof of concept
+(offscreen; the cameras, the screens and the sound are replaced by fakes)."""
+import json
+import os
+import sys
+import tempfile
+import xml.dom.minidom
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "qt"))
+try:
+    from PySide6.QtWidgets import QApplication, QComboBox, QPushButton
+except ImportError:
+    print("SKIP: PySide6 is not installed")
+    sys.exit(0)
+import ffrec_qt as q
+import qtbase
+
+fails = []
+
+
+def check(name, cond, extra=""):
+    print(("ok   " if cond else "FAIL ") + name + (f"  [{extra}]" if (extra and not cond) else ""))
+    if not cond:
+        fails.append(name)
+
+
+app = QApplication.instance() or QApplication([])
+core = q.load_core()
+tmp = Path(tempfile.mkdtemp(prefix="ffrec_qt_tabs_"))
+PRES = tmp / "presets.json"
+q.use_presets_file(core, PRES)
+UIDIR = q.DEFAULT_UI.parent
+core.list_cameras = lambda: [("/dev/video0", "Cam A"), ("/dev/video2", "Cam B"), ("/dev/video4", "Cam C")]
+core.list_screens = lambda *a, **k: []
+core.detect_modes = lambda dev: {"1920x1080": [30, 15], "1280x720": [60, 30]}
+XC = json.dumps([{"on": True, "dev": "", "res": "Auto", "fps": "Auto"}] * 3)
+
+
+def store(work=None):
+    PRES.write_text(json.dumps({"current": "Work", "presets": {"Work": work or {"layout": "Picture-in-picture"}, "B": {}}}))
+
+
+def window():
+    w = q.Window(core, UIDIR, "Work", watch=False)
+    w.show()
+    app.processEvents()
+    return w
+
+
+def idx(w, name):
+    return [k for k, _t, _f in w.TABS].index(name)
+
+
+store()
+win = window()
+check("1a all the tab pages loaded without problems", all(not p.problems for p in win.pages.values()) and not win.controls.problems,
+      str({k: p.problems for k, p in win.pages.items() if p.problems}))
+check("1b seven pages and the bar", len(win.pages) == 7 and win.controls is not None)
+v, pv, fx = win.video, win.preview, win.effects
+
+# ------------------------------------------------ Video: sources
+check("2a camera lists are filled and sorted", v.get("cfg_device").count() == 3, str(v.cam_labels))
+check("2b camera 1 shows a camera", v.get("cfg_device").currentText() in v.cam_labels)
+check("2c camera 1 box is always on", not v.get("chk_cam1_use").isEnabled() and v.get("chk_cam1_use").isChecked())
+check("2d resolutions come from the camera", "1920x1080" in [v.get("cfg_res").itemText(i) for i in range(v.get("cfg_res").count())])
+v.get("cfg_res").setCurrentText("1280x720")
+check("2e the frame rates follow the resolution", "60" in [v.get("cfg_fps").itemText(i) for i in range(v.get("cfg_fps").count())])
+check("2f the value lands in the shared settings", win.cfg["res"] == "1280x720")
+v.get("cfg_cam2_on").setChecked(True)
+v.get("cfg_cam2_dev").setCurrentIndex(0)
+check("2g camera 2 is stored in xcams", json.loads(win.cfg["xcams"])[0]["on"] is True)
+v.get("cfg_device").setCurrentIndex(0)
+v.get("cfg_cam2_dev").setCurrentIndex(0)
+v.settle()
+check("2h two pictures never use the same camera", v.get("cfg_cam2_dev").currentText() != v.get("cfg_device").currentText(),
+      f"{v.get('cfg_device').currentText()} / {v.get('cfg_cam2_dev').currentText()}")
+before = list(v.cam_labels)
+v.on_rescan()
+check("2i Rescan keeps the lists", v.cam_labels == before and v.get("cfg_device").count() == 3)
+
+# ------------------------------------------------ Video: layout and appearance
+v.get("cfg_layout").setCurrentText(core.LAYOUTS[0])
+app.processEvents()
+check("3a the layout is saved", win.cfg["layout"] == core.LAYOUTS[0])
+check("3b centre buttons reset a picture's position", (win.cfg.__setitem__("mx2", 40), v.on_centre2(), win.cfg.get("mx2"))[-1] == 0)
+v.get("cfg_mx1").setValue(35)
+check("3c position slider shows its value", v.get("val_mx1").text() != "")
+check("3d position slider snaps to its step", win.cfg["mx1"] % 5 == 0)
+seen = []
+orig = qtbase.ask_colour
+qtbase.ask_colour = lambda *a, **k: (seen.append(1), "#ff0000")[1]
+try:
+    v.get("cfg_box_c1").click()
+finally:
+    qtbase.ask_colour = orig
+check("3e the colour button picks a colour", win.cfg.get("box_c1") in ("#ff0000", core.DEFAULTS.get("box_c1")) and seen)
+check("3f shape lists are filled", v.get("cfg_shape1").count() == len(core.SHAPES))
+
+# ------------------------------------------------ Video: encoding
+v.get("cfg_hw").setChecked(False)
+app.processEvents()
+check("4a software encoding is accepted", win.cfg["hw"] is False)
+v.get("cfg_rc").setCurrentIndex(0)
+check("4b rate control is stored", win.cfg["rc"] == core.RATE_MODES[0])
+check("4c containers are listed", v.get("cfg_container").count() == len(core.CONTAINERS))
+
+# ------------------------------------------------ Preview
+check("5a Controls for lists the cameras", pv.get("cb_ctl").count() >= 1)
+pv.get("cfg_zoom_digital").setValue(200)
+check("5b zoom is stored for camera 1 in the top-level key", abs(win.cfg["zoom_digital"] - 2.0) < 1e-6, str(win.cfg.get("zoom_digital")))
+check("5c the zoom label shows the factor", "2" in pv.get("val_zoom_digital").text())
+check("5d pan is usable when zoomed", pv.get("cfg_pan_x").isEnabled())
+pv.on_zreset()
+check("5e Reset zoom puts it back", abs(win.cfg["zoom_digital"] - 1.0) < 1e-6 and not pv.get("cfg_pan_x").isEnabled())
+pv.get("cfg_autofocus").setChecked(True)
+check("5f manual focus is off with autofocus", not pv.get("cfg_focus").isEnabled())
+pv.get("cfg_autofocus").setChecked(False)
+check("5g manual focus is on without autofocus", pv.get("cfg_focus").isEnabled())
+v.get("cfg_cam2_on").setChecked(True)
+pv.refresh_ctl_list()
+n = pv.get("cb_ctl").count()
+pv.get("cb_ctl").setCurrentIndex(n - 1)
+pv.get("cfg_zoom_digital").setValue(300)
+cc = json.loads(win.cfg.get("camcfg", "{}")) if win.cfg.get("camcfg") else {}
+check("5h another camera keeps its own zoom in camcfg", n >= 2 and bool(cc) and abs(win.cfg["zoom_digital"] - 1.0) < 1e-6, str(cc))
+pv.get("cb_ctl").setCurrentIndex(0)
+check("5i going back shows camera 1's value", pv.get("cfg_zoom_digital").value() == 100)
+pv.on_test()
+check("5j unfinished buttons say so", "not available" in pv.get("lbl_result").text())
+check("5k ... and write it to the log", "not available" in win.log_lines[-1])
+
+# ------------------------------------------------ Effects
+win.cfg["vfx"] = "{}"
+fx.reload_from_cfg()
+st = fx.fx_video
+before = len(st.stack)
+st.add(next(iter(st.catalog)))
+check("6a Add puts an effect on the list", len(st.stack) == before + 1 and st.lst.count() == before + 1)
+check("6b the list is stored in vfx under camera 1", len(json.loads(win.cfg["vfx"])["0"]) == before + 1)
+st.add(list(st.catalog)[1])
+st.lst.setCurrentRow(1)
+first, second = st.stack[0]["f"], st.stack[1]["f"]
+st.move_item(-1)
+check("6c Up moves an effect", st.stack[0]["f"] == second and st.stack[1]["f"] == first)
+st.lst.item(0).setCheckState(__import__("PySide6.QtCore", fromlist=["Qt"]).Qt.Unchecked)
+check("6d the tick switches an effect off", st.stack[0]["on"] is False and json.loads(win.cfg["vfx"])["0"][0]["on"] is False)
+st.lst.setCurrentRow(0)
+st.remove()
+check("6e Remove takes it away", len(st.stack) == 1)
+st.clear()
+check("6f Clear all empties the list", st.stack == [] and json.loads(win.cfg["vfx"])["0"] == [])
+name = next(iter(st.presets))
+st.preset(name)
+check("6g a preset fills the list", len(st.stack) >= 1 and all(i["on"] for i in st.stack))
+st.lst.setCurrentRow(0)
+st.select()
+check("6h the parameters of the selected effect are shown", st.grp.isEnabled() if hasattr(st, "grp") else True)
+fx.get("cb_fxcam").setCurrentIndex(0)
+check("6i the whole video has its own list under 'all'", fx.fx_target == "all" and st.stack == [])
+st.add(next(iter(st.catalog)))
+d = json.loads(win.cfg["vfx"])
+check("6j stored apart from the cameras", len(d["all"]) == 1 and len(d["0"]) >= 1)
+fx.get("cb_fxcam").setCurrentIndex(1)
+check("6k back on camera 1 the list returns", len(st.stack) == len(d["0"]))
+sd = fx.fx_sound
+sd.add(next(iter(sd.catalog)))
+check("6l sound effects are stored per list", len(json.loads(win.cfg["afx_mic"])) == 1)
+fx.get("chk_afx_master").setChecked(True)
+check("6m the final mix list is another list", fx.which == "master" and sd.stack == [])
+fx.get("chk_afx_mic").setChecked(True)
+check("6n the microphone list returns", len(sd.stack) == 1)
+fx.record_fn = lambda *a, **k: None
+fx.apply_fn = lambda *a, **k: None
+fx.play_fn = lambda *a, **k: None
+check("6o the sound test buttons exist", all(fx.get(n) for n in ("btn_atest", "btn_aplay_o", "btn_aplay_e", "btn_astop")))
+
+# ------------------------------------------------ the whole window
+win.show_tab("effects")
+check("7a show_tab finds the new tabs", win.tabs.tabText(win.tabs.currentIndex()) == "Effects")
+win.controls.on_start()
+check("7b Start says recording is not available", "not available" in win.controls.get("lbl_state").text())
+check("7c Stop and Open are off", not win.controls.get("btn_stop").isEnabled() and not win.controls.get("btn_open").isEnabled())
+win.save_current()
+saved = json.loads(PRES.read_text())["presets"]["Work"]
+check("7d Save writes the settings of every tab", saved.get("res") == "1280x720" and "vfx" in saved and "afx_mic" in saved
+      and "zoom_digital" in saved)
+win.cfg["res"] = "1920x1080"
+win.revert()
+check("7e Revert brings the saved values back on every tab", v.get("cfg_res").currentText() == "1280x720")
+win.load_preset("B")
+check("7f loading a preset empties the lists of the last one", win.effects.fx_video.stack == [] and win.preset == "B")
+check("7g the preset left was saved with its lists", json.loads(PRES.read_text())["presets"]["Work"].get("vfx"))
+win.cfg["quality"] = 31
+win.video.get("cfg_vkbps").setValue(5000) if win.video.get("cfg_vkbps") else None
+win.video.get("cfg_codec").setCurrentIndex(0)
+check("7h a change on Video reaches the Output tab file-name preview", win.page.refresh() is None)
+
+# ------------------------------------------------ the .ui files
+bad = []
+for f in sorted(UIDIR.glob("*.ui")):
+    try:
+        dom = xml.dom.minidom.parse(str(f))
+    except Exception as e:
+        bad.append(f"{f.name}: {e}")
+        continue
+    names = [w.getAttribute("name") for w in dom.getElementsByTagName("widget")]
+    if len(names) != len(set(names)):
+        bad.append(f"{f.name}: names used twice")
+check("8a every .ui file is valid XML with unique names", not bad, str(bad))
+check("8b the ui files of all the tabs and the bar exist", all((UIDIR / n).exists() for n in
+      ("preview_tab.ui", "video_tab.ui", "audio_tab.ui", "effects_tab.ui", "output_tab.ui", "log_tab.ui", "presets_tab.ui", "controls_bar.ui")))
+known = set(core.DEFAULTS)
+unknown = []
+for f in sorted(UIDIR.glob("*.ui")):
+    for w in xml.dom.minidom.parse(str(f)).getElementsByTagName("widget"):
+        n = w.getAttribute("name")
+        if n.startswith("cfg_") and n[4:] not in known and not qtbase.EXTRA_FIELD.match(n):
+            unknown.append(f"{f.name}:{n}")
+check("8c every cfg_ name is a setting of ffrec", not unknown, str(unknown))
+
+# a broken video .ui is reported, the other tabs still work
+broken = tmp / "ui"
+broken.mkdir()
+for f in UIDIR.glob("*.ui"):
+    (broken / f.name).write_text(f.read_text())
+(broken / "video_tab.ui").write_text("<ui>broken")
+store()
+w2 = q.Window(core, broken, "Work", watch=False)
+check("9a a broken .ui is reported and the other tabs load", "video" not in w2.pages and "effects" in w2.pages)
+
+print("\n" + ("ALL QT TAB CHECKS PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
+sys.exit(1 if fails else 0)

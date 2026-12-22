@@ -188,8 +188,8 @@ write_store()
 win = q.Window(core, UI.parent, "Work", watch=True)
 win.show()
 app.processEvents()
-check("7a window shows the four tabs", [win.tabs.tabText(i) for i in range(win.tabs.count())] ==
-      ["Audio", "Output", "Log", "Presets"] and win.page is not None)
+check("7a window shows the seven tabs", [win.tabs.tabText(i) for i in range(win.tabs.count())] ==
+      ["Preview", "Video", "Audio", "Effects", "Output", "Log", "Presets"] and win.page is not None)
 check("7b window title names the preset", "Work" in win.windowTitle())
 win.page.get("cfg_template").setText("typed_but_not_saved")
 livedir = tmp / "livedir"
@@ -659,7 +659,7 @@ check("12t show_tab selects a tab by name", win.tabs.tabText(win.tabs.currentInd
 
 # ---------------------------------------------------------------- 9. program rules
 code = (ROOT / "qt" / "ffrec_qt.py").read_text()
-check("9a the window is never moved or positioned", not re.search(r"setGeometry|\.move\(|\.geometry\(", code))
+check("9a the window is never moved or positioned", not any(re.search(r"setGeometry|\.move\(|\.geometry\(", f.read_text()) for f in (ROOT / "qt").glob("*.py")))
 out = tmp / "shot.png"
 r = subprocess.run([sys.executable, str(ROOT / "qt" / "ffrec_qt.py"), "--presets", str(PRES),
                     "--screenshot", str(out)], capture_output=True, text=True, timeout=120,
