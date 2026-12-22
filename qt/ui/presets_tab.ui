@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>PresetsTab</class>
+ <widget class="QWidget" name="PresetsTab">
+  <layout class="QVBoxLayout" name="layout_root">
+   <item>
+    <layout class="QHBoxLayout" name="row_top">
+     <item>
+      <widget class="QLabel" name="lbl_help">
+       <property name="text"><string>Presets keep a complete set of settings under a name.</string></property>
+       <property name="styleSheet"><string notr="true">color: gray;</string></property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="spacer_top">
+       <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       <property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="btn_new">
+       <property name="text"><string>＋ Create new preset</string></property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QListWidget" name="lst_presets">
+     <property name="styleSheet"><string notr="true">QListWidget::item { padding: 6px; }</string></property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="row_buttons">
+     <item>
+      <widget class="QPushButton" name="btn_load">
+       <property name="text"><string>Load</string></property>
+       <property name="toolTip"><string>Switch to the selected preset</string></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="btn_rename">
+       <property name="text"><string>Rename</string></property>
+       <property name="toolTip"><string>Rename the selected preset (F2)</string></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="btn_clone">
+       <property name="text"><string>Clone</string></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="btn_delete">
+       <property name="text"><string>Delete</string></property>
+       <property name="toolTip"><string>Not available for the preset in use or the last preset</string></property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="spacer_buttons">
+       <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       <property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property>
+      </spacer>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QLabel" name="lbl_hint">
+     <property name="text"><string>Double-click a preset to load it. Right-click it for Rename, Clone and Delete.</string></property>
+     <property name="styleSheet"><string notr="true">color: gray;</string></property>
+     <property name="wordWrap"><bool>true</bool></property>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>
