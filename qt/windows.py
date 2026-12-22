@@ -4,7 +4,7 @@ from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QLabel, QSlider, QVBoxLayout, QWidget
 
-from qtbase import UiPage, widget_set
+from qtbase import UiPage, even_out, widget_set
 
 IMAGE_UI = None          # set by qtbase.DEFAULT_UI_DIR
 
@@ -92,6 +92,7 @@ class ImageDialog(UiPage):
                  "Greyed-out controls are not offered by this camera. Changes apply live, also while "
                  "recording, and are remembered.")
         self.widget.finished.connect(self.finished)
+        even_out(self.widget)
 
     def finished(self, *_a):
         for t in self.pending.values():

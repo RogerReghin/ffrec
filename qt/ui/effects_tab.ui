@@ -39,7 +39,7 @@
         <layout class="QHBoxLayout" name="row_fx_body">
          <item>
           <widget class="QWidget" name="host_fx_video">
-           <property name="minimumSize"><size><width>420</width><height>260</height></size></property>
+           <property name="minimumSize"><size><width>420</width><height>0</height></size></property>
           </widget>
          </item>
          <item>
@@ -90,7 +90,7 @@
        </item>
        <item>
         <widget class="QWidget" name="host_fx_sound">
-         <property name="minimumSize"><size><width>420</width><height>260</height></size></property>
+         <property name="minimumSize"><size><width>420</width><height>0</height></size></property>
         </widget>
        </item>
        <item>
@@ -124,7 +124,7 @@
          <property name="title"><string>Test the sound</string></property>
          <layout class="QVBoxLayout" name="layout_atest">
           <item>
-           <layout class="QHBoxLayout" name="row_atest_src">
+           <layout class="QHBoxLayout" name="row_atest_src" stretch="0,1">
             <item>
              <widget class="QLabel" name="label_atest_src">
               <property name="text"><string>Sound to test</string></property>
@@ -151,7 +151,7 @@
             </item>
             <item>
              <widget class="QPushButton" name="btn_aplay_e">
-              <property name="text"><string>▶ 3. With the effects now in the list</string></property>
+              <property name="text"><string>▶ 3. With effects</string></property>
              </widget>
             </item>
             <item>

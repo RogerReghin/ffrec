@@ -218,12 +218,16 @@ tmpf.write_text(src)
 os.replace(tmpf, live)          # how many editors save: a new file replaces the old one
 pump(1500)
 check("7g a file replaced by an editor is picked up again", win2.reloads > n1 and "Loaded" in win2.status.text())
-win2.save()
-check("7h Save writes the typed value", json.loads(PRES.read_text())["presets"]["Work"]["template"] == "typed_but_not_saved")
-win2.page.get("cfg_template").setText("another")
-win2.revert()
-check("7i Revert goes back to the saved value", win2.page.get("cfg_template").text() == "typed_but_not_saved"
-      and win2.page.cfg["template"] == "typed_but_not_saved")
+win2.save_current()
+check("7h Saving writes the typed value", json.loads(PRES.read_text())["presets"]["Work"]["template"] == "typed_but_not_saved")
+texts = [b.text() for b in win2.findChildren(q.QPushButton)]
+check("7i there are no Save and Revert buttons, and Reload is hidden", "Revert" not in texts and "Save to preset" not in texts
+      and not win2.btn_reload.isVisible(), str(texts))
+dev = q.Window(core, UI.parent, "Work", watch=False, dev=True)
+dev.show()
+check("7j --dev shows Reload", dev.btn_reload.isVisible())
+dev.close()
+check("7k the top bar names the preset", win.lbl_preset.text() == "Current preset: Work" and win.lbl_preset.isVisible(), win.lbl_preset.text())
 
 # ---------------------------------------------------------------- 8. buttons
 write_store()
@@ -395,7 +399,7 @@ check("10af renaming the preset in use renames it and keeps it current",
 check("10ag on-screen settings go under the new name", cur["presets"]["Show"]["template"] == "{preset}_clip")
 check("10ah the {preset} token in the preview follows", win.page.get("lbl_preview").text().startswith("→ Show_clip"),
       win.page.get("lbl_preview").text())
-check("10ai the title follows", "Show" in win.windowTitle())
+check("10ai the title and the top bar follow", "Show" in win.windowTitle() and "Show" in win.lbl_preset.text())
 
 # menu, missing list, live reload
 m = pg.build_menu()
@@ -621,9 +625,8 @@ win.log("after clear")
 win.btn_reload.click()
 check("12j the lines survive when the tabs are rebuilt (Reload .ui)",
       win.pages["log"].txt.toPlainText() == "after clear", win.pages["log"].txt.toPlainText()[:80])
-win.save()
-check("12k saving is written to the log", win.log_lines[-1].startswith("Settings saved to preset"))
-check("12l ... and the Audio and Output tabs are saved together",
+win.save_current()
+check("12l and the Audio and Output tabs are saved together",
       all(k in json.loads(PRES.read_text())["presets"]["Work"] for k in ("mic_gain", "stream_key", "xmics")))
 nolog = tmp / "log_none.ui"
 nolog.write_text(LUI.read_text().replace("txt_log", "txt_other"))
@@ -636,13 +639,13 @@ write_store({"mic_gain": 70, "stop_delay": 9})
 win = q.Window(core, UI.parent, "Work", watch=False)
 win.audio.get("cfg_mic_gain").setValue(110)
 win.page.get("cfg_template").setText("both_{res}")
-win.save()
+win.save_current()
 st = json.loads(PRES.read_text())["presets"]["Work"]
 check("12n one Save writes both tabs", st["mic_gain"] == 110 and st["template"] == "both_{res}")
 win.audio.get("cfg_mic_gain").setValue(30)
-win.revert()
-check("12o Revert restores both tabs", win.audio.get("cfg_mic_gain").value() == 110 and
-      win.page.get("cfg_template").text() == "both_{res}" and win.audio.cfg is win.page.cfg)
+win.close()
+check("12o closing the window saves the last changes", win.audio.cfg is win.page.cfg
+      and json.loads(PRES.read_text())["presets"]["Work"]["mic_gain"] == 30)
 PRES.write_text(json.dumps({"current": "Work", "presets": {"Work": {"mic_gain": 70}, "B": {"mic_gain": 20, "xmics": XM}}}))
 win = q.Window(core, UI.parent, "Work", watch=False)
 win.audio.get("cfg_mic_gain").setValue(65)

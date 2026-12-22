@@ -8,7 +8,7 @@ import re
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QLabel, QMenu, QSizePolicy
-from qtbase import (QComboBox, QFileDialog, QGridLayout, QInputDialog, QPushButton, QSlider, QVBoxLayout,
+from qtbase import (QComboBox, QFileDialog, QGridLayout, QInputDialog, QPushButton, QSlider, QVBoxLayout, control_height,
                     QWidget, SettingsPage, VIDEO_UI, PREVIEW_UI, OpenFilter, widget_get, widget_set)
 
 
@@ -182,8 +182,17 @@ class VideoPage(EnginePage):
 
     # ---- resolution and fps
     def screen_size(self, path):
+        """(w, h) of a screen source. A Wayland source has no size in its name: it is the size of what was
+        shared last, or of the screen before anything was shared (ffrec's screen_geom)."""
         m = re.match(r"screen:x11:(\d+)x(\d+)", str(path))
-        return (int(m.group(1)), int(m.group(2))) if m else None
+        if m:
+            return int(m.group(1)), int(m.group(2))
+        eng = self.engine()
+        if eng is None:
+            return 1920, 1080
+        if eng.feed and eng.feed.get("w"):
+            return eng.feed["w"], eng.feed["h"]
+        return tuple(eng.last_screen or (eng.winfo_screenwidth(), eng.winfo_screenheight()))
 
     def is_screen(self, path):
         return str(path).startswith("screen:")
@@ -197,8 +206,7 @@ class VideoPage(EnginePage):
         """{res: [fps]} of the main source: the camera's modes, or the sizes a screen is offered."""
         path = self.path_of(self.cfg.get("device", ""))
         if self.is_screen(path):
-            wh = self.screen_size(path) or (1920, 1080)
-            return {r: [30, 60, 25, 15, 10, 5] for r in self.core.screen_sizes(*wh)}, True
+            return {r: [30, 60, 25, 15, 10, 5] for r in self.core.screen_sizes(*self.screen_size(path))}, True
         return self.modes_for(path), False
 
     def fill_modes(self):
@@ -279,6 +287,8 @@ class VideoPage(EnginePage):
             if items_of(cb) != labels:
                 fill_combo(cb, labels, vals)
             widget_set(cb, self.cfg.get(f"aud{n}"))
+            cb.setToolTip(cb.currentText())          # a long microphone name does not fit in the box
+            cb.view().setMinimumWidth(cb.view().sizeHintForColumn(0) + 24)
 
     # ------------------------------------------------------------ what changes what
     def on_changed(self, key):
@@ -405,11 +415,14 @@ class VideoPage(EnginePage):
                     code = f"{r},{k}"
                     b = QPushButton("")
                     b.setFixedSize({2: 56, 3: 38, 4: 30, 5: 24}[n], 22)
+                    b.setProperty("place", True)
                     b.clicked.connect(lambda _c=False, i=c, q=code: self.set_pos(i, q))
                     grid.addWidget(b, r, k)
                     btns[code] = b
             host.layout().addWidget(grid_w)
             full = QPushButton("Full picture")
+            full.setProperty("place", True)
+            full.setFixedHeight(control_height())
             full.clicked.connect(lambda _c=False, i=c: self.set_pos(i, "full"))
             host.layout().addWidget(full)
             btns["full"] = full
@@ -458,20 +471,20 @@ class VideoPage(EnginePage):
                 cell = code != "full"
                 if not used:
                     b.setEnabled(False)
-                    b.setText("")
+                    b.setText("" if cell else "Full picture")
                     b.setStyleSheet("")
                     continue
                 if code == mine:
                     b.setStyleSheet("background-color: #3b82f6; color: white;")
-                    b.setText("")
+                    b.setText("" if cell else "Full picture")
                     b.setEnabled(active)
                 elif code in others:
                     b.setStyleSheet("")
-                    b.setText("✕" if cell else code)
+                    b.setText("✕" if cell else "Full picture")
                     b.setEnabled(False)
                 else:
                     b.setStyleSheet("")
-                    b.setText("")
+                    b.setText("" if cell else "Full picture")
                     b.setEnabled(active)
 
     # ---- buttons of the Layout tab
@@ -491,6 +504,7 @@ class VideoPage(EnginePage):
             if key in self.bound:
                 widget_set(self.bound[key], 0)
         self.refresh()
+        self.changed.emit()
 
     def on_centre1(self):
         self._centre(1)

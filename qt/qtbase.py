@@ -8,13 +8,13 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QFile, QFileSystemWatcher, QObject, QTimer, Qt, Signal
+from PySide6.QtCore import QEvent, QFile, QFileSystemWatcher, QObject, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtUiTools import QUiLoader
-from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication, QCheckBox, QComboBox,
-                               QColorDialog, QDoubleSpinBox, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
+from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpinBox, QApplication, QCheckBox, QComboBox,
+                               QColorDialog, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget,
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit,
-                               QPushButton, QSlider, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
+                               QPushButton, QScrollArea, QSlider, QSpinBox, QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -62,6 +62,7 @@ def attach_colour(btn):
     """A QPushButton named cfg_<setting> is a colour button: it shows the colour and picks a new one."""
     btn._cs = ColourSignal(btn)
     btn.setProperty("hex", "#ffffff")
+    btn.setProperty("swatch", True)
 
     def pick():
         c = ask_colour(btn.property("hex"))
@@ -180,6 +181,107 @@ class OpenFilter(QObject):
                 ev.key() == Qt.Key_F4 or (ev.key() == Qt.Key_Down and ev.modifiers() & Qt.AltModifier))):
             self.fn()
         return False
+
+
+CONTROLS = (QPushButton, QToolButton, QComboBox, QLineEdit, QAbstractSpinBox)
+
+
+def control_height():
+    """One height for every button, list and field, in the font of the desktop."""
+    return max(w.sizeHint().height() for w in (QPushButton("X"), QToolButton(), QComboBox(), QLineEdit(),
+                                               QSpinBox())) + 2
+
+
+def even_out(root, height=None):
+    """Controls of one group get the same size, whatever their text or symbols need: one height
+    everywhere; one width for the buttons of a row, and for the short lists and number boxes of a group
+    (the ones in a layout named row_... with a spacer). Fields that stretch (the numbered rows row_cam1 to
+    row_cam4, and grid_pictures) only need the same smallest width: a wider one would take from the others."""
+    height = height or control_height()
+    widgets = root.findChildren(QWidget)
+    for w in widgets:
+        inner = isinstance(w.parentWidget(), (QComboBox, QAbstractSpinBox))
+        if isinstance(w, CONTROLS) and not inner and w.minimumWidth() != w.maximumWidth():
+            w.setFixedHeight(height)
+    fields, stretched = {}, {}
+    # (never through QLayout.itemAt: PySide can give back a wrong object for an item, and crash)
+    for lay in root.findChildren(QLayout):
+        box = lay.parentWidget()
+        row = [w for w in widgets if w.parentWidget() is box and lay.indexOf(w) >= 0]
+        if isinstance(lay, QHBoxLayout):
+            btns = [w for w in row if isinstance(w, QPushButton)]
+            for w in btns:
+                w.setMinimumWidth(max(b.sizeHint().width() for b in btns))
+        inside = [x for x in lay.children() if isinstance(x, QLayout)]
+        if lay.objectName().startswith("row_") and lay.count() > len(row) + len(inside):     # it has a spacer
+            fields.setdefault(box, []).extend(w for w in row if isinstance(w, (QComboBox, QAbstractSpinBox)))
+        elif re.fullmatch(r"row_cam\d|grid_pictures", lay.objectName()):
+            stretched.setdefault(lay.objectName().rstrip("0123456789"), []).extend(w for w in row if isinstance(w, CONTROLS))
+    for group in stretched.values():
+        width = max((w.minimumSizeHint().width() for w in group), default=0)
+        for w in group:
+            w.setMinimumWidth(width)
+    for group in fields.values():
+        if len(group) > 1:
+            for w in group:
+                if isinstance(w, QComboBox):               # measured again: the list was filled after loading
+                    w.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+            width = max(w.sizeHint().width() for w in group)
+            for w in group:
+                w.setMinimumWidth(width)
+
+
+class TabScroll(QScrollArea):
+    """Holds the content of a tab: when the window is too low for it, the tab scrolls (instead of Qt
+    squeezing the rows into each other). The window does not get narrower than the content, up to MAX_WIDTH."""
+    MAX_WIDTH = 1000
+
+    def __init__(self, content):
+        super().__init__()
+        self.setFrameShape(QFrame.NoFrame)
+        self.setWidgetResizable(True)
+        self.setWidget(content)
+
+    def minimumSizeHint(self):
+        bar = self.verticalScrollBar().sizeHint().width()
+        return QSize(min(self.MAX_WIDTH, self.widget().minimumSizeHint().width() + bar), 120)
+
+    def sizeHint(self):
+        return self.widget().sizeHint().expandedTo(self.minimumSizeHint())
+
+
+class WheelGuard(QObject):
+    """The wheel scrolls the tab; it changes a list, number or slider only after that was clicked."""
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == QEvent.Wheel and not obj.hasFocus():
+            ev.ignore()                      # Qt then gives it to the scrolling tab
+            return True
+        return False
+
+
+def guard_wheel(root):
+    if getattr(root, "wheel_guard", None) is None:
+        root.wheel_guard = WheelGuard(root)
+    for w in root.findChildren(QWidget):
+        if isinstance(w, (QComboBox, QAbstractSpinBox, QSlider)):
+            w.setFocusPolicy(Qt.StrongFocus)
+            w.installEventFilter(root.wheel_guard)
+
+
+def make_scrollable(page):
+    """Every tab of `page` (or the page itself when it has no tabs inside) gets a TabScroll."""
+    inner = page.widget.findChildren(QTabWidget)
+    for tabs in inner:
+        for i in range(tabs.count()):
+            content, title = tabs.widget(i), tabs.tabText(i)
+            tabs.removeTab(i)
+            tabs.insertTab(i, TabScroll(content), title)
+            content.show()
+        tabs.setCurrentIndex(0)
+    if not inner and not page.widget.findChildren(QScrollArea):
+        page.widget = TabScroll(page.widget)
+    guard_wheel(page.widget)
 
 
 class UiPage(QObject):

@@ -8,9 +8,9 @@ import threading
 import qtbase as qb
 from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
-                               QLineEdit, QListWidget, QListWidgetItem, QMenu, QPushButton, QSlider,
+                               QLineEdit, QListWidget, QListWidgetItem, QMenu, QPushButton, QSizePolicy, QSlider,
                                QToolButton, QVBoxLayout, QWidget)
-from qtbase import EFFECTS_UI, SettingsPage, widget_set
+from qtbase import EFFECTS_UI, SettingsPage, even_out, guard_wheel, widget_set
 
 
 class EffectStackWidget(QWidget):
@@ -55,6 +55,8 @@ class EffectStackWidget(QWidget):
         for name in presets:
             self.menu_pre.addAction(name).triggered.connect(lambda _c=False, n=name: self.preset(n))
         self.btn_pre.setMenu(self.menu_pre)
+        for b in (self.btn_add, self.btn_pre):        # as wide as the buttons under them
+            b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         side.addWidget(self.btn_add)
         side.addWidget(self.btn_pre)
         self.btns = []
@@ -228,6 +230,8 @@ class EffectStackWidget(QWidget):
                     self.form.addRow(label, row)
                 else:
                     self.form.addRow(label, ent)
+        even_out(self.grp)
+        guard_wheel(self.grp)
 
     def _num(self, i, key, lo, step, lbl, sc):
         if i >= len(self.stack):

@@ -63,6 +63,7 @@ def _main():
         sys.exit("PySide6 is missing.  Install it with:  pip install PySide6-Essentials\\n"
                  "(on Zorin/Ubuntu 24.04: pip install --break-system-packages PySide6-Essentials, or use a venv)")
     cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "ffrec-qt" / (VERSION + "-" + DIGEST)
+    uidir = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "ffrec-qt" / "ui"
     if not (cache / "ffrec.py").exists():
         tmp = cache.with_name(cache.name + ".tmp%d" % os.getpid())
         shutil.rmtree(tmp, ignore_errors=True)
@@ -71,10 +72,15 @@ def _main():
             tmp.rename(cache)
         except OSError:                      # another instance got there first
             shutil.rmtree(tmp, ignore_errors=True)
+        # a layout that is still the original of an older build was never edited: replace it with the new one
+        for f in (cache / "qt" / "ui").glob("*.ui"):
+            mine = uidir / f.name
+            if mine.exists() and any(o.read_bytes() == mine.read_bytes()
+                                     for o in cache.parent.glob("v*-*/qt/ui/" + f.name)):
+                shutil.copy2(f, mine)
         for old in cache.parent.glob("v*-*"):      # drop the code of older builds
             if old != cache and ".tmp" not in old.name:
                 shutil.rmtree(old, ignore_errors=True)
-    uidir = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "ffrec-qt" / "ui"
     uidir.mkdir(parents=True, exist_ok=True)
     reset = "--reset-ui" in args
     if reset:

@@ -23,8 +23,11 @@ python3 qt/ffrec_qt.py --tab video        # start on a tab: preview video audio 
 python3 qt/ffrec_qt.py --ui-dir ~/my_ui   # use a copy of the ui folder (the one you edit)
 ```
 
-Nothing is written until you press **Save to preset**; it then writes the settings of every tab
-into the current preset, in one write. **Revert** goes back to the saved values.
+The settings of every tab are written into the current preset when a recording starts, when another preset is
+loaded and when the window is closed, as in the Tk program. The bar at the top names the preset in use; the bar at
+the bottom shows the status and the last file.
+
+The flat look is one style sheet in `style.py` (light and dark, it follows the desktop).
 
 ## Edit the layout yourself
 
@@ -34,7 +37,7 @@ pyside6-designer qt/ui/audio_tab.ui       # (or any other .ui file) or the Qt De
 
 Keep `ffrec_qt.py` running while you edit: every time you save a `.ui` file in Designer that tab
 rebuilds itself and keeps the values you have typed. Anything wrong in the file (a mistyped name, a
-button with no code) is listed in the line at the bottom of the window.
+button with no code) is listed in the log. Start with `--dev` to see it in the window, with a **Reload .ui** button.
 
 Move, resize, rename the text of, add or delete widgets freely. Only the **object names** matter:
 
@@ -114,6 +117,9 @@ runs, one after the other (needs PySide6 and ffmpeg; with `xvfb-run` it also doe
 | `t_qt_output.py` | The Output, Audio, Log and Presets tabs (about 156 checks). |
 | `t_qt_tabs.py` | Video, Preview and Effects tabs, the bar, saving and loading, `.ui` name checks. |
 | `t_qt_record.py` | **Real recordings** from the window with synthetic cameras and microphones (lavfi): one camera, extra seconds after Stop, picture-in-picture, separate files, mkv tracks, errors, live preview, camera test, hardware zoom and pan, zoom check, image dialog, detached windows, raw then encode, two passes, sync fix, silence warning, HLS web server, closing during a recording. |
+| `t_qt_preview.py` | The running preview follows effects, settings and presets; closing the program closes the detached windows. |
+| `t_qt_sizes.py` | Controls of one group have the same height and width, with a normal and a bigger font; the flat style, light and dark. |
+| `t_qt_terminal.py` | The ffmpeg helpers do not touch the terminal (a background job that does is frozen). |
 | `t_qt_parity.py` | Same commands as the Tk program for 20 presets. |
 | `t_qt_screen.py CASE` | Desktop capture: manual stop, the share ending by itself, a silent share, a killed ffmpeg (X11), the tray icon, choosing again what to share (Wayland, with a stand-in for the portal). |
 

@@ -27,7 +27,8 @@ pass=0; fail=0; skip=0
 run() {  # name timeout command...
   name=$1; to=$2; shift 2
   if [ "$ONLY" != "  " ] && [[ "$ONLY" != *" $name "* ]]; then return; fi
-  out=$(eval "$ISO timeout $to $*" 2>&1); rc=$?
+  # no keyboard: `timeout` makes a background job, and Linux freezes one that touches the terminal
+  out=$(eval "$ISO timeout $to $*" 2>&1 </dev/null); rc=$?
   echo "$out" > "$LOGS/$name.log"
   n=$(echo "$out" | grep -c '^ok')
   if echo "$out" | grep -q "^SKIP"; then skip=$((skip+1)); echo "$(echo "$out" | grep -m1 "^SKIP")   ($name)"
@@ -38,6 +39,9 @@ run() {  # name timeout command...
 run output    300 "$PY $ROOT/t_qt_output.py"
 run tabs      300 "$PY $ROOT/t_qt_tabs.py"
 run recording 900 "$PY $ROOT/t_qt_record.py"
+run preview   300 "$PY $ROOT/t_qt_preview.py"
+run sizes     120 "$PY $ROOT/t_qt_sizes.py"
+run terminal   60 "$PY $ROOT/t_qt_terminal.py"
 run bundle    300 "$PY $ROOT/t_qt_bundle.py"
 if [ -n "$XV" ]; then
   run parity 400 "$XV $PY $ROOT/t_qt_parity.py"

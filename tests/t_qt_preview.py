@@ -1,0 +1,267 @@
+"""The live preview of the Qt window follows the settings (effects, layout, presets...), and closing
+the program closes the detached windows too. The cameras are synthetic ffmpeg pictures."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "qt"))
+try:
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication
+except ImportError:
+    print("SKIP: PySide6 is not installed")
+    sys.exit(0)
+import ffrec_qt as q
+
+fails = []
+
+
+def check(name, cond, extra=""):
+    print(("ok   " if cond else "FAIL ") + name + (f"  [{extra}]" if (extra and not cond) else ""))
+    if not cond:
+        fails.append(name)
+
+
+app = QApplication.instance() or QApplication([])
+core = q.load_core()
+tmp = Path(tempfile.mkdtemp(prefix="ffrec_qt_pv_"))
+PRES = tmp / "presets.json"
+q.use_presets_file(core, PRES)
+core.list_cameras = lambda: [("CamA", "/dev/video0"), ("CamB", "/dev/video2")]
+core.list_screens = lambda *a, **k: []
+core.detect_modes = lambda d: {"640x480": [30, 15], "320x240": [30, 15]}
+core.list_microphones = lambda: [(core.DEFAULT_MIC, "default")]
+core.detect_caps = lambda dev, screen=False: {"hw_zoom": None, "hw_pan": {"pan_x": None, "pan_y": None},
+                                              "hw_flip": {"flip_h": False, "flip_v": False},
+                                              "hw_af": None, "hw_focus": None}
+
+
+def pump(seconds, until=None):
+    end = time.time() + seconds
+    while time.time() < end:
+        app.processEvents()
+        if until is not None and until():
+            return True
+        time.sleep(0.02)
+    return until() if until else None
+
+
+def make(preset=None, **others):
+    base = {"folder": str(tmp / "videos"), "hw": False, "res": "640x480", "fps": "30", "audio": False}
+    PRES.write_text(json.dumps({"current": "P", "presets": {
+        "P": {**base, **(preset or {})}, **{k: {**base, **v} for k, v in others.items()}}}))
+    w = q.Window(core, q.DEFAULT_UI_DIR, "P", watch=False)
+    e = w.engine
+    e.messagebox.silent = True
+    w.cmds = []                                    # the real preview commands, in the order they started
+
+    def spawn(cmd, **kw):
+        w.cmds.append(" ".join(cmd))
+        pw, ph = e._preview_dims()
+        return subprocess.Popen(["ffmpeg", "-loglevel", "error", "-re", "-f", "lavfi", "-i", f"color=red:s={pw}x{ph}:r=15",
+                                 "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"], stdin=subprocess.DEVNULL, **kw)
+    e._spawn = spawn
+    w.show()
+    pump(0.8)
+    return w
+
+
+def restarts(w, act, wait=1.3):
+    """How many times the preview started again after act()."""
+    n = len(w.cmds)
+    act()
+    pump(wait)
+    return len(w.cmds) - n
+
+
+def preview_on(w):
+    w.preview.get("btn_preview").click()
+    pump(1.2)
+    return w.engine.preview_proc is not None
+
+
+# ------------------------------------------------------------------ 1. effects
+w = make()
+v, fx, e = w.video, w.effects, w.engine
+check("1a no preview is started by a change while it is off", restarts(w, lambda: fx.fx_video.add("vignette" if "vignette" in core.VFX else next(iter(core.VFX)))) == 0
+      and e.preview_proc is None)
+fx.fx_video.clear()
+check("1b the preview runs", preview_on(w), str(w.log_lines[-3:]))
+plain = w.cmds[-1]
+fid = next(f for f in core.VFX if core.fx_chain(core.VFX, [{"f": f, "on": True, "p": core.fx_defaults(core.VFX, f)}],
+                                                {"w": 640, "h": 480, "fps": 30}))
+n = restarts(w, lambda: fx.fx_video.add(fid))
+check("1c adding an effect restarts it once", n == 1, str(n))
+check("1d the new command has the effect", w.cmds[-1] != plain, w.cmds[-1])
+n = restarts(w, lambda: w.effects.get("cfg_fx_bypass").setChecked(True))
+check("1e Compare shows the picture without effects", n == 1 and w.cmds[-1] == plain, f"{n} {w.cmds[-1]}")
+n = restarts(w, lambda: w.effects.get("cfg_fx_bypass").setChecked(False))
+check("1f and back with them", n == 1 and w.cmds[-1] != plain, str(n))
+n = restarts(w, fx.fx_video.clear)
+check("1g Clear all restarts it too", n == 1 and w.cmds[-1] == plain, str(n))
+n = restarts(w, lambda: [fx.fx_video.preset(p) for p in list(core.VFX_PRESETS)[:3]])
+check("1h several quick changes make one restart", n == 1, str(n))
+
+# ------------------------------------------------------------------ 2. the other settings
+n = restarts(w, lambda: v.get("cfg_shape1").setCurrentText("Ellipse"))
+check("2a the shape of the picture", n == 1, str(n))
+n = restarts(w, lambda: v.get("cfg_fps").setCurrentText("15"))
+check("2b the frame rate", n == 1, str(n))
+n = restarts(w, lambda: v.get("cfg_res").setCurrentText("320x240"))
+check("2c the resolution, once", n == 1 and "320x240" in w.cmds[-1], str(n))
+n = restarts(w, lambda: v.get("cfg_cam2_on").setChecked(True))
+check("2d a second camera", n >= 1 and "/dev/video2" in w.cmds[-1], f"{n} {w.cmds[-1]}")
+n = restarts(w, lambda: v.get("cfg_layout").setCurrentText(core.LAYOUT_PIP))
+check("2e the layout", n >= 1, str(n))
+free = next(c for c, b in v.pos_btns[1].items() if b.isEnabled() and c not in ("full", v.pos_of(1)))
+n = restarts(w, lambda: v.pos_btns[1][free].click())
+check("2f the place of an inset", n == 1, str(n))
+n = restarts(w, lambda: v.get("cfg_mx2").setValue(50))
+check("2g the position inside its place", n == 1, str(n))
+n = restarts(w, lambda: v.get("btn_centre2").click())
+check("2h the Centre button", n == 1, str(n))
+n = restarts(w, lambda: w.preview.get("cfg_flip_h").setChecked(True))
+check("2i flip restarts it once", n == 1, str(n))
+n = restarts(w, lambda: (w.page.get("cfg_template").setText("other"), v.get("cfg_quality").setValue(30)))
+check("2j settings that do not change the picture leave it running", n == 0, str(n))
+w.close()
+
+# ------------------------------------------------------------------ 3. presets
+w = make({}, Q={"res": "320x240"})
+e = w.engine
+w.load_preset("Q")
+pump(0.5)
+check("3a a preset does not start a preview that was off", e.preview_proc is None and not w.cmds)
+w.load_preset("P")
+preview_on(w)
+e.toggle_detach()
+pump(1.5)
+n = restarts(w, lambda: w.load_preset("Q"))
+check("3b loading a preset restarts the preview with it", n >= 1 and "scale=320:240" in w.cmds[-1] and e.preview_proc is not None, f"{n} {w.cmds[-1]}")
+check("3c the picture still goes to the detached window", e._pv_win is not None and not e._pv_win.label.pixmap().isNull())
+check("3d and the rebuilt tab says so", "Attach" in w.preview.get("btn_detach").text()
+      and "own window" in w.preview.get("lbl_picture").text(), w.preview.get("btn_detach").text())
+n = restarts(w, lambda: w.video.get("cfg_shape1").setCurrentText("Ellipse"))
+check("3e the rebuilt tabs restart it as well", n == 1, str(n))
+w.close()
+
+
+# ------------------------------------------------------------------ 4. closing with detached windows
+def quits(w):
+    """Close the main window inside the real event loop: does the program end by itself?"""
+    QTimer.singleShot(100, w.close)
+    guard = QTimer()
+    guard.setSingleShot(True)
+    guard.timeout.connect(lambda: app.exit(7))
+    guard.start(5000)
+    rc = app.exec()
+    guard.stop()
+    return rc == 0
+
+
+for name, running in (("4a preview off", False), ("4b preview running", True)):
+    w = make()
+    e = w.engine
+    e.toggle_detach()
+    if running:
+        preview_on(w)
+    p = e.preview_proc
+    win = e._pv_win
+    check(name + ": the detached window is open", win is not None and win.isVisible())
+    check(name + ": closing the main window ends the program", quits(w))
+    check(name + ": the detached window is gone and ffmpeg stopped",
+          e._pv_win is None and (p is None or p.poll() is not None))
+w = make({"xcams": json.dumps([{"on": True, "dev": "CamB", "res": "Auto", "fps": "Auto"}])})
+w.engine.toggle_cam_window(1)
+pump(0.2)
+check("4c the window of a camera does not keep it open either", quits(w) and not w.engine.cam_win)
+w = make()
+e = w.engine
+e.toggle_detach()
+e.proc = subprocess.Popen(["sleep", "30"])
+e.messagebox.answers = False
+w.close()
+check("4d answering No while recording keeps both windows", w.isVisible() and e._pv_win is not None and e._pv_win.isVisible())
+e.messagebox.answers = True
+w.close()
+check("4e answering Yes closes both", not w.isVisible() and e._pv_win is None and e.proc.poll() is not None)
+
+
+# ------------------------------------------------------------------ 5. the sizes offered for a shared Wayland screen
+class Screen:
+    def __init__(self, w, h, ratio):
+        self.wh, self.ratio = q.QWidget().size(), ratio
+        self.wh.setWidth(w)
+        self.wh.setHeight(h)
+
+    def name(self):
+        return "DP-3"
+
+    def size(self):
+        return self.wh
+
+    def devicePixelRatio(self):
+        return self.ratio
+
+
+import host
+real_app = host.QApplication
+core.list_screens = lambda *a, **k: [("Screen (Wayland, PipeWire)", "screen:wayland")]
+
+
+def offered(screens, res="3840x2160", desktop=None, kernel=()):
+    core.desktop_modes = lambda: desktop or {}
+    core.kernel_modes = lambda _name: list(kernel)
+    host.QApplication = type("App", (), {"screens": staticmethod(lambda: screens), "processEvents": real_app.processEvents})
+    w = make({"device": "Screen (Wayland, PipeWire)", "res": res})
+    host.QApplication = real_app
+    cb = w.video.get("cfg_res")
+    return w, [cb.itemText(i) for i in range(cb.count())]
+
+
+w, sizes = offered([Screen(3840, 2160, 1.0)])
+check("5a a 4K screen offers 4K and the smaller sizes", sizes[:4] == ["Auto", "3840x2160", "2560x1440", "1920x1080"], str(sizes))
+check("5b a preset saved with 4K keeps it", w.cfg["res"] == "3840x2160", w.cfg["res"])
+w.close()
+w, sizes = offered([Screen(1920, 1080, 2.0)])
+check("5c also with the desktop scaled to 200%", "3840x2160" in sizes, str(sizes))
+w.close()
+w, sizes = offered([Screen(1920, 1080, 1.0), Screen(3840, 2160, 1.0)])
+check("5d also when the 4K screen is the second one", "3840x2160" in sizes, str(sizes))
+w.close()
+w, sizes = offered([Screen(1920, 1080, 1.0)], "Auto")
+check("5e a full HD screen is not offered 4K", "3840x2160" not in sizes and "1920x1080" in sizes, str(sizes))
+w.engine._feed_go = lambda: None
+w.engine._feed_ready({"feed": {"w": 3840, "h": 2160}})
+cb = w.video.get("cfg_res")
+check("5f after sharing, the list has the real size of what is shared", cb.findText("3840x2160") >= 0,
+      str([cb.itemText(i) for i in range(cb.count())]))
+cb.setCurrentText("3840x2160")
+check("5g and choosing it records at 4K", tuple(w.engine.screen_out()) == (3840, 2160), str(w.engine.screen_out()))
+w.close()
+# a 4K screen at 150%: Qt says 2560x1440 with the scale rounded up to 2
+for how, kw in (("the desktop", {"desktop": {"DP-3": (3840, 2160)}}), ("the kernel", {"kernel": [(3840, 2160), (4096, 2160), (1920, 1080)]})):
+    w, sizes = offered([Screen(2560, 1440, 2.0)], **kw)
+    check(f"5h 4K at 150%, size from {how}: 4K is the largest", sizes[:3] == ["Auto", "3840x2160", "2560x1440"], str(sizes))
+    check(f"5i 4K at 150%, size from {how}: a preset with 4K keeps it", w.cfg["res"] == "3840x2160", w.cfg["res"])
+    w.close()
+w, sizes = offered([Screen(2560, 1440, 2.0)])
+check("5j without any real size, 4K is still in the list", "3840x2160" in sizes, str(sizes))
+w.close()
+real = core.real_size
+check("5k a screen that is turned", real("DP-3", 1440, 2560, 2.0, {"DP-3": (3840, 2160)}) == (2160, 3840))
+check("5l full HD at 125%", real("DP-3", 1536, 864, 2.0, {"DP-3": (1920, 1080)}) == (1920, 1080))
+mode = lambda w, h, now: (f"{w}x{h}", w, h, 60.0, 1.0, [1.0, 2.0], {"is-current": True} if now else {})
+state = (1, [(("DP-3", "V", "P", "S"), [mode(4096, 2160, False), mode(3840, 2160, True)], {}),
+             (("HDMI-1", "V", "P", "S"), [mode(1920, 1080, False)], {})], [], {})
+check("5m the answer of GNOME is read: the mode in use, no screen that is off", core.current_modes(state) == {"DP-3": (3840, 2160)},
+      str(core.current_modes(state)))
+
+print("\n" + ("ALL QT PREVIEW PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
+sys.exit(1 if fails else 0)

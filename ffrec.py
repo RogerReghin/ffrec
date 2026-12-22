@@ -274,7 +274,7 @@ def _ffmpeg_list(kind):
         return _CAPS[kind]
     names = set()
     try:
-        out = subprocess.run(["ffmpeg", "-hide_banner", "-" + kind], capture_output=True, text=True,
+        out = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-" + kind], capture_output=True, text=True,
                              timeout=15).stdout
         for line in out.splitlines():
             parts = line.split()
@@ -525,7 +525,7 @@ def silence_level(path, seconds=900):
     """Loudest sample (dB) in the first `seconds` of the sound of a file; None if there is no sound
     track or it cannot be read. About -91 dB or lower means silence."""
     try:
-        q = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-t", str(seconds), "-i", path, "-vn",
+        q = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-t", str(seconds), "-i", path, "-vn",
                             "-af", "volumedetect", "-f", "null", "-"], capture_output=True,
                            text=True, timeout=300).stderr
     except (OSError, subprocess.TimeoutExpired):
@@ -583,12 +583,12 @@ def two_pass_encode(path, v):
     enc = video_encoder_args(cv, "rec", engine="sw")
     logbase = base + ".2pass"
     try:
-        r1 = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", path, "-an"]
+        r1 = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i", path, "-an"]
                             + enc + ["-pass", "1", "-passlogfile", logbase, "-f", "null", os.devnull],
                             capture_output=True, text=True, timeout=7200)
         if r1.returncode:
             return False, "two-pass, first pass failed: " + (r1.stderr.strip().splitlines() or [""])[-1], ""
-        r2 = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", path, "-map", "0"]
+        r2 = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i", path, "-map", "0"]
                             + enc + ["-pass", "2", "-passlogfile", logbase, "-c:a", "copy", out],
                             capture_output=True, text=True, timeout=7200)
         if r2.returncode:
@@ -1163,7 +1163,7 @@ def detect_ffmpeg_sources():
     found = []
     for dev in SOURCE_DEVICES[:3]:
         try:
-            out = subprocess.run(["ffmpeg", "-hide_banner", "-sources", dev], capture_output=True,
+            out = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-sources", dev], capture_output=True,
                                  text=True, timeout=8).stdout
         except (OSError, subprocess.TimeoutExpired):
             continue
@@ -1358,7 +1358,7 @@ def fix_sync(path, delta):
     base, ext = os.path.splitext(path)
     tmp = base + ".syncfix" + ext
     off = f"{abs(delta):.3f}"
-    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
+    cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y"]
     if delta > 0:
         cmd += ["-i", path, "-itsoffset", off, "-i", path]
     else:
@@ -1384,7 +1384,7 @@ def fix_sync(path, delta):
 def compare_frames(a, b):
     """Similarity of two pictures of the same size, 0..1 (SSIM), or None if it can't be measured."""
     try:
-        r = subprocess.run(["ffmpeg", "-hide_banner", "-i", a, "-i", b, "-lavfi", "ssim",
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-i", a, "-i", b, "-lavfi", "ssim",
                             "-f", "null", "-"], capture_output=True, text=True, timeout=30)
     except Exception:
         return None
@@ -1404,7 +1404,7 @@ def grab_zoom_frame(device, res, fps, out_png, zoom_value, seconds=5):
         except Exception:
             pass
 
-    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "v4l2",
+    cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-f", "v4l2",
            "-input_format", "mjpeg", "-video_size", res, "-framerate", str(fps), "-i", device,
            "-vf", "fps=2,scale=320:-2", "-update", "1", "-t", str(seconds), out_png]
     set_zoom()
@@ -1749,10 +1749,58 @@ def list_screens(session, fallback_size):
     return out
 
 
+def current_modes(state):
+    """{connector: (w, h)} in real pixels, from the answer of GNOME's GetCurrentState."""
+    out = {}
+    for monitor in state[1]:
+        for mode in monitor[1]:
+            if mode[6].get("is-current"):
+                out[monitor[0][0]] = (int(mode[1]), int(mode[2]))
+    return out
+
+
+def desktop_modes():
+    """{connector: (w, h)} of the screens in use, asked from the GNOME desktop; {} on another desktop."""
+    try:
+        from gi.repository import Gio
+        name = "org.gnome.Mutter.DisplayConfig"
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        return current_modes(bus.call_sync(name, "/org/gnome/Mutter/DisplayConfig", name, "GetCurrentState", None,
+                                           None, Gio.DBusCallFlags.NO_AUTO_START, 2000, None).unpack())
+    except Exception:
+        return {}
+
+
+def kernel_modes(connector):
+    """[(w, h)] the monitor on this connector can show, or of all monitors when it is not known."""
+    files = glob.glob(f"/sys/class/drm/card*-{glob.escape(connector)}/modes") if connector else []
+    out = []
+    for path in files or glob.glob("/sys/class/drm/card*-*/modes"):
+        try:
+            with open(path) as f:
+                out += [(int(w), int(h)) for w, h in re.findall(r"^(\d+)x(\d+)$", f.read(), re.M)]
+        except OSError:
+            pass
+    return out
+
+
+def real_size(connector, w, h, scale, desktop):
+    """The real pixels of a screen that a toolkit calls w x h with this scale. Multiplying is not enough:
+    at 150% a 4K screen is reported as 2560x1440 with the scale rounded up to 2, which gives 5120x2880.
+    `desktop` is the answer of desktop_modes()."""
+    def turned(mode):
+        return mode if (mode[0] >= mode[1]) == (w >= h) else (mode[1], mode[0])
+    if connector in desktop:
+        return turned(desktop[connector])
+    fits = [m for m in map(turned, list(desktop.values()) or kernel_modes(connector))
+            if w <= m[0] <= w * scale + 2 and abs(m[0] * h - m[1] * w) <= 0.01 * m[0] * h]
+    return max(fits, default=(round(w * scale), round(h * scale)))
+
+
 def screen_sizes(w, h):
     """Output sizes offered for a screen of w x h: the real size and smaller ones of the same shape."""
     sizes = [f"{w - w % 2}x{h - h % 2}"]
-    for ow in (2560, 1920, 1600, 1280, 1024, 854):
+    for ow in (3840, 2560, 1920, 1600, 1280, 1024, 854):
         if ow < w:
             oh = int(round(ow * h / w))
             oh -= oh % 2
@@ -1950,7 +1998,7 @@ def probe_stream(portal, feed, keepalive):
         fw, fh = int(sizes[-1][0]), int(sizes[-1][1])
         crop = (0, 0, 0, 0)
         if feed.get("source_type") == 2 and shutil.which("ffmpeg"):
-            r = subprocess.run(["ffmpeg", "-hide_banner", "-f", "rawvideo", "-pixel_format",
+            r = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-f", "rawvideo", "-pixel_format",
                                 "yuv420p", "-video_size", f"{fw}x{fh}", "-i", raw, "-vf",
                                 "cropdetect=limit=24:round=2:reset=0", "-f", "null", "-"],
                                capture_output=True, text=True, timeout=20)
@@ -2548,7 +2596,7 @@ def apply_flat_theme(root):
 
 
 def _loudness(path):
-    q = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", path, "-af",
+    q = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-i", path, "-af",
                         "ebur128=peak=true,silencedetect=n=-50dB:d=0.5", "-f", "null", "-"],
                        capture_output=True, text=True, timeout=60).stderr
     lufs = re.findall(r"I:\s+(-?[\d.]+|-inf) LUFS", q)
@@ -2562,7 +2610,7 @@ def audio_record(inputs, seconds=5):
     d = tempfile.mkdtemp(prefix="ffrec_atest_")
     raw = os.path.join(d, "raw.wav")
     try:
-        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"] + inputs +
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y"] + inputs +
                            ["-t", str(seconds), "-ac", "2", "-ar", "48000", raw],
                            capture_output=True, text=True, timeout=seconds + 25)
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -2578,7 +2626,7 @@ def audio_apply(raw, filters, name="proc.wav"):
     proc = os.path.join(os.path.dirname(raw), name)
     af = filters or "anull"
     try:
-        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", raw, "-af", af, proc],
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i", raw, "-af", af, proc],
                            capture_output=True, text=True, timeout=60)
         if r.returncode:
             return {"ok": False, "msg": "The effects failed: " + (r.stderr.strip().splitlines() or ["?"])[-1]}

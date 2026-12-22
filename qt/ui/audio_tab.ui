@@ -18,8 +18,7 @@
    <item>
     <widget class="QGroupBox" name="grp_audio">
      <property name="title"><string>Audio</string></property>
-     <layout class="QGridLayout" name="gridLayout_audio">
-      <property name="columnStretch"><string>0,1,0,0</string></property>
+     <layout class="QGridLayout" name="gridLayout_audio" columnstretch="0,1,0,0">
       <item row="0" column="0">
        <widget class="QLabel" name="label_mon_gain">
         <property name="text"><string>System sound volume</string></property>
@@ -85,8 +84,7 @@
    <item>
     <widget class="QGroupBox" name="grp_mics">
      <property name="title"><string>Microphones (mixed together)</string></property>
-     <layout class="QGridLayout" name="gridLayout_mics">
-      <property name="columnStretch"><string>0,1,0,0</string></property>
+     <layout class="QGridLayout" name="gridLayout_mics" columnstretch="0,1,0,0">
       <item row="0" column="0">
        <widget class="QCheckBox" name="cfg_audio">
         <property name="text"><string>Microphone 1</string></property>

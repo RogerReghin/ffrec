@@ -33,6 +33,7 @@ from qtbase import SettingsPage, UiPage
 from pages_video import PreviewPage, VideoPage
 from pages_fx import EffectsPage, EffectStackWidget
 from host import Host, normalise
+import style
 
 
 class OutputPage(SettingsPage):
@@ -496,7 +497,7 @@ class Window(QMainWindow):
     SETTINGS_TABS = ("preview", "video", "audio", "effects", "output")   # the tabs that show settings
     CONTROLS = "controls_bar.ui"
 
-    def __init__(self, core, ui_dir=DEFAULT_UI_DIR, preset=None, watch=True):
+    def __init__(self, core, ui_dir=DEFAULT_UI_DIR, preset=None, watch=True, dev=False):
         super().__init__()
         self.core, self.ui_dir = core, Path(ui_dir)
         store = core.load_store()
@@ -509,28 +510,42 @@ class Window(QMainWindow):
         self.log_lines = []
         self.reloads = 0
         self._dirty = set()
-        self._show_title()
 
+        style.apply(QApplication.instance())
         central = QWidget()
         col = QVBoxLayout(central)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(0)
+        top = QFrame()                           # the preset in use, always visible at the top
+        top.setObjectName("preset_bar")
+        row = QHBoxLayout(top)
+        row.setContentsMargins(14, 7, 14, 7)
+        self.lbl_preset = QLabel("")
+        self.lbl_preset.setObjectName("lbl_preset")
+        self.lbl_preset.setTextFormat(Qt.PlainText)
+        row.addWidget(self.lbl_preset)
+        col.addWidget(top)
         self.tabs = QTabWidget()
-        col.addWidget(self.tabs, 1)
-        self.controls_slot = QVBoxLayout()
-        col.addLayout(self.controls_slot)
+        body = QVBoxLayout()
+        body.setContentsMargins(10, 6, 10, 0)
+        body.addWidget(self.tabs)
+        col.addLayout(body, 1)
+        self.dev_bar = QWidget()                 # only with --dev: what happened to the .ui files
+        row = QHBoxLayout(self.dev_bar)
+        row.setContentsMargins(14, 6, 14, 0)
         self.status = QLabel("")
         self.status.setWordWrap(True)
-        bar = QHBoxLayout()
-        bar.addWidget(self.status, 1)
-        self.btn_save = QPushButton("Save to preset")
-        self.btn_save.clicked.connect(self.save)
-        self.btn_revert = QPushButton("Revert")
-        self.btn_revert.clicked.connect(self.revert)
+        row.addWidget(self.status, 1)
         self.btn_reload = QPushButton("Reload .ui")
         self.btn_reload.clicked.connect(lambda: self.reload_ui())
-        for b in (self.btn_reload, self.btn_revert, self.btn_save):
-            bar.addWidget(b)
-        col.addLayout(bar)
+        row.addWidget(self.btn_reload)
+        self.dev_bar.setVisible(dev)
+        col.addWidget(self.dev_bar)
+        self.controls_slot = QVBoxLayout()
+        col.addLayout(self.controls_slot)
         self.setCentralWidget(central)
+        even_out(central)
+        self._show_title()
 
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
@@ -553,6 +568,7 @@ class Window(QMainWindow):
 
     def _show_title(self):
         self.setWindowTitle(f"ffrec {self.core.APP_VERSION} — Qt proof of concept — preset: {self.preset}")
+        self.lbl_preset.setText("Current preset: " + self.core.shorten(self.preset, 90))
 
     @property
     def page(self):
@@ -681,6 +697,7 @@ class Window(QMainWindow):
         if (e.proc and e.proc.poll() is None) or (e.test_proc and e.test_proc.poll() is None):
             e.messagebox.showinfo("Load preset", "Stop the recording or test first, then load the preset.")
             return
+        previewing = bool(e.preview_proc)
         e._stop_preview()
         self.save_current()                      # the preset being left keeps its latest settings
         store = self.core.load_store()
@@ -697,6 +714,8 @@ class Window(QMainWindow):
         self.pages["presets"].refresh()
         self.set_status(f"Loaded preset '{name}'.")
         self.log(f"Preset '{name}' loaded.")
+        if previewing:
+            e._start_preview()                   # the preview goes on, with the new preset
 
     # ---- (re)building the tabs from their .ui files
     def _build(self, key, path):
@@ -730,6 +749,9 @@ class Window(QMainWindow):
             except Exception as e:     # a half-saved or broken .ui: keep what is on screen
                 errors.append(f"Could not load {fn}: {e}")
                 continue
+            even_out(page.widget)
+            if key in self.SETTINGS_TABS:
+                make_scrollable(page)
             idx = [k for k, _t, _f in self.TABS].index(key)
             self.tabs.blockSignals(True)
             if old:
@@ -759,6 +781,7 @@ class Window(QMainWindow):
                     self.controls.widget.deleteLater()
                     self.controls.deleteLater()
                 self.controls_slot.addWidget(bar.widget)
+                even_out(bar.widget)
                 self.controls = bar
                 self.reloads += 1
         if errors:
@@ -780,6 +803,7 @@ class Window(QMainWindow):
         for pg in self.settings_pages():
             if pg is not sender:
                 pg.refresh()
+        self.engine.settings_changed()
 
     def _file_changed(self, path):
         self._dirty.add(str(path))
@@ -802,20 +826,8 @@ class Window(QMainWindow):
     def set_status(self, text, error=False):
         self.status.setStyleSheet("color: #b45309;" if error else "color: gray;")
         self.status.setText(text)
-
-    def save(self):
-        name = self.save_current()
-        self.set_status(f"Saved the settings of all the tabs to preset '{name}'.")
-        self.log(f"Settings saved to preset '{name}'.")
-
-    def revert(self):
-        store = self.core.load_store()
-        if self.preset in store["presets"]:
-            self.cfg.clear()
-            self.cfg.update(self._cfg_of(store, self.preset))
-        for pg in self.settings_pages():
-            pg.reload_from_cfg()
-        self.set_status("Back to the saved values of the preset.")
+        if error and self.dev_bar.isHidden():
+            self.log(text)                       # the line is not on screen: say it in the log
 
 
 def main(argv=None):
@@ -825,6 +837,7 @@ def main(argv=None):
     ap.add_argument("--presets", help="use this presets file instead of ~/.config/ffrec/presets.json")
     ap.add_argument("--preset", help="preset to show (default: the current one)")
     ap.add_argument("--no-watch", action="store_true", help="do not reload when a .ui file changes")
+    ap.add_argument("--dev", action="store_true", help="show the line about the .ui files, with Reload")
     ap.add_argument("--screenshot", metavar="PNG",
                     help="save a picture of the window and quit (of the tab chosen with --tab)")
     ap.add_argument("--tab", default="preview", help="tab to show first: preview, video, audio, effects, output, log or presets")
@@ -835,8 +848,7 @@ def main(argv=None):
     if args.presets:
         use_presets_file(core, args.presets)
     app = QApplication(sys.argv[:1])
-    app.setStyle("Fusion")
-    win = Window(core, args.ui_dir, args.preset, watch=not args.no_watch)
+    win = Window(core, args.ui_dir, args.preset, watch=not args.no_watch, dev=args.dev)
     win.show_tab(int(args.tab) if args.tab.isdigit() else args.tab)
     win.show()
     if args.screenshot:

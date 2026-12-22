@@ -30,6 +30,19 @@ check("3a an edited .ui file is kept on the next start", "<!-- mine -->" in (ui 
 run("--reset-ui", "--screenshot", str(tmp / "s3.png"))
 check("3b --reset-ui restores it", "<!-- mine -->" not in (ui / "log_tab.ui").read_text())
 check("3c ... and keeps the edited one as .bak", "<!-- mine -->" in (ui / "log_tab.ui.bak").read_text())
+# an older build whose Log layout was different: the layouts nobody edited get the new version, the edited one stays
+cache = tmp / "cache/ffrec-qt"
+new = next(cache.glob("v99-*"))
+old = cache / "v98-0123456789ab"
+new.rename(old)
+for name in ("log_tab.ui", "audio_tab.ui"):
+    for folder in (old / "qt/ui", ui):
+        (folder / name).write_text("<!-- old original -->")
+(ui / "audio_tab.ui").write_text((ROOT / "qt/ui/audio_tab.ui").read_text() + "\n<!-- mine -->\n")
+r = run("--screenshot", str(tmp / "s4.png"))
+check("3d a new build updates a layout that was never edited", r.returncode == 0
+      and (ui / "log_tab.ui").read_bytes() == (ROOT / "qt/ui/log_tab.ui").read_bytes())
+check("3e ... and leaves an edited one alone", "<!-- mine -->" in (ui / "audio_tab.ui").read_text())
 d = tmp / "src"
 subprocess.run([sys.executable, single, "--extract", str(d)], env=env, check=True, capture_output=True)
 check("4a --extract gives ffrec.py unchanged", filecmp.cmp(d / "ffrec.py", ROOT / "ffrec.py", shallow=False))

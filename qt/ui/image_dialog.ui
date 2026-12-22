@@ -4,8 +4,7 @@
  <widget class="QDialog" name="ImageDialog">
   <property name="windowTitle"><string>Image adjustments</string></property>
   <property name="minimumSize"><size><width>480</width><height>0</height></size></property>
-  <layout class="QGridLayout" name="grid_img">
-   <property name="columnStretch"><string>0,1,0</string></property>
+  <layout class="QGridLayout" name="grid_img" columnstretch="0,1,0">
    <item row="0" column="0">
     <widget class="QLabel" name="label_img_brightness">
      <property name="text"><string>Brightness</string></property>

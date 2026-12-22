@@ -377,11 +377,13 @@ class Host(QObject):
         self._token_backup = None
         self.feed = None
         self.last_screen = None
+        self._screens_seen = None
         self._feed_job = self._feed_go = None
         self._feed_fps = 30
         self.img_win = None
         self.hw_af = self.hw_focus = self.hw_zoom = None
         self._focus_after = self._hw_after = self._restart_after = None
+        self._pv_state = None                # what the running preview was started with
         self.hw_flip = {"flip_h": False, "flip_v": False}
         self.hw_pan = {"pan_x": None, "pan_y": None}
         self._zoom_busy = self._guard_running = False
@@ -559,13 +561,20 @@ class Host(QObject):
 
     update_idletasks = update
 
+    def _screen_pixels(self):
+        """(w, h) of the largest screen in real pixels (Qt gives sizes after the desktop's scaling)."""
+        seen = tuple((s.name(), s.size().width(), s.size().height(), s.devicePixelRatio()) for s in QApplication.screens())
+        if self._screens_seen != seen:                       # asked again only when a screen has changed
+            desktop = self.core.desktop_modes()
+            sizes = [self.core.real_size(*one, desktop) for one in seen]
+            self._screens_seen, self._screens_size = seen, max(sizes, key=lambda wh: wh[0] * wh[1], default=(1920, 1080))
+        return self._screens_size
+
     def winfo_screenwidth(self):
-        s = QApplication.primaryScreen()
-        return s.size().width() if s else 1920
+        return self._screen_pixels()[0]
 
     def winfo_screenheight(self):
-        s = QApplication.primaryScreen()
-        return s.size().height() if s else 1080
+        return self._screen_pixels()[1]
 
     def withdraw(self):
         self.window.hide()
@@ -706,6 +715,9 @@ class Host(QObject):
     def _after_widgets(self):
         """After the tabs exist: what the Tk program does at the end of __init__."""
         self._detect_zoom()
+        if self._pv_win is not None:             # the tab was rebuilt while the preview is detached
+            self.btn_detach.config(text="⧈ Attach preview")
+            self.page("preview").show_text("The preview is in its own window.")
 
     def _fill_cam_modes(self, i, fps_only=False):
         v = self.page("video")
@@ -721,6 +733,27 @@ class Host(QObject):
 
     def _lock_widgets(self, busy):
         self.window.set_busy(bool(busy))
+
+    # the running preview follows the settings (the Tk program does this with variable traces)
+    def preview_state(self):
+        """Every setting that changes the picture of the live preview."""
+        c = self.core
+        keys = (("device", "res", "fps", "layout", "pip_grid", "preview_all", "fx_bypass", "vfx") + c.BG_KEYS
+                + c.BOX_KEYS + c.BOXS_KEYS + c.POS_KEYS + c.SHAPE_KEYS + c.ROUND_KEYS + c.BSIZE_KEYS
+                + c.MX_KEYS + c.MY_KEYS)
+        view = ("zoom_mode", "zoom_digital", "pan_x", "pan_y", "flip_h", "flip_v")
+        return ([self.v[k].get() for k in keys], [r for r in self.extras("cam") if r["on"]],
+                [[cam["cfg"][k] for k in view] for cam in self.cams])
+
+    def settings_changed(self):
+        """A setting changed on any tab: a running preview restarts when its picture depends on it."""
+        if (self.preview_proc and not self.proc and not self.test_proc
+                and self.preview_state() != self._pv_state):
+            self._schedule_preview_restart()
+
+    def _start_preview_go(self):
+        self.core.App._start_preview_go(self)
+        self._pv_state = self.preview_state()
 
     # the preview picture (in the tab, or in its own window)
     def _pv_label(self):
@@ -893,6 +926,15 @@ class Host(QObject):
             except Exception:
                 self.proc.kill()
         self._stop_preview()
+        if self.test_proc and self.test_proc.poll() is None:
+            self.test_proc.kill()
+        self._release(self.test_proc)
+        self._release(self.proc)
+        # the detached windows go too: Qt keeps the program running while one of them is open
+        if self._pv_win is not None:
+            self._attach_preview()
+        for i in list(self.cam_win):
+            self._close_cam_window(i, restart=False)
         self._tray_stop()
         self._stop_live_server()
         return True

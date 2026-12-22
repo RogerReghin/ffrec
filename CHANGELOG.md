@@ -3,6 +3,22 @@
 Every version is one commit; `git diff vA..vB` (by commit) shows the exact changes.
 Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 
+## v63 (Qt only, `ffrec.qt.v63.py`)
+- A running live preview restarts by itself when a setting that changes its picture is changed (picture
+  effects, cameras, frame rate, layout, shapes, places), and goes on after another preset is loaded.
+- Closing the main window also closes the detached preview and the camera windows, so the program ends.
+- A shared Wayland screen offers its real sizes again, up to 4K (the list was fixed at 1920x1080). The size comes
+  from the desktop or the kernel, so it is also right with a scaled desktop: 4K at 150% was offered as 5120x2880.
+- Buttons, lists and fields of a group have the same height and width; camera lists use the whole row.
+- A new single-file build updates the `.ui` files in `~/.config/ffrec-qt/ui` that were never edited.
+- The preset in use is shown at the top and the status bar is back at the bottom, as in the Tk program. The Save and
+  Revert buttons are gone (settings are saved by themselves); Reload .ui is only shown with `--dev`.
+- When the window is too low for a tab, the tab scrolls; its rows no longer overlap. The mouse wheel changes a list,
+  number or slider only after it was clicked.
+- Flat look, light and dark, with the colours of the Tk program.
+- `ffrec.py`: the ffmpeg helpers (silence check, sync fix, two passes, sound test) no longer read the keyboard. Started
+  as a background job of a terminal, the program froze after a recording.
+
 ## v62
 - Camera and microphone lists are always sorted alphabetically (natural order, ignores case), in the
   Audio tab dropdowns too, also after a rescan.

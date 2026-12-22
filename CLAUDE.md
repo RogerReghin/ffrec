@@ -45,7 +45,7 @@ python3 tools/build_qt_single.py NN                       # writes ffrec.qt.vNN.
 
 ```
 tests/run_all.sh              # Tk, 47 tests, several minutes
-tests/run_qt.sh               # Qt, 11 tests
+tests/run_qt.sh               # Qt, 14 tests
 tests/run_all.sh v41 persist  # only these; run_qt.sh takes names too
 ```
 

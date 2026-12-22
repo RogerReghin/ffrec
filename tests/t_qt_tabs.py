@@ -200,9 +200,6 @@ win.save_current()
 saved = json.loads(PRES.read_text())["presets"]["Work"]
 check("7d Save writes the settings of every tab", saved.get("res") == "1280x720" and "vfx" in saved and "afx_mic" in saved
       and "zoom_digital" in saved)
-win.cfg["res"] = "1920x1080"
-win.revert()
-check("7e Revert brings the saved values back on every tab", v.get("cfg_res").currentText() == "1280x720")
 win.load_preset("B")
 check("7f loading a preset empties the lists of the last one", win.effects.fx_video.stack == [] and win.preset == "B")
 check("7g the preset left was saved with its lists", json.loads(PRES.read_text())["presets"]["Work"].get("vfx"))
