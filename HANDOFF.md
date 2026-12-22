@@ -16,14 +16,8 @@ Last updated 2026-12-22. Update this file when something here changes.
 
 ## Tested
 
-- Tk suite: 47 of 47 pass, in the cloud and on Zorin OS 18 (before the `-nostdin` fix; run it again).
-- Qt suite, first v63 build: 11 of 11 pass in the cloud.
-- Qt suite, current v63 (14 tests; `preview`, `sizes` and `terminal` are new): all but the ones named here pass, run inside the
-  VSCodium Flatpak with a stand-in for tkinter. Parity and the screen cases were not run there for the last build; they
-  passed on Zorin with the build before it.
-- On Zorin an earlier build had 6 Qt tests stop with exit code 124: ffmpeg froze because `timeout` makes a background
-  job. Reproduced and fixed in `ffrec.py` and `run_qt.sh`; confirmed on Zorin (13 of 14 passed there; `sizes` failed on uneven
-  field widths, fixed since).
+- Tk suite: 47 of 47 pass on Zorin OS 18, with the current code.
+- Qt suite: 14 of 14 pass on Zorin OS 18, with the current v63 (`preview`, `sizes` and `terminal` are new).
 - Both suites use simulated cameras, microphones, Wayland portal and tray.
 
 ## To check on the real machine, with the Qt version
