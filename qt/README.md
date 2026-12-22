@@ -3,9 +3,11 @@
 **All the tabs** of ffrec (Preview, Video, Audio, Effects, Output, Log, Presets) and the Start/Stop bar,
 drawn with Qt and built at run time from `.ui` files that you can edit in **Qt Designer**
 (`ui/preview_tab.ui`, `video_tab.ui`, `audio_tab.ui`, `effects_tab.ui`, `output_tab.ui`, `log_tab.ui`,
-`presets_tab.ui`, `controls_bar.ui`). **Recording is not part of it yet** (see the end). The Tk program (`../ffrec.py`) is not changed and keeps working; this is a
-separate window that uses the real ffrec code for the logic (file names, the output plan, muxer
-checks, presets) and reads and writes the same presets file.
+`presets_tab.ui`, `controls_bar.ui`). **It records**, like the Tk program (`../ffrec.py`, not changed, v62): Start and Stop with the extra
+seconds, the live preview, the camera test, hardware and digital zoom, image adjustments, detached
+previews, desktop capture on X11 and Wayland, the tray, two-pass, raw-then-encode, sync fixing, HLS/DASH
+serving. It is a separate window that runs the real ffrec code for all of it and reads and writes the same
+presets file.
 
 ## Run it
 
@@ -60,21 +62,60 @@ minimum sizes) is yours. The microphone lists (`cfg_asource`, `cfg_mic2_src`…,
 Rescan), the sound codec and bitrate lists and `cfg_stream_res` (from `STREAM_RES`) and `cfg_vcam_dev` (the
 detected virtual cameras) are filled by the program.
 
+## How it records
+
+`ffrec.py` keeps everything that records inside the Tk class `App`. Writing it a second time would let the
+two programs drift apart, so `host.py` runs the very same methods: it looks like an `App` to them.
+
+- `host.v[...]` objects read and write the settings of the Qt tabs; the additional cameras and microphones
+  and the per-camera zoom settings are mapped the same way.
+- Every method of `App` that does not draw a Tk widget is borrowed on first use. The few that did draw
+  (log, preview picture, refresh of the controls) are replaced in `host.py` by what the Qt tabs do.
+- The Tk widgets they touch (Start, Stop, the status line, the zoom and pan sliders...) are small adapters over
+  the Qt widgets of the same name in the `.ui` files; names missing from your `.ui` are ignored silently.
+- `after()` is a QTimer, message boxes are Qt message boxes, the image dialog is `ui/image_dialog.ui`
+  (`windows.py`), detached previews are `windows.PictureWindow`.
+
+So a fix made in `ffrec.py` is a fix in both windows. `tests/t_qt_parity.py` builds the real Tk program and the
+Qt window from the same preset and requires identical ffmpeg commands (20 presets: layouts, shapes,
+background, zoom, flip, effects, extra microphones, streams, raw, two-pass...).
+
+More names for the `.ui` files:
+
+| Object name | What it does |
+|---|---|
+| `btn_start`, `btn_stop`, `btn_open`, `btn_open_more` | **Controls bar.** Start, Stop, Open video, Open folder. `lbl_state` is the status line, `lbl_saved` the last file. |
+| `lbl_picture` | **Preview tab.** The live picture (any QLabel). `lbl_result` shows the verdict of the camera test and the zoom check. |
+| `btn_preview`, `btn_detach`, `btn_detach_more`, `btn_test`, `btn_zcheck`, `btn_zreset`, `btn_image`, `btn_reselect` | Live preview, detach (the arrow lists each camera), camera test, Check zoom, Reset zoom, Image adjustments, Choose what to share (Wayland). |
+| `cfg_zoom_mode`, `cfg_zoom_digital`, `cfg_zoom_hw`, `cfg_pan_x/y`, `cfg_hw_pan`, `cfg_hw_tilt`, `cfg_focus`, `cfg_autofocus`, `cfg_flip_h/v` | Zoom, pan, focus and flip. The digital and the hardware sliders share a place; the program shows the one in use. `lbl_pan_note`, `lbl_flip_note`, `lbl_focus_note`, `lbl_zoom_hint` are filled in. |
+| `img_<control>`, `val_img_<control>`, `chk_auto_wb`, `btn_reset_all`, `btn_close` | **image_dialog.ui.** One slider per camera control (brightness... `img_white_balance_temperature`). |
+
+While ffmpeg runs the Video tab and the sound and output settings that the Tk program locks are locked here too.
+Loading a preset is refused during a recording or a test; closing the window during a recording asks first,
+then stops it properly.
+
 ## Tests
 
 ```
-tests/run_qt.sh        # about 210 checks in two files, no screen needed (Qt "offscreen")
+tests/run_qt.sh
 ```
+
+runs, one after the other (needs PySide6 and ffmpeg; with `xvfb-run` it also does the last two lines):
+
+| File | What it does |
+|---|---|
+| `t_qt_output.py` | The Output, Audio, Log and Presets tabs (about 156 checks). |
+| `t_qt_tabs.py` | Video, Preview and Effects tabs, the bar, saving and loading, `.ui` name checks. |
+| `t_qt_record.py` | **Real recordings** from the window with synthetic cameras and microphones (lavfi): one camera, extra seconds after Stop, picture-in-picture, separate files, mkv tracks, errors, live preview, camera test, hardware zoom and pan, zoom check, image dialog, detached windows, raw then encode, two passes, sync fix, silence warning, HLS web server, closing during a recording. |
+| `t_qt_parity.py` | Same commands as the Tk program for 20 presets. |
+| `t_qt_screen.py CASE` | Desktop capture: manual stop, the share ending by itself, a silent share, a killed ffmpeg (X11), the tray icon, choosing again what to share (Wayland, with a stand-in for the portal). |
 
 ## What this proves, and what it leaves open
 
-- The tab layout can live in a `.ui` file and be changed without code.
-- The existing logic is reused unchanged, so the Tk and Qt versions cannot drift apart on it.
-- Every tab is there and editable as a `.ui`; a change on one tab shows on the others (sound lists on Video,
-  camera lists on Preview and Effects, the file name on Output).
-- Not done yet, and shown as "not available yet" in the window: **recording** (Start/Stop), the live
-  **preview**, the camera test, the image adjustments dialog, hardware zoom/pan/tilt, choosing a screen area
-  through the Wayland portal. A window that shares one process with the recording code is also open: Qt and Tk
-  cannot share one window, so going further means splitting the logic out of the Tk window class first.
-- Tested only without a screen and without cameras (the camera lists are faked in the tests).
+- The tab layout lives in `.ui` files and can be changed without code.
+- The recording logic is the Tk program's own code, so the two cannot drift apart; the commands are compared.
+- Tested with synthetic sources, an X server (xvfb) and stand-ins for the Wayland portal and the tray
+  watcher, the same way the Tk program is tested. **Not tested here:** a real camera, a real microphone,
+  VAAPI hardware encoding and a real GNOME Wayland session (they depend on your machine).
 - The look is Qt's "Fusion" style, not the flat ttk look of the Tk version.
+- Version stays v62 (the window title says so); `ffrec.py` is not changed by this branch.
