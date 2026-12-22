@@ -4,9 +4,9 @@ Last updated 2026-12-22. Update this file when something here changes.
 
 ## Versions
 
-- **v1.63.2**, on `qt-poc` (stay on this number until told otherwise): the Tk window is removed; `ffrec.py` has only the recording code. `main` still has v62 (Tk).
+- **v1.63.2**, on `main` (stay on this number until told otherwise): the Tk window is removed; `ffrec.py` has only the recording code.
 - v1.63.0 was the last version with both windows. Both of its test suites passed on Zorin OS 18.
-- Next: `qt-poc` becomes `main`.
+- v62, the last release with only the Tk window, is under the tag `v62`. The branch `qt-poc` was merged into `main`.
 
 ## Tested
 
