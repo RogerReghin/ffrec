@@ -1,0 +1,195 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>EffectsTab</class>
+ <widget class="QWidget" name="EffectsTab">
+  <layout class="QVBoxLayout" name="layout_root">
+   <item>
+    <widget class="QTabWidget" name="fx_tabs">
+     <widget class="QWidget" name="page_fx_picture">
+      <attribute name="title"><string>Picture</string></attribute>
+      <layout class="QVBoxLayout" name="layout_fx_picture">
+       <item>
+        <layout class="QHBoxLayout" name="row_fx_top">
+         <item>
+          <widget class="QLabel" name="label_fxcam">
+           <property name="text"><string>Apply to</string></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QComboBox" name="cb_fxcam">
+           <property name="editable"><bool>false</bool></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QCheckBox" name="cfg_fx_bypass">
+           <property name="text"><string>Compare: show without effects</string></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="btn_fx_prev">
+           <property name="text"><string>Start / stop preview</string></property>
+          </widget>
+         </item>
+         <item>
+          <spacer name="spacer_fx_top"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <layout class="QHBoxLayout" name="row_fx_body">
+         <item>
+          <widget class="QWidget" name="host_fx_video">
+           <property name="minimumSize"><size><width>420</width><height>260</height></size></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QLabel" name="lbl_fx_mini">
+           <property name="text"><string>Start the preview to see the effects here</string></property>
+           <property name="styleSheet"><string notr="true">color: gray;</string></property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <widget class="QLabel" name="lbl_fx_help">
+         <property name="text"><string>Effects are applied to the camera chosen above, in the order of the list, in the preview and in the recording. Tick/untick to try them and use the arrows to reorder. Text, clocks and logos scale with the picture. A green screen replaces the background with a colour or a picture (best with even lighting).</string></property>
+         <property name="wordWrap"><bool>true</bool></property>
+         <property name="styleSheet"><string notr="true">color: gray;</string></property>
+        </widget>
+       </item>
+       <item>
+        <spacer name="spacer_fx_pic"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>40</height></size></property></spacer>
+       </item>
+      </layout>
+     </widget>
+     <widget class="QWidget" name="page_fx_sound">
+      <attribute name="title"><string>Sound</string></attribute>
+      <layout class="QVBoxLayout" name="layout_fx_sound">
+       <item>
+        <layout class="QHBoxLayout" name="row_afx_top">
+         <item>
+          <widget class="QRadioButton" name="chk_afx_mic">
+           <property name="text"><string>Microphones (each one)</string></property>
+           <property name="checked"><bool>true</bool></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QRadioButton" name="chk_afx_master">
+           <property name="text"><string>Everything recorded (final mix)</string></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QCheckBox" name="cfg_afx_bypass">
+           <property name="text"><string>Compare: without effects</string></property>
+          </widget>
+         </item>
+         <item>
+          <spacer name="spacer_afx_top"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <widget class="QWidget" name="host_fx_sound">
+         <property name="minimumSize"><size><width>420</width><height>260</height></size></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QGroupBox" name="grp_duck">
+         <property name="title"><string>Ducking</string></property>
+         <layout class="QHBoxLayout" name="row_duck">
+          <item>
+           <widget class="QCheckBox" name="cfg_duck_on">
+            <property name="text"><string>Lower the system sound while a microphone is speaking</string></property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QLabel" name="label_duck">
+            <property name="text"><string>Strength</string></property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QSpinBox" name="cfg_duck_amt">
+            <property name="minimum"><number>1</number></property>
+            <property name="maximum"><number>10</number></property>
+           </widget>
+          </item>
+          <item>
+           <spacer name="spacer_duck"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="QGroupBox" name="grp_atest">
+         <property name="title"><string>Test the sound</string></property>
+         <layout class="QVBoxLayout" name="layout_atest">
+          <item>
+           <layout class="QHBoxLayout" name="row_atest_src">
+            <item>
+             <widget class="QLabel" name="label_atest_src">
+              <property name="text"><string>Sound to test</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QComboBox" name="cb_atest_src">
+              <property name="editable"><bool>false</bool></property>
+             </widget>
+            </item>
+           </layout>
+          </item>
+          <item>
+           <layout class="QHBoxLayout" name="row_atest_btn">
+            <item>
+             <widget class="QPushButton" name="btn_atest">
+              <property name="text"><string>● 1. Record 5 s</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QPushButton" name="btn_aplay_o">
+              <property name="text"><string>▶ 2. Original</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QPushButton" name="btn_aplay_e">
+              <property name="text"><string>▶ 3. With the effects now in the list</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QPushButton" name="btn_astop">
+              <property name="text"><string>■ Stop</string></property>
+             </widget>
+            </item>
+            <item>
+             <spacer name="spacer_atest"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+            </item>
+           </layout>
+          </item>
+          <item>
+           <widget class="QLabel" name="lbl_atest_help">
+            <property name="text"><string>Record once. The recording is kept: change the effects as often as you like and press step 3 again, it is processed again every time from the same recording (microphone effects and final-mix effects both apply, unless the Compare box is ticked). Speak or play something while it records.</string></property>
+            <property name="wordWrap"><bool>true</bool></property>
+            <property name="styleSheet"><string notr="true">color: gray;</string></property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="lbl_atest">
+         <property name="text"><string></string></property>
+         <property name="wordWrap"><bool>true</bool></property>
+         <property name="styleSheet"><string notr="true">color: gray;</string></property>
+        </widget>
+       </item>
+       <item>
+        <spacer name="spacer_fx_snd"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>40</height></size></property></spacer>
+       </item>
+      </layout>
+     </widget>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+  <resources/>
+  <connections/>
+</ui>

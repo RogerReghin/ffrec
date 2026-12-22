@@ -1,0 +1,739 @@
+"""The Video tab (Sources, Layout, Appearance, Encoding) and the Preview tab's camera controls.
+The windows are in ui/video_tab.ui and ui/preview_tab.ui; this file connects them to ffrec's settings
+and to what ffrec knows about cameras, modes and encoders."""
+import json
+import os
+import re
+
+from qtbase import (QComboBox, QFileDialog, QGridLayout, QInputDialog, QPushButton, QSlider, QVBoxLayout,
+                    QWidget, SettingsPage, VIDEO_UI, PREVIEW_UI, OpenFilter, widget_get, widget_set)
+
+
+def fill_combo(cb, items, data=None):
+    """Replace the list of a combo box without sending change signals. `data` = list of the data
+    values (when the box works with data instead of text)."""
+    cb.blockSignals(True)
+    cb.clear()
+    for i, text in enumerate(items):
+        cb.addItem(text, data[i] if data is not None else None)
+    cb.blockSignals(False)
+
+
+def items_of(cb):
+    return [cb.itemText(i) for i in range(cb.count())]
+
+
+class VideoPage(SettingsPage):
+    """Sources, Layout, Appearance and Encoding."""
+    STATIC = (("layout", "LAYOUTS"), ("bg_arr", "BG_ARRANGEMENTS"), ("bg_size", "BG_SIZES"),
+              ("pip_grid", "PIP_GRIDS"), ("capture", "CAPTURE_MODES"), ("codec", "VIDEO_CODECS"),
+              ("preset", "ENC_PRESETS"), ("hwapi", "HW_APIS"), ("rc", "RATE_MODES"),
+              ("container", "CONTAINERS"))
+    PER_PICTURE = (("shape", "SHAPES"), ("box_s", "BOX_STYLES"), ("bsize", "BSIZES"))
+
+    def __init__(self, core, cfg, preset, ui_path=VIDEO_UI, host=None, parent=None):
+        self.host = host
+        self.cam_map = {}            # label -> path (cameras and screens)
+        self.cam_labels = []
+        self._modes = {}             # device path -> {"1920x1080": [30, 15], ...}
+        self._resolving = False
+        self._pip_prev = 3
+        self.pos_btns = {}
+        super().__init__(core, cfg, preset, ui_path, parent)
+
+    def log(self, text):
+        if self.host is not None:
+            self.host.log(text)
+
+    def reload_from_cfg(self):
+        self.settle_cameras()
+        self.fill_modes()
+        self.fill_sound()
+        super().reload_from_cfg()
+        self._pip_prev = self.pip_n()
+        self.build_pos_grids()
+        self.refresh()
+
+    # ------------------------------------------------------------ lists that come from ffrec
+    def choices(self):
+        core = self.core
+        for key, const in self.STATIC:
+            cb = self.bound.get(key)
+            if isinstance(cb, QComboBox) and cb.count() == 0:
+                cb.addItems([str(x) for x in getattr(core, const)])
+        for n in (1, 2, 3, 4):
+            for stem, const in self.PER_PICTURE:
+                cb = self.bound.get(f"{stem}{n}")
+                if isinstance(cb, QComboBox) and cb.count() == 0:
+                    cb.addItems([str(x) for x in getattr(core, const)])
+            cb = self.bound.get(f"aud{n}")
+            if isinstance(cb, QComboBox):
+                cb.setProperty("by_data", True)
+        self.scan_cameras()
+        self.fill_sound()
+
+    def after_fill(self):
+        core = self.core
+        self.settle_cameras()
+        self.fill_modes()
+        self._pip_prev = self.pip_n()
+        self.build_pos_grids()
+        self._filters = []
+        for n in (2, 3, 4):                       # the modes of an additional camera are read when its list opens
+            for part in ("res", "fps"):
+                cb = self.bound.get(f"cam{n}_{part}")
+                if isinstance(cb, QComboBox):
+                    f = OpenFilter(lambda n=n: self.fill_extra_modes(n), cb)
+                    cb.installEventFilter(f)
+                    self._filters.append(f)
+
+    # ---- cameras and screens
+    def scan_cameras(self):
+        core = self.core
+        cams = core.list_cameras()
+        try:
+            screens = core.list_screens(None, (1920, 1080))
+        except Exception:
+            screens = []
+        self.cam_map = dict(core.sorted_devices(cams + screens)) or {"/dev/video0": "/dev/video0"}
+        self.cam_labels = list(self.cam_map)
+        for key in ("device", "cam2_dev", "cam3_dev", "cam4_dev"):
+            cb = self.bound.get(key)
+            if isinstance(cb, QComboBox):
+                fill_combo(cb, self.cam_labels if key == "device" else self.camera_labels())
+
+    def camera_labels(self):
+        """Names of the real cameras (a screen cannot be an additional camera)."""
+        return [lab for lab, pth in self.cam_map.items() if not str(pth).startswith("screen:")]
+
+    def path_of(self, label):
+        return self.cam_map.get(label, label)
+
+    def settle_cameras(self):
+        """Saved names or paths become labels; an additional camera without a valid choice gets one."""
+        core = self.core
+        main = core.match_label(self.cfg.get("device", ""), self.cam_map, self.cam_labels[0])
+        self.put_setting("device", main)
+        widget_set(self.bound["device"], main) if "device" in self.bound else None
+        cams = self.camera_labels()
+        for n in (2, 3, 4):
+            dev = core.match_label(self.get_setting(f"cam{n}_dev"), self.cam_map, "")
+            if not dev or dev not in cams:
+                dev = cams[min(n - 1, len(cams) - 1)] if cams else ""
+            self.put_setting(f"cam{n}_dev", dev)
+            if f"cam{n}_dev" in self.bound:
+                widget_set(self.bound[f"cam{n}_dev"], dev)
+
+    def rescan(self):
+        self.scan_cameras()
+        self._modes.clear()
+        self.settle_cameras()
+        self.fill_modes()
+        for key in ("device", "cam2_dev", "cam3_dev", "cam4_dev"):
+            if key in self.bound:
+                widget_set(self.bound[key], self.get_setting(key))
+        names = ", ".join(self.cam_labels)
+        self.log("Cameras: " + names)
+        self.changed.emit()
+        self.refresh()
+
+    def on_cam1_use(self, checked=True):
+        pass        # camera 1 is always used; the box is only there to line up with the others
+
+    def on_rescan(self):
+        self.rescan()
+
+    def on_addnet(self):
+        """Add a network camera or a video file (Tk: a dialog asking for the address)."""
+        url = self.ask_text("Add a camera", "Address (rtsp://user:pass@host/stream, http://…, srt://… "
+                                            "or the path of a video file):")
+        url = (url or "").strip()
+        if not url:
+            return
+        core = self.core
+        label = "Network: " + re.sub(r"//[^@/]*@", "//", url)[:48]
+        items = [x for x in core.load_custom_inputs() if x["url"] != url] + [{"label": label, "url": url}]
+        core.save_custom_inputs(items)
+        self.rescan()
+
+    def ask_text(self, title, text):                # replaced by the tests
+        value, ok = QInputDialog.getText(self.widget, title, text)
+        return value if ok else ""
+
+    # ---- resolution and fps
+    def screen_size(self, path):
+        m = re.match(r"screen:x11:(\d+)x(\d+)", str(path))
+        return (int(m.group(1)), int(m.group(2))) if m else None
+
+    def is_screen(self, path):
+        return str(path).startswith("screen:")
+
+    def modes_for(self, path):
+        if path not in self._modes:
+            self._modes[path] = self.core.detect_modes(path) or dict(self.core.DEFAULT_MODES)
+        return self._modes[path]
+
+    def main_modes(self):
+        """{res: [fps]} of the main source: the camera's modes, or the sizes a screen is offered."""
+        path = self.path_of(self.cfg.get("device", ""))
+        if self.is_screen(path):
+            wh = self.screen_size(path) or (1920, 1080)
+            return {r: [30, 60, 25, 15, 10, 5] for r in self.core.screen_sizes(*wh)}, True
+        return self.modes_for(path), False
+
+    def fill_modes(self):
+        """The Resolution and FPS lists of Camera 1, and the additional cameras' lists."""
+        core = self.core
+        modes, screen = self.main_modes()
+        res_cb, fps_cb = self.bound.get("res"), self.bound.get("fps")
+        if isinstance(res_cb, QComboBox):
+            fill_combo(res_cb, ([core.AUTO] if screen else []) + list(modes))
+            cur = str(self.cfg.get("res"))
+            if cur not in items_of(res_cb):
+                cur = core.AUTO if screen else next(iter(modes))
+            widget_set(res_cb, cur)
+            self.put_setting("res", cur)
+        if isinstance(fps_cb, QComboBox):
+            rates = modes.get(str(self.cfg.get("res")))
+            if rates is None and screen:
+                rates = next(iter(modes.values()), [30, 15])
+            fps_list = [str(f) for f in (rates or [30, 15])]
+            fill_combo(fps_cb, fps_list)
+            cur = str(self.cfg.get("fps"))
+            if cur not in fps_list:
+                cur = fps_list[0]
+            widget_set(fps_cb, cur)
+            self.put_setting("fps", cur)
+        for n in (2, 3, 4):
+            self.fill_extra_modes(n)
+
+    def fill_extra_modes(self, n, fps_only=False):
+        """Resolution and FPS lists of additional camera n from what that camera supports."""
+        core = self.core
+        res_cb, fps_cb = self.bound.get(f"cam{n}_res"), self.bound.get(f"cam{n}_fps")
+        path = self.path_of(self.get_setting(f"cam{n}_dev"))
+        if not path or res_cb is None or fps_cb is None:
+            return
+        modes = self.modes_for(path)
+        if not fps_only:
+            fill_combo(res_cb, [core.AUTO] + list(modes))
+            cur = str(self.get_setting(f"cam{n}_res"))
+            if cur not in items_of(res_cb):
+                cur = core.AUTO
+            widget_set(res_cb, cur)
+            self.put_setting(f"cam{n}_res", cur)
+        rates = modes.get(str(self.get_setting(f"cam{n}_res")))
+        fill_combo(fps_cb, [core.AUTO] + [str(f) for f in (rates or [])])
+        cur = str(self.get_setting(f"cam{n}_fps"))
+        if cur not in items_of(fps_cb):
+            cur = core.AUTO
+        widget_set(fps_cb, cur)
+        self.put_setting(f"cam{n}_fps", cur)
+
+    # ---- the sound of each camera
+    def sound_choices(self):
+        """What a camera's Sound box offers: only the microphones ticked in the Audio tab."""
+        out = ["None", "Mix of all sources"]
+        if self.cfg.get("audio"):
+            out.append("Microphone 1")
+        out += [f"Microphone {i + 2}" for i, r in enumerate(self.extras("mic")) if r["on"]]
+        return out + ["System sound"]
+
+    def sound_label(self, choice):
+        m = re.fullmatch(r"Microphone (\d)", choice)
+        if not m:
+            return choice
+        n = int(m.group(1))
+        name = self.cfg.get("asource", "") if n == 1 else self.extras("mic")[n - 2]["src"]
+        return f"Mic {n}: {name}" if name else choice
+
+    def fill_sound(self):
+        vals = self.sound_choices()
+        labels = [self.sound_label(c) for c in vals]
+        for n in (1, 2, 3, 4):
+            cb = self.bound.get(f"aud{n}")
+            if not isinstance(cb, QComboBox):
+                continue
+            if self.cfg.get(f"aud{n}") not in vals:
+                self.put_setting(f"aud{n}", "None")        # that microphone was unticked
+            if items_of(cb) != labels:
+                fill_combo(cb, labels, vals)
+            widget_set(cb, self.cfg.get(f"aud{n}"))
+
+    # ------------------------------------------------------------ what changes what
+    def on_changed(self, key):
+        self.after_change(key)
+        self.settle()
+
+    def settle(self):
+        """Settings that have to fit together (ffrec's _extras_changed)."""
+        core = self.core
+        self.resolve_duplicates()
+        self.fill_sound()
+        want_sys = any(self.cfg.get(f"aud{i + 1}") == "System sound" and (i == 0 or self.get_setting(f"cam{i + 1}_on"))
+                       for i in range(4))
+        if bool(self.cfg.get("monitor")) != want_sys:
+            self.cfg["monitor"] = want_sys
+        if (self.cfg.get("layout") == core.LAYOUT_TRACKS and any(r["on"] for r in self.extras("cam"))
+                and self.cfg.get("container") != "mkv"):
+            self.put_setting("container", "mkv")      # several video tracks need Matroska
+            widget_set(self.bound["container"], "mkv") if "container" in self.bound else None
+            self.log("Layout 'Separate video tracks' needs the mkv container: switched to mkv.")
+        self.fix_positions()
+
+    def resolve_duplicates(self):
+        """One device cannot be two inputs: a ticked camera that is the same device as another input
+        is switched to a free camera, or unticked when there is none (and it is said in the log)."""
+        if self._resolving:
+            return
+        self._resolving = True
+        try:
+            labels = self.camera_labels()
+            used = {self.path_of(self.cfg.get("device", ""))}
+            rows = self.extras("cam")
+            for i, row in enumerate(rows):
+                n = i + 2
+                if not row["on"]:
+                    continue
+                if self.path_of(row["dev"]) in used:
+                    claimed = set(used) | {self.path_of(r["dev"]) for j, r in enumerate(rows)
+                                           if r["on"] and j != i}
+                    free = next((lab for lab in labels if self.path_of(lab) not in claimed), None)
+                    if free:
+                        self.put_setting(f"cam{n}_dev", free)
+                        widget_set(self.bound[f"cam{n}_dev"], free) if f"cam{n}_dev" in self.bound else None
+                        self.log(f"Camera {n} was the same device as another input; switched to {free}.")
+                        row["dev"] = free
+                    else:
+                        self.put_setting(f"cam{n}_on", False)
+                        widget_set(self.bound[f"cam{n}_on"], False) if f"cam{n}_on" in self.bound else None
+                        self.log(f"Camera {n} was the same device as another input and there is no other "
+                                 "camera: switched off.")
+                        continue
+                used.add(self.path_of(row["dev"]))
+        finally:
+            self._resolving = False
+
+    def after_change(self, key):
+        if key in ("device",):
+            self.fill_modes()
+        elif key == "res":
+            self.fill_modes()
+        elif key in ("cam2_dev", "cam3_dev", "cam4_dev"):
+            self.fill_extra_modes(int(key[3]))
+        elif key in ("cam2_res", "cam3_res", "cam4_res"):
+            self.fill_extra_modes(int(key[3]), fps_only=True)
+        elif key == "pip_grid":
+            self.pip_grid_changed()
+
+    # ------------------------------------------------------------ picture-in-picture places
+    def pip_n(self):
+        try:
+            return int(str(self.cfg.get("pip_grid", "3x3"))[0])
+        except (ValueError, IndexError):
+            return 3
+
+    def pos_of(self, idx):
+        return self.cfg.get(f"pos{min(idx, 3) + 1}", "full")
+
+    def ctl_ids(self):
+        return [0] + [i + 1 for i, r in enumerate(self.extras("cam")) if r["on"]]
+
+    def build_pos_grids(self):
+        """One n x n grid of places (plus 'Full picture') for each camera, in the host_pos<N> boxes."""
+        n = self.pip_n()
+        self.pos_btns = {}
+        for c in range(4):
+            host = self.get(f"host_pos{c + 1}")
+            if host is None:
+                continue
+            old = host.layout()
+            if old is None:
+                QVBoxLayout(host).setContentsMargins(0, 0, 0, 0)
+            else:
+                while old.count():
+                    it = old.takeAt(0)
+                    if it.widget():
+                        it.widget().deleteLater()
+            grid_w = QWidget()
+            grid = QGridLayout(grid_w)
+            grid.setContentsMargins(0, 0, 0, 0)
+            grid.setSpacing(3)
+            btns = {}
+            for r in range(n):
+                for k in range(n):
+                    code = f"{r},{k}"
+                    b = QPushButton("")
+                    b.setFixedSize({2: 56, 3: 38, 4: 30, 5: 24}[n], 22)
+                    b.clicked.connect(lambda _c=False, i=c, q=code: self.set_pos(i, q))
+                    grid.addWidget(b, r, k)
+                    btns[code] = b
+            host.layout().addWidget(grid_w)
+            full = QPushButton("Full picture")
+            full.clicked.connect(lambda _c=False, i=c: self.set_pos(i, "full"))
+            host.layout().addWidget(full)
+            btns["full"] = full
+            self.pos_btns[c] = btns
+
+    def pip_grid_changed(self):
+        """A different grid: every camera keeps the matching place, then clashes are resolved."""
+        n, old = self.pip_n(), self._pip_prev
+        if n == old:
+            return
+        self._pip_prev = n
+        for i in range(4):
+            self.put_setting(f"pos{i + 1}", self.core.pip_code(self.cfg.get(f"pos{i + 1}"), n, old) or "full")
+        self.build_pos_grids()
+        self.fix_positions()
+
+    def fix_positions(self):
+        """Give every camera in use a place of its own (the first free one when it is taken)."""
+        core, used = self.core, set()
+        n = self.pip_n()
+        for idx in self.ctl_ids():
+            code = core.pip_code(self.pos_of(idx), n, n)
+            if code is None or code in used:
+                code = "full" if ("full" not in used and idx == 0) else next(
+                    (q for q in core.pip_order(n) if q not in used), "full")
+            if code != self.pos_of(idx):
+                self.put_setting(f"pos{idx + 1}", code)
+            used.add(code)
+
+    def set_pos(self, idx, code):
+        taken = {self.pos_of(i) for i in self.ctl_ids() if i != idx}
+        if code in taken or idx not in self.ctl_ids():
+            return
+        self.put_setting(f"pos{idx + 1}", code)
+        self.refresh()
+        self.changed.emit()
+
+    def refresh_pos_buttons(self, enabled):
+        ids = self.ctl_ids()
+        for idx, btns in self.pos_btns.items():
+            mine = self.pos_of(idx)
+            others = {self.pos_of(i) for i in ids if i != idx}
+            used = idx in ids
+            active = enabled and used
+            for code, b in btns.items():
+                cell = code != "full"
+                if not used:
+                    b.setEnabled(False)
+                    b.setText("")
+                    b.setStyleSheet("")
+                    continue
+                if code == mine:
+                    b.setStyleSheet("background-color: #3b82f6; color: white;")
+                    b.setText("")
+                    b.setEnabled(active)
+                elif code in others:
+                    b.setStyleSheet("")
+                    b.setText("✕" if cell else code)
+                    b.setEnabled(False)
+                else:
+                    b.setStyleSheet("")
+                    b.setText("")
+                    b.setEnabled(active)
+
+    # ---- buttons of the Layout tab
+    def on_bg_browse(self):
+        path, _f = QFileDialog.getOpenFileName(self.widget, "Background image", self.cfg.get("bg_image", ""),
+                                               "Pictures (*.png *.jpg *.jpeg *.bmp *.webp);;All files (*)")
+        if path and "bg_image" in self.bound:
+            self.bound["bg_image"].setText(path)
+
+    def on_bg_clear(self):
+        if "bg_image" in self.bound:
+            self.bound["bg_image"].setText("")
+
+    def _centre(self, n):
+        for key in (f"mx{n}", f"my{n}"):
+            self.put_setting(key, 0)         # also when the slider already shows 0 and sends nothing
+            if key in self.bound:
+                widget_set(self.bound[key], 0)
+        self.refresh()
+
+    def on_centre1(self):
+        self._centre(1)
+
+    def on_centre2(self):
+        self._centre(2)
+
+    def on_centre3(self):
+        self._centre(3)
+
+    def on_centre4(self):
+        self._centre(4)
+
+    # ------------------------------------------------------------ what is usable when, and the notes
+    def enable(self, name, on):
+        wd = self.get(name)
+        if wd is not None:
+            wd.setEnabled(bool(on))
+
+    def show(self, name, on):
+        wd = self.get(name)
+        if wd is not None:
+            wd.setVisible(bool(on))
+
+    def refresh(self):
+        super().refresh()
+        self.fill_sound()
+        core, cfg = self.core, self.cfg
+        rows = self.extras("cam")
+        any_cam = any(r["on"] for r in rows)
+        lay = cfg.get("layout")
+        joined = (any_cam or lay == core.LAYOUT_BG) and lay not in core.SPLIT_LAYOUTS
+        # sources
+        for n, row in zip((2, 3, 4), rows):
+            for f in ("dev", "res", "fps"):
+                self.enable(f"cfg_cam{n}_{f}", row["on"])
+        for i in range(4):
+            exists = i == 0 or rows[i - 1]["on"]
+            on = bool(exists)
+            self.enable(f"cfg_vdelay{i + 1}", on)
+            self.enable(f"cfg_aud{i + 1}", on)
+            self.enable(f"cfg_box_s{i + 1}", on)
+            self.enable(f"cfg_box_c{i + 1}", on)
+            self.enable(f"cfg_shape{i + 1}", on)
+            self.enable(f"cfg_bsize{i + 1}", on)
+            self.enable(f"cfg_round{i + 1}", on and cfg.get(f"shape{i + 1}") == "Rounded rectangle")
+            movable = on and joined and ((lay == core.LAYOUT_PIP and self.pos_of(i) != "full")
+                                         or (lay == core.LAYOUT_BG and (i == 0 or exists)))
+            for key in (f"cfg_mx{i + 1}", f"cfg_my{i + 1}", f"btn_centre{i + 1}"):
+                self.enable(key, movable)
+        # layout page
+        self.show("grp_bg", lay == core.LAYOUT_BG)
+        pip = lay == core.LAYOUT_PIP
+        self.show("grp_pip", lay in (core.LAYOUT_PIP, core.LAYOUT_BG))
+        self.show("box_places", pip)
+        for n in (1, 2, 3, 4):
+            self.show(f"host_pos{n}", pip)
+            self.show(f"label_pos{n}", pip)
+        grp = self.get("grp_pip")
+        if grp is not None:
+            grp.setTitle("Picture-in-picture places / position inside the cell" if pip
+                         else "Position inside the cell")
+        self.say("lbl_pip_note", (
+            "One camera can fill the picture; the others sit on it as small insets. Two cameras cannot "
+            "share a place. The sliders move a camera inside its place." if pip else
+            "The sliders move a camera inside its cell of the table.") if lay in (core.LAYOUT_PIP, core.LAYOUT_BG) else "")
+        bg_on = lay == core.LAYOUT_BG
+        for name in ("cfg_bg_image", "btn_bg_browse", "btn_bg_clear", "cfg_bg_margin", "cfg_bg_gap",
+                     "cfg_bg_arr", "cfg_bg_size"):
+            self.enable(name, bg_on)
+        self.enable("cfg_pip_grid", pip and any_cam)
+        self.refresh_pos_buttons(pip and any_cam)
+        # notes
+        tracks = any_cam and lay == core.LAYOUT_TRACKS
+        self.enable("cfg_container", not tracks)
+        self.say("lbl_multi_note", self.multi_note(lay, any_cam))
+        self.refresh_encoding(tracks)
+
+    def multi_note(self, lay, any_cam):
+        core = self.core
+        bw = "Cameras on the same USB controller share its bandwidth."
+        if lay == core.LAYOUT_BG:
+            return (("Background image layout: the cameras sit on the picture in a table (see the Layout "
+                     "tab). Camera 1 is the big one. " if any_cam else
+                     "Background image layout: camera 1 sits in the centre of the table on the picture "
+                     "(see the Layout tab). Tick Use on Camera 2, 3 or 4 to add more cameras. ") + bw)
+        if not any_cam:
+            return "Tick Use on Camera 2, 3 or 4 to record more than one camera at the same time."
+        if lay == core.LAYOUT_SEP:
+            note = ("Each camera is saved in its own file (…_cam2, …_cam3). Only the main file gets the "
+                    "sound; the preview shows the main camera.")
+        elif lay == core.LAYOUT_TRACKS:
+            note = ("All cameras are saved in ONE file, each as its own video track, so the container must "
+                    "be mkv (mp4 is not used for this; the container is switched to mkv). Most players play "
+                    "only the first track: in VLC choose Video > Video Track. The preview shows the main "
+                    "camera.")
+        else:
+            note = ("All cameras are joined into one picture of the selected resolution, each (Auto "
+                    "resolution = the smallest camera mode that is not enlarged to fill its box.) inside "
+                    "its own box (colour and style per camera). Zoom, pan, flip, focus and image settings "
+                    "are per camera: pick the camera under 'Controls for' on the Preview tab.")
+        return (note + "  Cameras on the same USB controller share its bandwidth: if one fails with 'No "
+                       "space left on device', lower its resolution or FPS above or use another USB port.")
+
+    def refresh_encoding(self, tracks=False):
+        core, cfg = self.core, self.cfg
+        v = dict(core.DEFAULTS)
+        v.update(cfg)
+        eng = core.effective_engine(v)
+        raw_hw = bool(cfg.get("hw"))
+        apis = [a for a, found in (("VAAPI", core.vaapi_codecs(v["vaapi_device"])), ("NVENC", core.nvenc_codecs()))
+                if found and os.path.exists("/dev/dri" if a == "VAAPI" else "/dev/nvidiactl")]
+        cb = self.get("cfg_hwapi")
+        if isinstance(cb, QComboBox):
+            want = apis or list(core.HW_APIS)
+            if items_of(cb) != want:
+                fill_combo(cb, want)
+                widget_set(cb, cfg.get("hwapi"))
+        quality = cfg.get("rc") == core.RATE_MODES[0]
+        locked = cfg.get("capture") == core.CAPTURE_MODES[1]      # nothing is encoded: the page is locked
+        rules = {
+            "cfg_hw": bool(apis), "cfg_hwapi": raw_hw and bool(apis), "cfg_lowpower": eng == "vaapi",
+            "cfg_vaapi_device": raw_hw and cfg.get("hwapi") == "VAAPI",
+            "cfg_quality": quality, "cfg_vkbps": not quality, "cfg_preset": eng != "vaapi",
+            "cfg_codec": True, "cfg_rc": True,
+            "cfg_two_pass": (not quality) and eng == "sw" and v["codec"] != "AV1",
+            "cfg_container": not tracks,
+        }
+        for name, on in rules.items():
+            self.enable(name, on and not locked)
+        self.enable("cfg_capture", True)
+        enc = {"vaapi": core.VAAPI_ENCODERS, "nvenc": core.NVENC_ENCODERS}.get(eng, {}).get(v["codec"]) \
+            or core.sw_encoder(v["codec"])
+        note = f"Encoding with {enc} ({'GPU' if eng != 'sw' else 'CPU'})."
+        if raw_hw and eng == "sw":
+            note += f" The {cfg.get('hwapi')} hardware cannot encode {v['codec']} here: the CPU does it."
+        self.say("lbl_enc_note", note)
+        modes = core.CAPTURE_MODES
+        self.say("lbl_capture", {
+            modes[0]: "Encoded as it is recorded, with the settings below. Allows live outputs.",
+            modes[1]: "Nothing is encoded: the camera's own picture (MJPEG) is stored as it is, or raw frames "
+                      "when the picture is edited (layouts, zoom, effects): raw frames are enormous (1080p30 "
+                      "is about 90 MB/s) and sound is stored as PCM. Written to .mkv. No live outputs.",
+            modes[2]: "Recorded like the previous choice (light on the CPU), then converted with the "
+                      "settings below when recording stops; the temporary raw file is deleted when the "
+                      "conversion succeeds. No live outputs.",
+        }.get(cfg.get("capture"), ""))
+        cont = core.container_fix({"container": cfg.get("container"), "codec": cfg.get("codec"),
+                                   "acodec": cfg.get("acodec", "AAC")})
+        self.say("lbl_container_note", "mkv is required: one file with several video tracks" if tracks
+                 else "; ".join(cont[3]))
+
+
+class PreviewPage(SettingsPage):
+    """The Preview tab: the picture area and the camera controls (zoom, pan, flip, focus) of the camera
+    chosen under "Controls for". Each camera has its own values: Camera 1 in the settings themselves,
+    cameras 2 to 4 inside "camcfg". The live picture itself is not part of the proof of concept yet."""
+
+    def __init__(self, core, cfg, preset, ui_path=PREVIEW_UI, host=None, parent=None):
+        self.host = host
+        self.ctl = 0                 # the camera the controls belong to (0 = Camera 1)
+        super().__init__(core, cfg, preset, ui_path, parent)
+
+    # ---- per-camera storage
+    def camcfg(self):
+        try:
+            d = json.loads(self.cfg.get("camcfg") or "{}")
+            return d if isinstance(d, dict) else {}
+        except ValueError:
+            return {}
+
+    def get_setting(self, key):
+        if key in self.core.PER_CAM_KEYS and self.ctl > 0:
+            return self.camcfg().get(str(self.ctl), {}).get(key, self.core.DEFAULTS[key])
+        return super().get_setting(key)
+
+    def put_setting(self, key, value):
+        if key in self.core.PER_CAM_KEYS and self.ctl > 0:
+            d = self.camcfg()
+            d.setdefault(str(self.ctl), {})[key] = value
+            self.cfg["camcfg"] = json.dumps(d)
+        else:
+            super().put_setting(key, value)
+
+    def changes(self):
+        out = super().changes()
+        if any(k in self.core.PER_CAM_KEYS for k in self.bound):
+            out["camcfg"] = self.cfg.get("camcfg", "{}")
+        return out
+
+    # ---- the list "Controls for"
+    def after_fill(self):
+        cb = self.get("cb_ctl")
+        if isinstance(cb, QComboBox):
+            self.refresh_ctl_list()
+            cb.currentIndexChanged.connect(lambda _i: self.pick_camera())
+
+    def refresh_ctl_list(self):
+        cb = self.get("cb_ctl")
+        if not isinstance(cb, QComboBox):
+            return
+        ids = self.camera_ids()
+        labels = [self.camera_label(i) for i in ids]
+        if self.ctl not in ids:
+            self.ctl = 0
+            self.reload_values()
+        if items_of(cb) != labels:
+            fill_combo(cb, labels, ids)
+        cb.blockSignals(True)
+        cb.setCurrentIndex(max(0, cb.findData(self.ctl)))
+        cb.blockSignals(False)
+
+    def pick_camera(self):
+        cb = self.get("cb_ctl")
+        idx = cb.currentData() if cb is not None else None
+        if idx is None or idx == self.ctl:
+            return
+        self.collect()                 # what is shown now belongs to the camera that was chosen
+        self.ctl = int(idx)
+        self.reload_values()
+        self.refresh()
+
+    def reload_values(self):
+        for key, wd in self.bound.items():
+            if key in self.core.PER_CAM_KEYS:
+                widget_set(wd, self.get_setting(key))
+
+    def reload_from_cfg(self):
+        self.ctl = 0
+        super().reload_from_cfg()
+
+    # ---- buttons
+    def on_zreset(self):
+        for key, val in (("zoom_digital", 1.0), ("pan_x", 0.0), ("pan_y", 0.0)):
+            if key in self.bound:
+                widget_set(self.bound[key], val)
+                self.put_setting(key, val)
+        self.refresh()
+        self.changed.emit()
+
+    def not_yet(self, what):
+        msg = f"{what} is not available in the Qt proof of concept yet."
+        self.say("lbl_result", msg)
+        if self.host is not None:
+            self.host.log(msg)
+
+    def on_preview(self):
+        self.not_yet("The live preview")
+
+    def on_detach(self):
+        self.not_yet("Detaching the preview")
+
+    def on_zcheck(self):
+        self.not_yet("Checking the zoom")
+
+    def on_image(self):
+        self.not_yet("The image adjustments")
+
+    def on_reselect(self):
+        self.not_yet("Choosing what to share")
+
+    def on_test(self):
+        self.not_yet("The camera test")
+
+    # ---- what is usable when
+    def enable(self, name, on):
+        wd = self.get(name)
+        if wd is not None:
+            wd.setEnabled(bool(on))
+
+    def refresh(self):
+        super().refresh()
+        self.refresh_ctl_list()
+        zoomed = float(self.get_setting("zoom_digital")) > 1.0
+        for name in ("cfg_pan_x", "cfg_pan_y", "val_pan_x", "val_pan_y"):
+            self.enable(name, zoomed)
+        manual = not bool(self.get_setting("autofocus"))
+        self.enable("cfg_focus", manual)
+        self.enable("val_focus", manual)
+        screen = False
+        vid = getattr(self.host, "pages", {}).get("video") if self.host is not None else None
+        if vid is not None:
+            screen = vid.is_screen(vid.path_of(self.cfg.get("device", "")))
+        wd = self.get("btn_reselect")
+        if wd is not None:
+            wd.setVisible(screen and self.ctl == 0)

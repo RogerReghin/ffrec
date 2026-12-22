@@ -1,0 +1,236 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>PreviewTab</class>
+ <widget class="QWidget" name="PreviewTab">
+  <layout class="QHBoxLayout" name="layout_root">
+   <item>
+    <layout class="QVBoxLayout" name="col_left">
+     <item>
+      <widget class="QLabel" name="lbl_picture">
+       <property name="text"><string>Preview off</string></property>
+       <property name="alignment"><set>Qt::AlignCenter</set></property>
+       <property name="styleSheet"><string notr="true">background-color: #111111; color: #8a8a8a;</string></property>
+       <property name="minimumSize"><size><width>420</width><height>260</height></size></property>
+       <property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Expanding"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
+      </widget>
+     </item>
+     <item>
+      <layout class="QHBoxLayout" name="row_preview_btn">
+       <item>
+        <widget class="QPushButton" name="btn_preview">
+         <property name="text"><string>▶ Live preview</string></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QPushButton" name="btn_detach">
+         <property name="text"><string>⧉ Detach preview</string></property>
+        </widget>
+       </item>
+       <item>
+        <spacer name="spacer_pb"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+       </item>
+      </layout>
+     </item>
+     <item>
+      <layout class="QHBoxLayout" name="row_preview_opt">
+       <item>
+        <widget class="QCheckBox" name="cfg_rec_preview">
+         <property name="text"><string>Show preview while recording</string></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QCheckBox" name="cfg_preview_all">
+         <property name="text"><string>Show all cameras (separate files / tracks)</string></property>
+        </widget>
+       </item>
+       <item>
+        <spacer name="spacer_po"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+       </item>
+      </layout>
+     </item>
+     <item>
+      <widget class="QLabel" name="lbl_result">
+       <property name="text"><string></string></property>
+       <property name="wordWrap"><bool>true</bool></property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QGroupBox" name="grp_ctl">
+     <property name="title"><string>Camera controls</string></property>
+     <layout class="QGridLayout" name="grid_ctl">
+      <property name="columnStretch"><string>0,1,0</string></property>
+      <item row="0" column="0">
+       <widget class="QLabel" name="label_ctl">
+        <property name="text"><string>Controls for</string></property>
+       </widget>
+      </item>
+      <item row="0" column="1" colspan="2">
+       <widget class="QComboBox" name="cb_ctl">
+        <property name="editable"><bool>false</bool></property>
+       </widget>
+      </item>
+      <item row="1" column="0">
+       <widget class="QLabel" name="label_zoom">
+        <property name="text"><string>Zoom</string></property>
+       </widget>
+      </item>
+      <item row="1" column="1">
+       <widget class="QSlider" name="cfg_zoom_digital">
+<property name="divisor" stdset="0"><number>100</number></property><property name="format" stdset="0"><string>×{:.1f}</string></property>
+        <property name="minimum"><number>100</number></property>
+        <property name="maximum"><number>400</number></property>
+        <property name="singleStep"><number>1</number></property>
+        <property name="pageStep"><number>1</number></property>
+        <property name="value"><number>100</number></property>
+        <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       </widget>
+      </item>
+      <item row="1" column="2">
+       <widget class="QLabel" name="val_zoom_digital">
+        <property name="text"><string>×1.0</string></property>
+       </widget>
+      </item>
+      <item row="2" column="1" colspan="2">
+       <layout class="QHBoxLayout" name="row_zbtn">
+        <item>
+         <widget class="QPushButton" name="btn_zreset">
+          <property name="text"><string>Reset</string></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QPushButton" name="btn_zcheck">
+          <property name="text"><string>⌕ Check zoom</string></property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+      <item row="3" column="0">
+       <widget class="QLabel" name="label_pan_x">
+        <property name="text"><string>Pan ↔</string></property>
+       </widget>
+      </item>
+      <item row="3" column="1">
+       <widget class="QSlider" name="cfg_pan_x">
+<property name="divisor" stdset="0"><number>100</number></property><property name="format" stdset="0"><string>{:+.2f}</string></property>
+        <property name="minimum"><number>-100</number></property>
+        <property name="maximum"><number>100</number></property>
+        <property name="singleStep"><number>1</number></property>
+        <property name="pageStep"><number>1</number></property>
+        <property name="value"><number>0</number></property>
+        <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       </widget>
+      </item>
+      <item row="3" column="2">
+       <widget class="QLabel" name="val_pan_x">
+        <property name="text"><string>+0.00</string></property>
+       </widget>
+      </item>
+      <item row="4" column="0">
+       <widget class="QLabel" name="label_pan_y">
+        <property name="text"><string>Pan ↕</string></property>
+       </widget>
+      </item>
+      <item row="4" column="1">
+       <widget class="QSlider" name="cfg_pan_y">
+<property name="divisor" stdset="0"><number>100</number></property><property name="format" stdset="0"><string>{:+.2f}</string></property>
+        <property name="minimum"><number>-100</number></property>
+        <property name="maximum"><number>100</number></property>
+        <property name="singleStep"><number>1</number></property>
+        <property name="pageStep"><number>1</number></property>
+        <property name="value"><number>0</number></property>
+        <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       </widget>
+      </item>
+      <item row="4" column="2">
+       <widget class="QLabel" name="val_pan_y">
+        <property name="text"><string>+0.00</string></property>
+       </widget>
+      </item>
+      <item row="5" column="0" colspan="3">
+       <widget class="QLabel" name="lbl_zoom_hint">
+        <property name="text"><string>Digital zoom crops the middle of the picture and scales it back up; Pan moves the cropped part (when zoomed in).</string></property>
+        <property name="wordWrap"><bool>true</bool></property>
+        <property name="styleSheet"><string notr="true">color: gray;</string></property>
+       </widget>
+      </item>
+      <item row="6" column="0">
+       <widget class="QLabel" name="label_flip">
+        <property name="text"><string>Flip</string></property>
+       </widget>
+      </item>
+      <item row="6" column="1" colspan="2">
+       <layout class="QHBoxLayout" name="row_flip">
+        <item>
+         <widget class="QCheckBox" name="cfg_flip_h">
+          <property name="text"><string>Horizontal (mirror)</string></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QCheckBox" name="cfg_flip_v">
+          <property name="text"><string>Vertical</string></property>
+         </widget>
+        </item>
+        <item>
+         <spacer name="spacer_flip"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+        </item>
+       </layout>
+      </item>
+      <item row="7" column="0">
+       <widget class="QLabel" name="label_focus">
+        <property name="text"><string>Focus</string></property>
+       </widget>
+      </item>
+      <item row="7" column="1" colspan="2">
+       <widget class="QCheckBox" name="cfg_autofocus">
+        <property name="text"><string>Auto-focus</string></property>
+       </widget>
+      </item>
+      <item row="8" column="0">
+       <widget class="QLabel" name="label_focus_manual">
+        <property name="text"><string>Manual</string></property>
+       </widget>
+      </item>
+      <item row="8" column="1">
+       <widget class="QSlider" name="cfg_focus">
+<property name="format" stdset="0"><string>{}</string></property>
+        <property name="minimum"><number>-1</number></property>
+        <property name="maximum"><number>255</number></property>
+        <property name="singleStep"><number>1</number></property>
+        <property name="pageStep"><number>1</number></property>
+        <property name="value"><number>-1</number></property>
+        <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       </widget>
+      </item>
+      <item row="8" column="2">
+       <widget class="QLabel" name="val_focus">
+        <property name="text"><string></string></property>
+       </widget>
+      </item>
+      <item row="9" column="0" colspan="3">
+       <widget class="QPushButton" name="btn_image">
+        <property name="text"><string>◐ Image adjustments…</string></property>
+       </widget>
+      </item>
+      <item row="10" column="0" colspan="3">
+       <widget class="QPushButton" name="btn_reselect">
+        <property name="text"><string>🖵 Choose what to share…</string></property>
+       </widget>
+      </item>
+      <item row="11" column="0" colspan="3">
+       <widget class="QPushButton" name="btn_test">
+        <property name="text"><string>✔ Test camera</string></property>
+       </widget>
+      </item>
+      <item row="12" column="0">
+       <spacer name="spacer_ctl"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>40</height></size></property></spacer>
+      </item>
+     </layout>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+  <resources/>
+  <connections/>
+</ui>

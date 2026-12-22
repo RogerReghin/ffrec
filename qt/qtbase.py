@@ -1,0 +1,392 @@
+"""Shared parts of the ffrec Qt proof of concept: loading the ffrec core, widget <-> value
+helpers, UiPage (a .ui file, loaded) and SettingsPage (a tab that shows settings)."""
+import importlib.util
+import json
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+from PySide6.QtCore import QEvent, QFile, QFileSystemWatcher, QObject, QTimer, Qt, Signal
+from PySide6.QtGui import QColor, QKeySequence, QShortcut
+from PySide6.QtUiTools import QUiLoader
+from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication, QCheckBox, QComboBox,
+                               QColorDialog, QDoubleSpinBox, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
+                               QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit,
+                               QPushButton, QSlider, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+DEFAULT_UI_DIR = HERE / "ui"
+DEFAULT_UI = DEFAULT_UI_DIR / "output_tab.ui"
+PRESETS_UI = DEFAULT_UI_DIR / "presets_tab.ui"
+AUDIO_UI = DEFAULT_UI_DIR / "audio_tab.ui"
+LOG_UI = DEFAULT_UI_DIR / "log_tab.ui"
+VIDEO_UI = DEFAULT_UI_DIR / "video_tab.ui"
+PREVIEW_UI = DEFAULT_UI_DIR / "preview_tab.ui"
+EFFECTS_UI = DEFAULT_UI_DIR / "effects_tab.ui"
+CONTROLS_UI = DEFAULT_UI_DIR / "controls_bar.ui"
+
+
+def load_core(path=None):
+    """ffrec.py loaded as a module (it only draws a window when run as a program)."""
+    path = Path(path or ROOT / "ffrec.py")
+    spec = importlib.util.spec_from_file_location("ffrec_core", path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["ffrec_core"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def use_presets_file(core, path):
+    """Read and write another presets file instead of ~/.config/ffrec/presets.json."""
+    core.PRESETS_FILE = str(path)
+    core.OLD_PROFILES_FILE = str(path) + ".none"
+    core.CONFIG_FILE = str(path) + ".none"
+
+
+# ---------------------------------------------------------------- widget <-> value
+def ask_colour(initial):
+    """Colour dialog; the tests replace this function. Returns '#rrggbb' or None."""
+    c = QColorDialog.getColor(QColor(initial), None, "Colour")
+    return c.name() if c.isValid() else None
+
+
+class ColourSignal(QObject):
+    changed = Signal(str)
+
+
+def attach_colour(btn):
+    """A QPushButton named cfg_<setting> is a colour button: it shows the colour and picks a new one."""
+    btn._cs = ColourSignal(btn)
+    btn.setProperty("hex", "#ffffff")
+
+    def pick():
+        c = ask_colour(btn.property("hex"))
+        if c:
+            widget_set(btn, c)
+            btn._cs.changed.emit(c)
+    btn.clicked.connect(lambda _checked=False: pick())
+
+
+def _divisor(w):
+    d = w.property("divisor")      # a dynamic property set in Designer: the slider holds value * divisor
+    try:
+        return float(d) if d else 1.0
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def _hex_ok(c):
+    return c if re.fullmatch(r"#[0-9a-fA-F]{6}", str(c or "")) else "#ffffff"
+
+
+def widget_get(w):
+    if isinstance(w, QCheckBox):
+        return w.isChecked()
+    if isinstance(w, QSlider):
+        d = _divisor(w)
+        return w.value() if d == 1.0 else round(w.value() / d, 4)
+    if isinstance(w, (QSpinBox, QDoubleSpinBox)):
+        return w.value()
+    if isinstance(w, QLineEdit):
+        return w.text()
+    if isinstance(w, QComboBox):
+        if w.property("by_data"):
+            return w.currentData() if w.currentData() is not None else w.currentText()
+        return w.currentText()
+    if isinstance(w, QPushButton):
+        return w.property("hex")
+    raise TypeError(type(w).__name__)
+
+
+def widget_set(w, value):
+    w.blockSignals(True)
+    try:
+        if isinstance(w, QCheckBox):
+            w.setChecked(bool(value))
+        elif isinstance(w, QSlider):
+            try:
+                w.setValue(int(round(float(value) * _divisor(w))))
+            except (TypeError, ValueError):
+                pass
+        elif isinstance(w, QSpinBox):
+            try:
+                w.setValue(int(value))
+            except (TypeError, ValueError):
+                pass
+        elif isinstance(w, QDoubleSpinBox):
+            try:
+                w.setValue(float(value))
+            except (TypeError, ValueError):
+                pass
+        elif isinstance(w, QLineEdit):
+            w.setText(str(value))
+        elif isinstance(w, QComboBox):
+            if w.property("by_data"):
+                i = w.findData(value)
+                if i >= 0:
+                    w.setCurrentIndex(i)
+            elif w.isEditable():
+                w.setCurrentText(str(value))
+            else:
+                i = w.findText(str(value))
+                if i >= 0:
+                    w.setCurrentIndex(i)
+        elif isinstance(w, QPushButton):
+            c = _hex_ok(value)
+            w.setProperty("hex", c)
+            w.setText(c)
+            lum = QColor(c).lightness()
+            w.setStyleSheet(f"background-color: {c}; color: {'#000' if lum > 140 else '#fff'};")
+    finally:
+        w.blockSignals(False)
+
+
+def widget_signal(w):
+    if isinstance(w, QCheckBox):
+        return w.toggled
+    if isinstance(w, (QSpinBox, QDoubleSpinBox, QSlider)):
+        return w.valueChanged
+    if isinstance(w, QLineEdit):
+        return w.textChanged
+    if isinstance(w, QComboBox):
+        return w.currentIndexChanged if w.property("by_data") else w.currentTextChanged
+    if isinstance(w, QPushButton):
+        return w._cs.changed
+    raise TypeError(type(w).__name__)
+
+
+BINDABLE = (QCheckBox, QSpinBox, QDoubleSpinBox, QSlider, QLineEdit, QComboBox, QPushButton)
+# Fields of the additional cameras (kept by ffrec as the JSON list "xcams") and microphones ("xmics"):
+# cfg_cam2_on / _dev / _res / _fps and cfg_mic2_on / _src / _gain / _delay (numbers 2 to 4).
+EXTRA = {"mic": ("xmics", ("on", "src", "gain", "delay")), "cam": ("xcams", ("on", "dev", "res", "fps"))}
+EXTRA_FIELD = re.compile(r"^cfg_(mic|cam)([2-4])_(on|src|gain|delay|dev|res|fps)$")
+MIC_FIELD = re.compile(r"^cfg_mic([2-4])_(on|src|gain|delay)$")
+
+
+class OpenFilter(QObject):
+    """Calls `fn` just before a combo box opens its list (click, F4 or Alt+Down)."""
+
+    def __init__(self, fn, parent=None):
+        super().__init__(parent)
+        self.fn = fn
+
+    def eventFilter(self, obj, ev):
+        t = ev.type()
+        if t == QEvent.MouseButtonPress or (t == QEvent.KeyPress and (
+                ev.key() == Qt.Key_F4 or (ev.key() == Qt.Key_Down and ev.modifiers() & Qt.AltModifier))):
+            self.fn()
+        return False
+
+
+class UiPage(QObject):
+    """A .ui file, loaded. The part every tab shares: reading the file, finding widgets by their
+    object name, connecting btn_<name> / chk_<name> to on_<name>(), and saying things in labels."""
+
+    def __init__(self, core, ui_path, parent=None):
+        super().__init__(parent)
+        self.core = core
+        self.ui_path = Path(ui_path)
+        self.problems = []           # things wrong in the .ui file, shown to whoever edits it
+        self.widget = self._load()
+        self.w = {o.objectName(): o for o in self.widget.findChildren(QWidget) if o.objectName()}
+
+    def _load(self):
+        f = QFile(str(self.ui_path))
+        if not f.open(QFile.ReadOnly):
+            raise RuntimeError(f"cannot open {self.ui_path}")
+        loader = QUiLoader()
+        w = loader.load(f)
+        f.close()
+        if w is None:
+            raise RuntimeError(loader.errorString() or "the .ui file could not be read")
+        return w
+
+    def get(self, name):
+        return self.w.get(name)
+
+    def need(self, name, cls):
+        """A widget the code cannot work without; a problem is reported when it is missing."""
+        wd = self.get(name)
+        if not isinstance(wd, cls):
+            self.problems.append(f"{name}: a {cls.__name__} with this name is needed")
+            return None
+        return wd
+
+    def say(self, name, text):
+        lab = self.get(name)
+        if isinstance(lab, QLabel):
+            lab.setText(text)
+            lab.setVisible(bool(text))     # an empty note takes no room
+
+    def bind_actions(self):
+        for name, wd in sorted(self.w.items()):
+            if name.startswith(("btn_", "chk_")):
+                handler = getattr(self, "on_" + name[4:], None)
+                if handler is None:
+                    self.problems.append(f"{name}: nothing happens when it is used "
+                                         f"(on_{name[4:]} does not exist)")
+                elif isinstance(wd, QAbstractButton):
+                    sig = wd.toggled if name.startswith("chk_") else wd.clicked
+                    if name.startswith("chk_"):
+                        sig.connect(handler)
+                    else:
+                        sig.connect(lambda _checked=False, h=handler: h())
+
+
+class SettingsPage(UiPage):
+    """A tab that shows settings. `cfg` is the dict of settings shared by all the tabs of the window;
+    widgets named cfg_<setting> read from it and write to it. The extra microphones 2 to 4 (kept by
+    ffrec as one JSON list, "xmics") are cfg_mic<N>_on / _src / _gain / _delay. A slider's value is
+    shown in the label val_<setting> (as a percentage)."""
+
+    changed = Signal()               # a value was changed on this tab
+
+    def __init__(self, core, cfg, preset, ui_path, parent=None):
+        super().__init__(core, ui_path, parent)
+        self.cfg, self.preset = cfg, preset
+        self.bound = {}              # setting (or micN_field) -> widget
+        self._bind()
+        self._fill()
+
+    def _bind(self):
+        for name, wd in sorted(self.w.items()):
+            if not name.startswith("cfg_"):
+                continue
+            key = name[4:]
+            m = EXTRA_FIELD.match(name)
+            if not (key in self.core.DEFAULTS or (m and m.group(3) in EXTRA[m.group(1)][1])):
+                self.problems.append(f"{name}: ffrec has no setting called '{key}'")
+            elif not isinstance(wd, BINDABLE):
+                self.problems.append(f"{name}: a {type(wd).__name__} cannot hold a setting (use a line "
+                                     "edit, check box, spin box, slider or combo box)")
+            else:
+                if isinstance(wd, QPushButton):
+                    attach_colour(wd)
+                self.bound[key] = wd
+        self.bind_actions()
+
+    # ---- the additional cameras and microphones live inside cfg["xcams"] / cfg["xmics"]
+    def extra_defaults(self, kind):
+        if kind == "mic":
+            return {"on": False, "src": self.core.DEFAULT_MIC, "gain": 100, "delay": 0}
+        return {"on": False, "dev": "", "res": self.core.AUTO, "fps": self.core.AUTO}
+
+    def extras(self, kind):
+        """The three additional cameras or microphones: a list of three dicts."""
+        key = EXTRA[kind][0]
+        raw = self.cfg.get(key, "[]")
+        try:
+            data = json.loads(raw) if isinstance(raw, str) else list(raw or [])
+        except ValueError:
+            data = []
+        data = [d if isinstance(d, dict) else {} for d in data][:3]
+        while len(data) < 3:
+            data.append({})
+        return [{**self.extra_defaults(kind), **d} for d in data]
+
+    def _xmics(self):
+        return self.extras("mic")
+
+    def camera_ids(self):
+        """The cameras in use: 0 (Camera 1) and the additional cameras that are ticked (1..3)."""
+        return [0] + [i + 1 for i, r in enumerate(self.extras("cam")) if r["on"]]
+
+    def camera_label(self, i):
+        name = self.cfg.get("device", "") if i == 0 else self.extras("cam")[i - 1]["dev"]
+        return f"Camera {i + 1} – {name}"
+
+    def get_setting(self, key):
+        m = re.match(r"^(mic|cam)([2-4])_(\w+)$", key)
+        if m:
+            return self.extras(m.group(1))[int(m.group(2)) - 2][m.group(3)]
+        return self.cfg.get(key, self.core.DEFAULTS[key])
+
+    def put_setting(self, key, value):
+        m = re.match(r"^(mic|cam)([2-4])_(\w+)$", key)
+        if m:
+            data = self.extras(m.group(1))
+            data[int(m.group(2)) - 2][m.group(3)] = value
+            self.cfg[EXTRA[m.group(1)][0]] = json.dumps(data)
+        else:
+            self.cfg[key] = value
+
+    # ---- widgets <-> cfg
+    def _fill(self):
+        """Values into the widgets, then connect the change signals."""
+        self.choices()
+        for key, wd in self.bound.items():
+            widget_set(wd, self.get_setting(key))
+            widget_signal(wd).connect(lambda *_a, k=key: self._changed(k))
+        self.after_fill()
+        self.refresh()
+
+    def choices(self):
+        """Lists that come from ffrec, not from the .ui file (before the values are set)."""
+
+    def after_fill(self):
+        """Things to do once the widgets hold their values."""
+
+    def _changed(self, key):
+        wd = self.bound[key]
+        if isinstance(wd, QSlider):                  # steps of the slider's single step (5 %)
+            step = max(1, wd.singleStep())
+            snapped = int(round(wd.value() / step) * step)
+            if snapped != wd.value():
+                wd.blockSignals(True)
+                wd.setValue(snapped)
+                wd.blockSignals(False)
+        self.put_setting(key, widget_get(wd))
+        self.on_changed(key)
+        self.refresh()
+        self.changed.emit()
+
+    def on_changed(self, key):
+        """Hook: what else has to follow when `key` was changed on this tab."""
+
+    def collect(self):
+        """The settings as the widgets hold them now."""
+        for key, wd in self.bound.items():
+            self.put_setting(key, widget_get(wd))
+        return self.cfg
+
+    def changes(self):
+        """What this tab writes into a preset: {setting: value}."""
+        self.collect()
+        out = {k: self.cfg[k] for k in self.bound if k in self.core.DEFAULTS}
+        for k in self.bound:
+            m = re.match(r"^(mic|cam)([2-4])_", k)
+            if m:
+                out[EXTRA[m.group(1)][0]] = self.cfg[EXTRA[m.group(1)][0]]
+        return out
+
+    def refresh(self):
+        for key, wd in self.bound.items():
+            if isinstance(wd, QSlider):
+                fmt = wd.property("format")
+                d = _divisor(wd)
+                val = widget_get(wd)
+                try:
+                    txt = (fmt or ("{}%" if d == 1.0 else "{:g}")).format(val)
+                except (ValueError, IndexError, KeyError):
+                    txt = str(val)
+                self.say("val_" + key, txt)
+
+    def reload_from_cfg(self):
+        """Show the values of the shared settings again (after Revert)."""
+        for key, wd in self.bound.items():
+            widget_set(wd, self.get_setting(key))
+        self.refresh()
+
+    def save(self):
+        """Write the settings of this tab into the current preset of ffrec's presets file. Other
+        settings of the preset (and other presets) are left as they are."""
+        store = self.core.load_store()
+        preset = self.preset if self.preset in store["presets"] else store["current"]
+        store["presets"][preset].update(self.changes())
+        self.core.save_store(store)
+        return preset
+
+

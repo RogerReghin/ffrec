@@ -1,0 +1,1111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>VideoTab</class>
+ <widget class="QWidget" name="VideoTab">
+  <layout class="QVBoxLayout" name="layout_root">
+   <item>
+    <widget class="QTabWidget" name="video_tabs">
+     <widget class="QWidget" name="page_sources">
+      <attribute name="title"><string>Sources</string></attribute>
+      <layout class="QVBoxLayout" name="layout_sources">
+       <item>
+        <layout class="QHBoxLayout" name="row_src_top">
+         <item>
+          <spacer name="spacer_src_top"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+         </item>
+         <item>
+          <widget class="QPushButton" name="btn_addnet">
+           <property name="text"><string>Add network camera or file…</string></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="btn_rescan">
+           <property name="text"><string>Rescan cameras</string></property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <widget class="QGroupBox" name="grp_cam1">
+         <property name="title"><string>Camera 1</string></property>
+         <layout class="QGridLayout" name="grid_cam1">
+          <property name="columnStretch"><string>0,1</string></property>
+          <item row="0" column="0">
+           <widget class="QCheckBox" name="chk_cam1_use">
+            <property name="text"><string>Use</string></property>
+            <property name="checked"><bool>true</bool></property>
+            <property name="enabled"><bool>false</bool></property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <widget class="QComboBox" name="cfg_device">
+            <property name="editable"><bool>false</bool></property>
+           </widget>
+          </item>
+          <item row="1" column="0" colspan="2">
+           <layout class="QHBoxLayout" name="row_cam1">
+            <item>
+             <widget class="QLabel" name="label_res1">
+              <property name="text"><string>Resolution</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QComboBox" name="cfg_res">
+              <property name="editable"><bool>false</bool></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="label_fps1">
+              <property name="text"><string>FPS</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QComboBox" name="cfg_fps">
+              <property name="editable"><bool>false</bool></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="label_vdelay1">
+              <property name="text"><string>Delay (ms)</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QSpinBox" name="cfg_vdelay1">
+              <property name="minimum"><number>0</number></property>
+              <property name="maximum"><number>5000</number></property>
+              <property name="singleStep"><number>50</number></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="label_sound1">
+              <property name="text"><string>Sound</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QComboBox" name="cfg_aud1">
+              <property name="editable"><bool>false</bool></property>
+             </widget>
+            </item>
+            <item>
+             <spacer name="spacer_cam1"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+            </item>
+           </layout>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="QGroupBox" name="grp_cam2">
+         <property name="title"><string>Camera 2</string></property>
+         <layout class="QGridLayout" name="grid_cam2">
+          <property name="columnStretch"><string>0,1</string></property>
+          <item row="0" column="0">
+           <widget class="QCheckBox" name="cfg_cam2_on">
+            <property name="text"><string>Use</string></property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <widget class="QComboBox" name="cfg_cam2_dev">
+            <property name="editable"><bool>false</bool></property>
+           </widget>
+          </item>
+          <item row="1" column="0" colspan="2">
+           <layout class="QHBoxLayout" name="row_cam2">
+            <item>
+             <widget class="QLabel" name="label_res2">
+              <property name="text"><string>Resolution</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QComboBox" name="cfg_cam2_res">
+              <property name="editable"><bool>false</bool></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="label_fps2">
+              <property name="text"><string>FPS</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QComboBox" name="cfg_cam2_fps">
+              <property name="editable"><bool>false</bool></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="label_vdelay2">
+              <property name="text"><string>Delay (ms)</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QSpinBox" name="cfg_vdelay2">
+              <property name="minimum"><number>0</number></property>
+              <property name="maximum"><number>5000</number></property>
+              <property name="singleStep"><number>50</number></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="label_sound2">
+              <property name="text"><string>Sound</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QComboBox" name="cfg_aud2">
+              <property name="editable"><bool>false</bool></property>
+             </widget>
+            </item>
+            <item>
+             <spacer name="spacer_cam2"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+            </item>
+           </layout>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="QGroupBox" name="grp_cam3">
+         <property name="title"><string>Camera 3</string></property>
+         <layout class="QGridLayout" name="grid_cam3">
+          <property name="columnStretch"><string>0,1</string></property>
+          <item row="0" column="0">
+           <widget class="QCheckBox" name="cfg_cam3_on">
+            <property name="text"><string>Use</string></property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <widget class="QComboBox" name="cfg_cam3_dev">
+            <property name="editable"><bool>false</bool></property>
+           </widget>
+          </item>
+          <item row="1" column="0" colspan="2">
+           <layout class="QHBoxLayout" name="row_cam3">
+            <item>
+             <widget class="QLabel" name="label_res3">
+              <property name="text"><string>Resolution</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QComboBox" name="cfg_cam3_res">
+              <property name="editable"><bool>false</bool></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="label_fps3">
+              <property name="text"><string>FPS</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QComboBox" name="cfg_cam3_fps">
+              <property name="editable"><bool>false</bool></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="label_vdelay3">
+              <property name="text"><string>Delay (ms)</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QSpinBox" name="cfg_vdelay3">
+              <property name="minimum"><number>0</number></property>
+              <property name="maximum"><number>5000</number></property>
+              <property name="singleStep"><number>50</number></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="label_sound3">
+              <property name="text"><string>Sound</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QComboBox" name="cfg_aud3">
+              <property name="editable"><bool>false</bool></property>
+             </widget>
+            </item>
+            <item>
+             <spacer name="spacer_cam3"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+            </item>
+           </layout>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="QGroupBox" name="grp_cam4">
+         <property name="title"><string>Camera 4</string></property>
+         <layout class="QGridLayout" name="grid_cam4">
+          <property name="columnStretch"><string>0,1</string></property>
+          <item row="0" column="0">
+           <widget class="QCheckBox" name="cfg_cam4_on">
+            <property name="text"><string>Use</string></property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <widget class="QComboBox" name="cfg_cam4_dev">
+            <property name="editable"><bool>false</bool></property>
+           </widget>
+          </item>
+          <item row="1" column="0" colspan="2">
+           <layout class="QHBoxLayout" name="row_cam4">
+            <item>
+             <widget class="QLabel" name="label_res4">
+              <property name="text"><string>Resolution</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QComboBox" name="cfg_cam4_res">
+              <property name="editable"><bool>false</bool></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="label_fps4">
+              <property name="text"><string>FPS</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QComboBox" name="cfg_cam4_fps">
+              <property name="editable"><bool>false</bool></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="label_vdelay4">
+              <property name="text"><string>Delay (ms)</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QSpinBox" name="cfg_vdelay4">
+              <property name="minimum"><number>0</number></property>
+              <property name="maximum"><number>5000</number></property>
+              <property name="singleStep"><number>50</number></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="label_sound4">
+              <property name="text"><string>Sound</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QComboBox" name="cfg_aud4">
+              <property name="editable"><bool>false</bool></property>
+             </widget>
+            </item>
+            <item>
+             <spacer name="spacer_cam4"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+            </item>
+           </layout>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="lbl_multi_note">
+         <property name="text"><string></string></property>
+         <property name="wordWrap"><bool>true</bool></property>
+         <property name="styleSheet"><string notr="true">color: gray;</string></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="lbl_sound_help">
+         <property name="text"><string>Sound per camera: with Separate files each file gets the sound chosen for its camera; with Video tracks (mkv) every camera with a sound adds a titled audio track. A joined picture (or one camera) has one sound track: the microphones ticked in the Audio tab, plus the system sound when a camera chooses it.</string></property>
+         <property name="wordWrap"><bool>true</bool></property>
+         <property name="styleSheet"><string notr="true">color: gray;</string></property>
+        </widget>
+       </item>
+       <item>
+        <spacer name="spacer_src"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>40</height></size></property></spacer>
+       </item>
+      </layout>
+     </widget>
+     <widget class="QWidget" name="page_layout">
+      <attribute name="title"><string>Layout</string></attribute>
+      <layout class="QVBoxLayout" name="layout_layout">
+       <item>
+        <layout class="QHBoxLayout" name="row_layout">
+         <item>
+          <widget class="QLabel" name="label_layout">
+           <property name="text"><string>Layout</string></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QComboBox" name="cfg_layout">
+           <property name="editable"><bool>false</bool></property>
+          </widget>
+         </item>
+         <item>
+          <spacer name="spacer_layout"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <widget class="QGroupBox" name="grp_bg">
+         <property name="title"><string>Background image layout</string></property>
+         <layout class="QGridLayout" name="grid_bg">
+          <property name="columnStretch"><string>0,1,0</string></property>
+          <item row="0" column="0">
+           <widget class="QLabel" name="label_bg_image">
+            <property name="text"><string>Background image</string></property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <widget class="QLineEdit" name="cfg_bg_image">
+           </widget>
+          </item>
+          <item row="0" column="2">
+           <layout class="QHBoxLayout" name="row_bg_btn">
+            <item>
+             <widget class="QPushButton" name="btn_bg_browse">
+              <property name="text"><string>Browse…</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QPushButton" name="btn_bg_clear">
+              <property name="text"><string>Clear</string></property>
+             </widget>
+            </item>
+           </layout>
+          </item>
+          <item row="1" column="0">
+           <widget class="QLabel" name="label_bg_arr">
+            <property name="text"><string>Table</string></property>
+           </widget>
+          </item>
+          <item row="1" column="1" colspan="2">
+           <widget class="QComboBox" name="cfg_bg_arr">
+            <property name="editable"><bool>false</bool></property>
+           </widget>
+          </item>
+          <item row="2" column="0">
+           <widget class="QLabel" name="label_bg_size">
+            <property name="text"><string>Video size</string></property>
+           </widget>
+          </item>
+          <item row="2" column="1" colspan="2">
+           <layout class="QHBoxLayout" name="row_bg_size">
+            <item>
+             <widget class="QComboBox" name="cfg_bg_size">
+              <property name="editable"><bool>false</bool></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="lbl_bg_size_help">
+              <property name="text"><string>the recording resolution; a picture picks the next larger size, stretched to fill it (aspect kept)</string></property>
+              <property name="styleSheet"><string notr="true">color: gray;</string></property>
+             </widget>
+            </item>
+            <item>
+             <spacer name="spacer_bg_size"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+            </item>
+           </layout>
+          </item>
+          <item row="3" column="0" colspan="3">
+           <layout class="QHBoxLayout" name="row_bg_margin">
+            <item>
+             <widget class="QLabel" name="label_bg_margin">
+              <property name="text"><string>Margin (% of width)</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QSpinBox" name="cfg_bg_margin">
+              <property name="minimum"><number>0</number></property>
+              <property name="maximum"><number>20</number></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="label_bg_gap">
+              <property name="text"><string>Gap between cells (%)</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QSpinBox" name="cfg_bg_gap">
+              <property name="minimum"><number>0</number></property>
+              <property name="maximum"><number>10</number></property>
+             </widget>
+            </item>
+            <item>
+             <spacer name="spacer_bg_m"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+            </item>
+           </layout>
+          </item>
+          <item row="4" column="0" colspan="3">
+           <widget class="QLabel" name="lbl_bg_help">
+            <property name="text"><string>Camera 1 takes 4/5 of the table; cameras 2-4 take the three small cells in the other 1/5. Use the sliders below to move a camera inside its cell.</string></property>
+            <property name="wordWrap"><bool>true</bool></property>
+            <property name="styleSheet"><string notr="true">color: gray;</string></property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="QGroupBox" name="grp_pip">
+         <property name="title"><string>Picture-in-picture places / position inside the cell</string></property>
+         <layout class="QVBoxLayout" name="layout_pip">
+          <item>
+           <widget class="QWidget" name="box_places">
+            <layout class="QHBoxLayout" name="row_places">
+             <item>
+              <widget class="QLabel" name="label_pip_grid">
+               <property name="text"><string>Places grid</string></property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QComboBox" name="cfg_pip_grid">
+               <property name="editable"><bool>false</bool></property>
+              </widget>
+             </item>
+             <item>
+              <spacer name="spacer_places"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item>
+           <layout class="QHBoxLayout" name="row_pos">
+            <item>
+             <layout class="QVBoxLayout" name="col_pos1">
+              <item>
+               <widget class="QLabel" name="label_pos1">
+                <property name="text"><string>Camera 1</string></property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QWidget" name="host_pos1">
+                <property name="minimumSize"><size><width>120</width><height>90</height></size></property>
+               </widget>
+              </item>
+              <item>
+               <layout class="QHBoxLayout" name="row_mx1">
+                <item>
+                 <widget class="QLabel" name="label_mx1">
+                  <property name="text"><string>← →</string></property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QSlider" name="cfg_mx1">
+                  <property name="minimum"><number>-100</number></property>
+                  <property name="maximum"><number>100</number></property>
+                  <property name="singleStep"><number>5</number></property>
+                  <property name="pageStep"><number>5</number></property>
+                  <property name="value"><number>0</number></property>
+                  <property name="orientation"><enum>Qt::Horizontal</enum></property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QLabel" name="val_mx1">
+                  <property name="text"><string>0%</string></property>
+                 </widget>
+                </item>
+               </layout>
+              </item>
+              <item>
+               <layout class="QHBoxLayout" name="row_my1">
+                <item>
+                 <widget class="QLabel" name="label_my1">
+                  <property name="text"><string>↑ ↓</string></property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QSlider" name="cfg_my1">
+                  <property name="minimum"><number>-100</number></property>
+                  <property name="maximum"><number>100</number></property>
+                  <property name="singleStep"><number>5</number></property>
+                  <property name="pageStep"><number>5</number></property>
+                  <property name="value"><number>0</number></property>
+                  <property name="orientation"><enum>Qt::Horizontal</enum></property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QLabel" name="val_my1">
+                  <property name="text"><string>0%</string></property>
+                 </widget>
+                </item>
+               </layout>
+              </item>
+              <item>
+               <widget class="QPushButton" name="btn_centre1">
+                <property name="text"><string>Centre</string></property>
+               </widget>
+              </item>
+             </layout>
+            </item>
+            <item>
+             <layout class="QVBoxLayout" name="col_pos2">
+              <item>
+               <widget class="QLabel" name="label_pos2">
+                <property name="text"><string>Camera 2</string></property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QWidget" name="host_pos2">
+                <property name="minimumSize"><size><width>120</width><height>90</height></size></property>
+               </widget>
+              </item>
+              <item>
+               <layout class="QHBoxLayout" name="row_mx2">
+                <item>
+                 <widget class="QLabel" name="label_mx2">
+                  <property name="text"><string>← →</string></property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QSlider" name="cfg_mx2">
+                  <property name="minimum"><number>-100</number></property>
+                  <property name="maximum"><number>100</number></property>
+                  <property name="singleStep"><number>5</number></property>
+                  <property name="pageStep"><number>5</number></property>
+                  <property name="value"><number>0</number></property>
+                  <property name="orientation"><enum>Qt::Horizontal</enum></property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QLabel" name="val_mx2">
+                  <property name="text"><string>0%</string></property>
+                 </widget>
+                </item>
+               </layout>
+              </item>
+              <item>
+               <layout class="QHBoxLayout" name="row_my2">
+                <item>
+                 <widget class="QLabel" name="label_my2">
+                  <property name="text"><string>↑ ↓</string></property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QSlider" name="cfg_my2">
+                  <property name="minimum"><number>-100</number></property>
+                  <property name="maximum"><number>100</number></property>
+                  <property name="singleStep"><number>5</number></property>
+                  <property name="pageStep"><number>5</number></property>
+                  <property name="value"><number>0</number></property>
+                  <property name="orientation"><enum>Qt::Horizontal</enum></property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QLabel" name="val_my2">
+                  <property name="text"><string>0%</string></property>
+                 </widget>
+                </item>
+               </layout>
+              </item>
+              <item>
+               <widget class="QPushButton" name="btn_centre2">
+                <property name="text"><string>Centre</string></property>
+               </widget>
+              </item>
+             </layout>
+            </item>
+            <item>
+             <layout class="QVBoxLayout" name="col_pos3">
+              <item>
+               <widget class="QLabel" name="label_pos3">
+                <property name="text"><string>Camera 3</string></property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QWidget" name="host_pos3">
+                <property name="minimumSize"><size><width>120</width><height>90</height></size></property>
+               </widget>
+              </item>
+              <item>
+               <layout class="QHBoxLayout" name="row_mx3">
+                <item>
+                 <widget class="QLabel" name="label_mx3">
+                  <property name="text"><string>← →</string></property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QSlider" name="cfg_mx3">
+                  <property name="minimum"><number>-100</number></property>
+                  <property name="maximum"><number>100</number></property>
+                  <property name="singleStep"><number>5</number></property>
+                  <property name="pageStep"><number>5</number></property>
+                  <property name="value"><number>0</number></property>
+                  <property name="orientation"><enum>Qt::Horizontal</enum></property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QLabel" name="val_mx3">
+                  <property name="text"><string>0%</string></property>
+                 </widget>
+                </item>
+               </layout>
+              </item>
+              <item>
+               <layout class="QHBoxLayout" name="row_my3">
+                <item>
+                 <widget class="QLabel" name="label_my3">
+                  <property name="text"><string>↑ ↓</string></property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QSlider" name="cfg_my3">
+                  <property name="minimum"><number>-100</number></property>
+                  <property name="maximum"><number>100</number></property>
+                  <property name="singleStep"><number>5</number></property>
+                  <property name="pageStep"><number>5</number></property>
+                  <property name="value"><number>0</number></property>
+                  <property name="orientation"><enum>Qt::Horizontal</enum></property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QLabel" name="val_my3">
+                  <property name="text"><string>0%</string></property>
+                 </widget>
+                </item>
+               </layout>
+              </item>
+              <item>
+               <widget class="QPushButton" name="btn_centre3">
+                <property name="text"><string>Centre</string></property>
+               </widget>
+              </item>
+             </layout>
+            </item>
+            <item>
+             <layout class="QVBoxLayout" name="col_pos4">
+              <item>
+               <widget class="QLabel" name="label_pos4">
+                <property name="text"><string>Camera 4</string></property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QWidget" name="host_pos4">
+                <property name="minimumSize"><size><width>120</width><height>90</height></size></property>
+               </widget>
+              </item>
+              <item>
+               <layout class="QHBoxLayout" name="row_mx4">
+                <item>
+                 <widget class="QLabel" name="label_mx4">
+                  <property name="text"><string>← →</string></property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QSlider" name="cfg_mx4">
+                  <property name="minimum"><number>-100</number></property>
+                  <property name="maximum"><number>100</number></property>
+                  <property name="singleStep"><number>5</number></property>
+                  <property name="pageStep"><number>5</number></property>
+                  <property name="value"><number>0</number></property>
+                  <property name="orientation"><enum>Qt::Horizontal</enum></property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QLabel" name="val_mx4">
+                  <property name="text"><string>0%</string></property>
+                 </widget>
+                </item>
+               </layout>
+              </item>
+              <item>
+               <layout class="QHBoxLayout" name="row_my4">
+                <item>
+                 <widget class="QLabel" name="label_my4">
+                  <property name="text"><string>↑ ↓</string></property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QSlider" name="cfg_my4">
+                  <property name="minimum"><number>-100</number></property>
+                  <property name="maximum"><number>100</number></property>
+                  <property name="singleStep"><number>5</number></property>
+                  <property name="pageStep"><number>5</number></property>
+                  <property name="value"><number>0</number></property>
+                  <property name="orientation"><enum>Qt::Horizontal</enum></property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QLabel" name="val_my4">
+                  <property name="text"><string>0%</string></property>
+                 </widget>
+                </item>
+               </layout>
+              </item>
+              <item>
+               <widget class="QPushButton" name="btn_centre4">
+                <property name="text"><string>Centre</string></property>
+               </widget>
+              </item>
+             </layout>
+            </item>
+           </layout>
+          </item>
+          <item>
+           <widget class="QLabel" name="lbl_pip_note">
+            <property name="text"><string></string></property>
+            <property name="wordWrap"><bool>true</bool></property>
+            <property name="styleSheet"><string notr="true">color: gray;</string></property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <spacer name="spacer_layout2"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>40</height></size></property></spacer>
+       </item>
+      </layout>
+     </widget>
+     <widget class="QWidget" name="page_appearance">
+      <attribute name="title"><string>Appearance</string></attribute>
+      <layout class="QVBoxLayout" name="layout_appearance">
+       <item>
+        <widget class="QGroupBox" name="grp_pictures">
+         <property name="title"><string>Pictures</string></property>
+         <layout class="QGridLayout" name="grid_pictures">
+          <item row="0" column="0">
+           <widget class="QLabel" name="head0">
+            <property name="text"><string>Camera</string></property>
+            <property name="styleSheet"><string notr="true">color: gray;</string></property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <widget class="QLabel" name="head1">
+            <property name="text"><string>Shape</string></property>
+            <property name="styleSheet"><string notr="true">color: gray;</string></property>
+           </widget>
+          </item>
+          <item row="0" column="2">
+           <widget class="QLabel" name="head2">
+            <property name="text"><string>Corner (%)</string></property>
+            <property name="styleSheet"><string notr="true">color: gray;</string></property>
+           </widget>
+          </item>
+          <item row="0" column="3">
+           <widget class="QLabel" name="head3">
+            <property name="text"><string>Box</string></property>
+            <property name="styleSheet"><string notr="true">color: gray;</string></property>
+           </widget>
+          </item>
+          <item row="0" column="4">
+           <widget class="QLabel" name="head4">
+            <property name="text"><string>Colour</string></property>
+            <property name="styleSheet"><string notr="true">color: gray;</string></property>
+           </widget>
+          </item>
+          <item row="0" column="5">
+           <widget class="QLabel" name="head5">
+            <property name="text"><string>Border (px)</string></property>
+            <property name="styleSheet"><string notr="true">color: gray;</string></property>
+           </widget>
+          </item>
+          <item row="1" column="0">
+           <widget class="QLabel" name="label_app1">
+            <property name="text"><string>1 (main)</string></property>
+           </widget>
+          </item>
+          <item row="1" column="1">
+           <widget class="QComboBox" name="cfg_shape1">
+            <property name="editable"><bool>false</bool></property>
+           </widget>
+          </item>
+          <item row="1" column="2">
+           <widget class="QDoubleSpinBox" name="cfg_round1">
+            <property name="decimals"><number>2</number></property>
+            <property name="minimum"><number>0.01</number></property>
+            <property name="maximum"><number>50.0</number></property>
+            <property name="singleStep"><number>0.5</number></property>
+           </widget>
+          </item>
+          <item row="1" column="3">
+           <widget class="QComboBox" name="cfg_box_s1">
+            <property name="editable"><bool>false</bool></property>
+           </widget>
+          </item>
+          <item row="1" column="4">
+           <widget class="QPushButton" name="cfg_box_c1">
+            <property name="text"><string>#ffffff</string></property>
+           </widget>
+          </item>
+          <item row="1" column="5">
+           <widget class="QComboBox" name="cfg_bsize1">
+            <property name="editable"><bool>false</bool></property>
+           </widget>
+          </item>
+          <item row="2" column="0">
+           <widget class="QLabel" name="label_app2">
+            <property name="text"><string>2</string></property>
+           </widget>
+          </item>
+          <item row="2" column="1">
+           <widget class="QComboBox" name="cfg_shape2">
+            <property name="editable"><bool>false</bool></property>
+           </widget>
+          </item>
+          <item row="2" column="2">
+           <widget class="QDoubleSpinBox" name="cfg_round2">
+            <property name="decimals"><number>2</number></property>
+            <property name="minimum"><number>0.01</number></property>
+            <property name="maximum"><number>50.0</number></property>
+            <property name="singleStep"><number>0.5</number></property>
+           </widget>
+          </item>
+          <item row="2" column="3">
+           <widget class="QComboBox" name="cfg_box_s2">
+            <property name="editable"><bool>false</bool></property>
+           </widget>
+          </item>
+          <item row="2" column="4">
+           <widget class="QPushButton" name="cfg_box_c2">
+            <property name="text"><string>#ffffff</string></property>
+           </widget>
+          </item>
+          <item row="2" column="5">
+           <widget class="QComboBox" name="cfg_bsize2">
+            <property name="editable"><bool>false</bool></property>
+           </widget>
+          </item>
+          <item row="3" column="0">
+           <widget class="QLabel" name="label_app3">
+            <property name="text"><string>3</string></property>
+           </widget>
+          </item>
+          <item row="3" column="1">
+           <widget class="QComboBox" name="cfg_shape3">
+            <property name="editable"><bool>false</bool></property>
+           </widget>
+          </item>
+          <item row="3" column="2">
+           <widget class="QDoubleSpinBox" name="cfg_round3">
+            <property name="decimals"><number>2</number></property>
+            <property name="minimum"><number>0.01</number></property>
+            <property name="maximum"><number>50.0</number></property>
+            <property name="singleStep"><number>0.5</number></property>
+           </widget>
+          </item>
+          <item row="3" column="3">
+           <widget class="QComboBox" name="cfg_box_s3">
+            <property name="editable"><bool>false</bool></property>
+           </widget>
+          </item>
+          <item row="3" column="4">
+           <widget class="QPushButton" name="cfg_box_c3">
+            <property name="text"><string>#ffffff</string></property>
+           </widget>
+          </item>
+          <item row="3" column="5">
+           <widget class="QComboBox" name="cfg_bsize3">
+            <property name="editable"><bool>false</bool></property>
+           </widget>
+          </item>
+          <item row="4" column="0">
+           <widget class="QLabel" name="label_app4">
+            <property name="text"><string>4</string></property>
+           </widget>
+          </item>
+          <item row="4" column="1">
+           <widget class="QComboBox" name="cfg_shape4">
+            <property name="editable"><bool>false</bool></property>
+           </widget>
+          </item>
+          <item row="4" column="2">
+           <widget class="QDoubleSpinBox" name="cfg_round4">
+            <property name="decimals"><number>2</number></property>
+            <property name="minimum"><number>0.01</number></property>
+            <property name="maximum"><number>50.0</number></property>
+            <property name="singleStep"><number>0.5</number></property>
+           </widget>
+          </item>
+          <item row="4" column="3">
+           <widget class="QComboBox" name="cfg_box_s4">
+            <property name="editable"><bool>false</bool></property>
+           </widget>
+          </item>
+          <item row="4" column="4">
+           <widget class="QPushButton" name="cfg_box_c4">
+            <property name="text"><string>#ffffff</string></property>
+           </widget>
+          </item>
+          <item row="4" column="5">
+           <widget class="QComboBox" name="cfg_bsize4">
+            <property name="editable"><bool>false</bool></property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="lbl_app_help">
+         <property name="text"><string>A shape and a border can be set for every camera, in any layout. In a single camera or in separate files a look is only drawn once you choose one. A circle crops the picture to its middle square (the recorded video is then square); Corner is the rounding in % of the short side, with decimals; Auto border follows the picture size.</string></property>
+         <property name="wordWrap"><bool>true</bool></property>
+         <property name="styleSheet"><string notr="true">color: gray;</string></property>
+        </widget>
+       </item>
+       <item>
+        <spacer name="spacer_app"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>40</height></size></property></spacer>
+       </item>
+      </layout>
+     </widget>
+     <widget class="QWidget" name="page_encoding">
+      <attribute name="title"><string>Encoding</string></attribute>
+      <layout class="QVBoxLayout" name="layout_encoding">
+       <item>
+        <widget class="QGroupBox" name="grp_when">
+         <property name="title"><string>When to encode</string></property>
+         <layout class="QVBoxLayout" name="layout_when">
+          <item>
+           <widget class="QComboBox" name="cfg_capture">
+            <property name="editable"><bool>false</bool></property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QLabel" name="lbl_capture">
+            <property name="text"><string></string></property>
+            <property name="wordWrap"><bool>true</bool></property>
+            <property name="styleSheet"><string notr="true">color: gray;</string></property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="QGroupBox" name="grp_enc">
+         <property name="title"><string>Encoding</string></property>
+         <layout class="QGridLayout" name="grid_enc">
+          <property name="columnStretch"><string>0,1</string></property>
+          <item row="0" column="0">
+           <widget class="QLabel" name="label_codec">
+            <property name="text"><string>Video codec</string></property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <layout class="QHBoxLayout" name="row_codec">
+            <item>
+             <widget class="QComboBox" name="cfg_codec">
+              <property name="editable"><bool>false</bool></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="label_preset">
+              <property name="text"><string>Speed</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QComboBox" name="cfg_preset">
+              <property name="editable"><bool>false</bool></property>
+             </widget>
+            </item>
+            <item>
+             <spacer name="spacer_codec"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+            </item>
+           </layout>
+          </item>
+          <item row="1" column="0" colspan="2">
+           <layout class="QHBoxLayout" name="row_hw">
+            <item>
+             <widget class="QCheckBox" name="cfg_hw">
+              <property name="text"><string>Hardware acceleration</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QComboBox" name="cfg_hwapi">
+              <property name="editable"><bool>false</bool></property>
+             </widget>
+            </item>
+            <item>
+             <spacer name="spacer_hw"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+            </item>
+           </layout>
+          </item>
+          <item row="2" column="0" colspan="2">
+           <widget class="QCheckBox" name="cfg_lowpower">
+            <property name="text"><string>Low-power encoder (-low_power 1)</string></property>
+           </widget>
+          </item>
+          <item row="3" column="0">
+           <widget class="QLabel" name="label_vaapi">
+            <property name="text"><string>VAAPI device</string></property>
+           </widget>
+          </item>
+          <item row="3" column="1">
+           <widget class="QLineEdit" name="cfg_vaapi_device">
+           </widget>
+          </item>
+          <item row="4" column="0">
+           <widget class="QLabel" name="label_rc">
+            <property name="text"><string>Rate control</string></property>
+           </widget>
+          </item>
+          <item row="4" column="1">
+           <layout class="QHBoxLayout" name="row_rc">
+            <item>
+             <widget class="QComboBox" name="cfg_rc">
+              <property name="editable"><bool>false</bool></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="label_quality">
+              <property name="text"><string>Quality (lower = better)</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QSpinBox" name="cfg_quality">
+              <property name="minimum"><number>10</number></property>
+              <property name="maximum"><number>40</number></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="label_vkbps">
+              <property name="text"><string>Bitrate (kbit/s)</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QSpinBox" name="cfg_vkbps">
+              <property name="minimum"><number>500</number></property>
+              <property name="maximum"><number>200000</number></property>
+              <property name="singleStep"><number>500</number></property>
+             </widget>
+            </item>
+            <item>
+             <spacer name="spacer_rc"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+            </item>
+           </layout>
+          </item>
+          <item row="5" column="0" colspan="2">
+           <widget class="QCheckBox" name="cfg_two_pass">
+            <property name="text"><string>After recording, re-encode the file with two passes (bitrate modes, software encoders): smaller or better than a live encode</string></property>
+           </widget>
+          </item>
+          <item row="6" column="0">
+           <widget class="QLabel" name="label_container">
+            <property name="text"><string>Container</string></property>
+           </widget>
+          </item>
+          <item row="6" column="1">
+           <layout class="QHBoxLayout" name="row_container">
+            <item>
+             <widget class="QComboBox" name="cfg_container">
+              <property name="editable"><bool>false</bool></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="lbl_container_note">
+              <property name="text"><string></string></property>
+              <property name="styleSheet"><string notr="true">color: #b45309;</string></property>
+             </widget>
+            </item>
+            <item>
+             <spacer name="spacer_container"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+            </item>
+           </layout>
+          </item>
+          <item row="7" column="0" colspan="2">
+           <widget class="QLabel" name="lbl_enc_note">
+            <property name="text"><string></string></property>
+            <property name="wordWrap"><bool>true</bool></property>
+            <property name="styleSheet"><string notr="true">color: gray;</string></property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <spacer name="spacer_enc"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>40</height></size></property></spacer>
+       </item>
+      </layout>
+     </widget>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+  <resources/>
+  <connections/>
+</ui>
