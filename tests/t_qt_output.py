@@ -15,8 +15,9 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "qt"))
 try:
-    from PySide6.QtCore import QTimer
-    from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QLineEdit, QSpinBox
+    from PySide6.QtCore import QTimer, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QLineEdit, QSpinBox, QListWidget
 except ImportError:
     print("SKIP: PySide6 is not installed")
     sys.exit(0)
@@ -184,15 +185,18 @@ check("6f wrong kind of widget for a setting is reported",
 
 # ---------------------------------------------------------------- 7. the window and live reload
 write_store()
-win = q.Window(core, UI, "Work", watch=True)
+win = q.Window(core, UI.parent, "Work", watch=True)
 win.show()
 app.processEvents()
 check("7a window shows the Output tab", win.tabs.tabText(0) == "Output" and win.page is not None)
 check("7b window title names the preset", "Work" in win.windowTitle())
 win.page.get("cfg_template").setText("typed_but_not_saved")
-live = tmp / "live.ui"
+livedir = tmp / "livedir"
+livedir.mkdir()
+live = livedir / "output_tab.ui"
 live.write_text(src)
-win2 = q.Window(core, live, "Work", watch=True)
+(livedir / "presets_tab.ui").write_text((UI.parent / "presets_tab.ui").read_text())
+win2 = q.Window(core, livedir, "Work", watch=True)
 win2.show()
 win2.page.get("cfg_template").setText("typed_but_not_saved")
 n0 = win2.reloads
@@ -227,6 +231,197 @@ check("8a Browse sets the folder", p.get("cfg_folder").text() == "/chosen/dir" a
 p.on_pick_hls()
 p.on_pick_dash()
 check("8b the folder pickers set HLS and DASH", p.cfg["hls_dir"] == "/chosen/dir" and p.cfg["dash_dir"] == "/chosen/dir")
+
+p = page()
+q.QFileDialog.getExistingDirectory = staticmethod(lambda *a, **k: "/clicked/dir")
+p.get("btn_browse").click()
+check("8c a real click on Browse reaches its handler", p.cfg["folder"] == "/clicked/dir")
+core.list_loopbacks = lambda: [("cam (/dev/video7)", "/dev/video7")]
+p.get("btn_rescan").click()
+check("8d a real click on Rescan reaches its handler", p.get("cfg_vcam_dev").count() == 1)
+core.list_loopbacks = lambda: []
+p.get("chk_showkey").setChecked(True)
+check("8e a real click on Show reaches its handler", p.get("cfg_stream_key").echoMode() == QLineEdit.Normal)
+
+# ---------------------------------------------------------------- 10. the Presets tab
+def store_names():
+    return sorted(json.loads(PRES.read_text())["presets"])
+
+
+def fresh(presets=None):
+    PRES.write_text(json.dumps({"current": "Work", "presets": presets or {
+        "Work": {"quality": 23, "stop_delay": 9}, "Interview": {"stop_delay": 3},
+        "gaming": {"template": "g_{res}"}}}))
+    w = q.Window(core, UI.parent, "Work", watch=False)
+    w.show()
+    w.tabs.setCurrentIndex(1)        # the Presets tab, so that the name boxes are on screen
+    app.processEvents()
+    pg = w.pages["presets"]
+    pg.msgs = []
+    pg.notify = lambda t, x: pg.msgs.append(x)
+    pg.answer = True
+    pg.confirm = lambda t, x: pg.answer
+    return w, pg
+
+
+def labels(pg):
+    return [pg.lst.item(i).text() for i in range(pg.lst.count())]
+
+
+def select(pg, name):
+    for i in range(pg.lst.count()):
+        if pg.lst.item(i).data(Qt.UserRole) == name:
+            pg.lst.setCurrentRow(i)
+            return
+    raise KeyError(name)
+
+
+def editor(pg):
+    """The open name box (closed boxes are only deleted later, so look for a visible one)."""
+    eds = [e for e in pg.lst.findChildren(QLineEdit) if e.isVisible()]
+    return eds[-1] if eds else None
+
+
+def type_name(pg, text, key=Qt.Key_Return):
+    ed = editor(pg)
+    ed.setText(text)
+    QTest.keyClick(ed, key)
+    pump(150)
+
+
+win, pg = fresh()
+check("10a the Presets page loads with no problems", pg.problems == [], str(pg.problems))
+check("10b presets are listed alphabetically without regard to case, the one in use is marked",
+      labels(pg) == ["gaming", "Interview", "Work   (in use)"], str(labels(pg)))
+check("10c the preset in use is selected at first", pg.selected() == "Work")
+en = lambda n: pg.get(n).isEnabled()
+check("10d Load and Delete are off for the preset in use", not en("btn_load") and not en("btn_delete")
+      and en("btn_rename") and en("btn_clone"))
+select(pg, "gaming")
+check("10e Load and Delete are on for another preset", en("btn_load") and en("btn_delete"))
+
+# new
+n0 = store_names()
+pg.get("btn_new").click()
+pump(100)
+check("10f Create new preset adds an empty preset and opens its name for typing",
+      "New preset" in store_names() and editor(pg) is not None)
+check("10g the box starts with the plain name", editor(pg).text() == "New preset")
+type_name(pg, "Podcast")
+check("10h typing a name and Return renames it", "Podcast" in store_names() and "New preset" not in store_names(),
+      str(store_names()))
+check("10i the new preset is empty (all defaults)", json.loads(PRES.read_text())["presets"]["Podcast"] == {})
+check("10j and it is the selected row", pg.selected() == "Podcast")
+
+# rename rules
+select(pg, "Podcast")
+pg.get("btn_rename").click()
+type_name(pg, "interview")
+check("10k a name that differs only in case is refused", "already exists" in " ".join(pg.msgs) and "Podcast" in store_names())
+type_name(pg, "Podcast", Qt.Key_Escape)
+check("10l Escape ends the editing and leaves the name", editor(pg) is None and "Podcast" in store_names())
+pg.msgs.clear()
+pg.on_rename()
+type_name(pg, "x" * 256)
+check("10m a name longer than 255 characters is refused", "too long" in " ".join(pg.msgs))
+type_name(pg, "y" * 255)
+check("10n 255 characters are fine", ("y" * 255) in store_names())
+pg.msgs.clear()
+select(pg, "y" * 255)
+pg.on_rename()
+type_name(pg, "   ")
+check("10o an empty name is refused", "cannot be empty" in " ".join(pg.msgs))
+check("10p the 255-character name was kept after the refused edit", ("y" * 255) in store_names())
+type_name(pg, "Podcast")            # the box is open again after a refused name: type a good one
+check("10p2 and a good name is then accepted", "Podcast" in store_names() and ("y" * 255) not in store_names())
+
+# clone
+select(pg, "gaming")
+pg.get("btn_clone").click()
+check("10q Clone makes 'Clone of gaming' with the same settings",
+      json.loads(PRES.read_text())["presets"]["Clone of gaming"] == {"template": "g_{res}"})
+check("10r and selects it", pg.selected() == "Clone of gaming")
+pg.get("btn_clone").click()
+check("10s cloning again gives a new unique name", "Clone of Clone of gaming" in store_names())
+select(pg, "Work")
+win.page.get("cfg_template").setText("typed_on_screen")
+pg.on_clone()
+check("10t cloning the preset in use includes what is on screen",
+      json.loads(PRES.read_text())["presets"]["Clone of Work"]["template"] == "typed_on_screen")
+
+# delete
+pg.msgs.clear()
+select(pg, "Work")
+pg.on_delete()
+check("10u the preset in use cannot be deleted", "in use" in " ".join(pg.msgs) and "Work" in store_names())
+select(pg, "Podcast")
+pg.answer = False
+pg.on_delete()
+check("10v saying No keeps the preset", "Podcast" in store_names())
+pg.answer = True
+pg.get("btn_delete").click()
+check("10w saying Yes deletes it", "Podcast" not in store_names())
+only, pgo = fresh({"Work": {}})
+pgo.on_delete()
+check("10x the last preset cannot be deleted", "last preset" in " ".join(pgo.msgs) and store_names() == ["Work"])
+check("10y Delete is off with a single preset", not pgo.get("btn_delete").isEnabled())
+
+# load
+win, pg = fresh()
+win.page.get("cfg_template").setText("left_behind")
+select(pg, "Interview")
+pg.get("btn_load").click()
+cur = json.loads(PRES.read_text())
+check("10z Load makes it the current preset", cur["current"] == "Interview" and win.preset == "Interview")
+check("10aa the preset that was left kept what was on screen", cur["presets"]["Work"]["template"] == "left_behind")
+check("10ab the Output tab now shows the loaded preset", win.page.get("cfg_stop_delay").value() == 3
+      and win.page.preset == "Interview")
+check("10ac the list marks the new preset in use", "Interview   (in use)" in labels(win.pages["presets"]))
+check("10ad the window title names it", "Interview" in win.windowTitle())
+check("10ae the Presets page is rebuilt for the same window (still working)",
+      win.pages["presets"].host is win)
+
+# rename the preset in use
+win, pg = fresh()
+win.page.get("cfg_template").setText("{preset}_clip")
+pg.on_rename()
+type_name(pg, "Show")
+cur = json.loads(PRES.read_text())
+check("10af renaming the preset in use renames it and keeps it current",
+      cur["current"] == "Show" and "Work" not in cur["presets"] and win.preset == "Show")
+check("10ag on-screen settings go under the new name", cur["presets"]["Show"]["template"] == "{preset}_clip")
+check("10ah the {preset} token in the preview follows", win.page.get("lbl_preview").text().startswith("→ Show_clip"),
+      win.page.get("lbl_preview").text())
+check("10ai the title follows", "Show" in win.windowTitle())
+
+# menu, missing list, live reload
+m = pg.build_menu()
+acts = {a.text(): a.isEnabled() for a in m.actions()}
+check("10aj right-click menu has Load, Rename, Clone, Delete", list(acts) == ["Load", "Rename", "Clone", "Delete"])
+check("10ak menu follows the same rules (in use: no Load, no Delete)",
+      acts == {"Load": False, "Rename": True, "Clone": True, "Delete": False}, str(acts))
+nolist = tmp / "nolist.ui"
+nolist.write_text((UI.parent / "presets_tab.ui").read_text().replace("lst_presets", "lst_other"))
+class Host:
+    preset = "Work"
+    def save_current(self): pass
+bp = q.PresetsPage(core, Host(), nolist)
+check("10al a Presets .ui without the list is reported, not a crash", any("lst_presets" in x for x in bp.problems))
+win, pg = fresh()
+pdir = tmp / "pdir"
+pdir.mkdir()
+for f in ("output_tab.ui", "presets_tab.ui"):
+    (pdir / f).write_text((UI.parent / f).read_text())
+winw = q.Window(core, pdir, "Work", watch=True)
+winw.show()
+winw.page.get("cfg_template").setText("kept_while_editing_presets_ui")
+r0 = winw.reloads
+(pdir / "presets_tab.ui").write_text((UI.parent / "presets_tab.ui").read_text().replace("Create new preset", "New one"))
+pump(1500)
+check("10am saving presets_tab.ui reloads only that tab", winw.reloads == r0 + 1 and
+      winw.pages["presets"].get("btn_new").text().endswith("New one"), f"{r0}->{winw.reloads}")
+check("10an the Output tab and its typed values are untouched",
+      winw.page.get("cfg_template").text() == "kept_while_editing_presets_ui")
 
 # ---------------------------------------------------------------- 9. program rules
 code = (ROOT / "qt" / "ffrec_qt.py").read_text()
