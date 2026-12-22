@@ -1,0 +1,75 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Set up .venv (once)",
+      "type": "shell",
+      "command": "python3 -m venv --system-site-packages .venv && .venv/bin/pip install -r qt/requirements.txt",
+      "problemMatcher": []
+    },
+    {
+      "label": "Run Qt (scratch presets)",
+      "type": "shell",
+      "command": ".venv/bin/python qt/ffrec_qt.py --presets /tmp/try.json",
+      "problemMatcher": []
+    },
+    {
+      "label": "Run Qt (real presets)",
+      "type": "shell",
+      "command": ".venv/bin/python qt/ffrec_qt.py",
+      "problemMatcher": []
+    },
+    {
+      "label": "Run Tk",
+      "type": "shell",
+      "command": "/usr/bin/python3 ffrec.py",
+      "problemMatcher": []
+    },
+    {
+      "label": "Edit a layout in Qt Designer",
+      "type": "shell",
+      "command": ".venv/bin/pyside6-designer qt/ui/${input:uiFile}.ui",
+      "problemMatcher": []
+    },
+    {
+      "label": "Test all (Tk, then Qt)",
+      "type": "shell",
+      "command": "tests/run_all.sh; tk=$?; tests/run_qt.sh && [ $tk -eq 0 ]",
+      "group": { "kind": "test", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "Test Tk",
+      "type": "shell",
+      "command": "tests/run_all.sh",
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "Test Qt",
+      "type": "shell",
+      "command": "tests/run_qt.sh",
+      "group": "test",
+      "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    {
+      "id": "uiFile",
+      "type": "pickString",
+      "description": "Layout to edit",
+      "options": [
+        "audio_tab",
+        "controls_bar",
+        "effects_tab",
+        "image_dialog",
+        "log_tab",
+        "output_tab",
+        "presets_tab",
+        "preview_tab",
+        "video_tab"
+      ],
+      "default": "output_tab"
+    }
+  ]
+}

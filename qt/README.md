@@ -53,7 +53,7 @@ Move, resize, rename the text of, add or delete widgets freely. Only the **objec
 | Slider properties `divisor`, `format` | Add them as dynamic properties in Designer: a slider with `divisor` 100 shows value/100, `format` is a Python format for its `val_<setting>` label (`×{:.1f}`, `{:+.2f}`). |
 | `host_pos1`…`host_pos4`, `host_fx_video`, `host_fx_sound` | Empty `QWidget`s that the program fills with the picture-in-picture place grids and the two effect lists. Move and resize them, keep the names. |
 | `cb_ctl`, `cb_fxcam`, `cb_atest_src` | The "Controls for", "Apply to" and "Sound to test" lists, filled by the program. |
-| `btn_start`, `btn_stop`, `btn_open` | **Controls bar.** Shown, but recording is not wired in yet: Start says so. |
+| `btn_start`, `btn_stop`, `btn_open` | **Controls bar.** Start and stop a recording, open the last video. |
 | `lbl_preview`, `lbl_one_note`, `lbl_serve`, `lbl_whip`, `lbl_vcam` | Labels the program fills in (empty ones are hidden). Delete any you do not want. |
 
 On the Presets tab the same rules as in the Tk version apply: names are unique without regard to case,
