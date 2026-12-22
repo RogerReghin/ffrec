@@ -2,3 +2,4 @@
 AppDir/
 __pycache__/
 packaging/tools/
+.venv/
