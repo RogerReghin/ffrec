@@ -18,6 +18,7 @@ run() {  # name timeout command...
 run output    300 "$PY $ROOT/t_qt_output.py"
 run tabs      300 "$PY $ROOT/t_qt_tabs.py"
 run recording 900 "$PY $ROOT/t_qt_record.py"
+run bundle    300 "$PY $ROOT/t_qt_bundle.py"
 if [ -n "$XV" ]; then
   run parity 400 "$XV $PY $ROOT/t_qt_parity.py"
   for c in manual feeder stall reselect x11kill tray; do run screen_$c 200 "$XV $PY $ROOT/t_qt_screen.py $c"; done

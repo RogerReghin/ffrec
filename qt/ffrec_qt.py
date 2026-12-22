@@ -819,7 +819,7 @@ class Window(QMainWindow):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="ffrec Qt proof of concept: all the tabs of ffrec (without recording)")
+    ap = argparse.ArgumentParser(description="ffrec with the Qt window (same recording code as ffrec v62)")
     ap.add_argument("--ui-dir", default=str(DEFAULT_UI_DIR),
                     help="folder with the .ui files (default: qt/ui)")
     ap.add_argument("--presets", help="use this presets file instead of ~/.config/ffrec/presets.json")
