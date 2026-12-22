@@ -14,6 +14,7 @@ with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
     z.write(ROOT / "ffrec.py", "ffrec.py")
     for p in sorted((ROOT / "qt").glob("*.py")):
         z.write(p, f"qt/{p.name}")
+    z.write(ROOT / "qt" / "ffrec.png", "qt/ffrec.png")
     for p in sorted((ROOT / "qt" / "ui").glob("*.ui")):
         z.write(p, f"qt/ui/{p.name}")
 blob = buf.getvalue()

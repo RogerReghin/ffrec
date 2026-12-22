@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Assemble AppDir for ffrec from this (Ubuntu 24.04) system. Run: build_appdir.py <version> <ffrec.py>"""
-import os, re, shutil, subprocess, sys, glob, struct, zlib
+import os, re, shutil, subprocess, sys, glob
 
 VERSION, APP = sys.argv[1], sys.argv[2]
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -136,37 +136,7 @@ shutil.copy2(APP, f"{AD}/usr/share/ffrec/ffrec.py")
 subprocess.run([f"{BIN}/python3.12", "-I", "-m", "py_compile", f"{AD}/usr/share/ffrec/ffrec.py"], check=False,
                env={"PYTHONHOME": f"{AD}/usr"})
 
-def png(path, size=256):
-    rows = []
-    c = (size - 1) / 2
-    R = size * 0.46
-    for y in range(size):
-        row = bytearray([0])
-        for x in range(size):
-            dx, dy = abs(x - c), abs(y - c)
-            # rounded square background
-            k = size * 0.42
-            ex, ey = max(dx - k, 0), max(dy - k, 0)
-            inside = (ex * ex + ey * ey) ** 0.5 <= size * 0.08 + 0.5 and dx <= size * 0.5 and dy <= size * 0.5
-            d = (dx * dx + dy * dy) ** 0.5
-            if not inside:
-                row += bytes((0, 0, 0, 0))
-            elif d <= size * 0.22:
-                row += bytes((220, 38, 38, 255))
-            elif d <= size * 0.30 and d >= size * 0.27:
-                row += bytes((245, 245, 247, 255))
-            else:
-                row += bytes((31, 35, 40, 255))
-        rows.append(bytes(row))
-    raw = b"".join(rows)
-    def chunk(t, d):
-        b = t + d
-        return struct.pack(">I", len(d)) + b + struct.pack(">I", zlib.crc32(b) & 0xffffffff)
-    data = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0))
-            + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
-    open(path, "wb").write(data)
-
-png(f"{AD}/ffrec.png")
+shutil.copyfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../qt/ffrec.png"), f"{AD}/ffrec.png")
 shutil.copy2(f"{AD}/ffrec.png", f"{AD}/.DirIcon")
 os.makedirs(f"{AD}/usr/share/icons/hicolor/256x256/apps", exist_ok=True)
 shutil.copy2(f"{AD}/ffrec.png", f"{AD}/usr/share/icons/hicolor/256x256/apps/ffrec.png")

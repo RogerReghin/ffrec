@@ -83,6 +83,7 @@ os.makedirs(f"{prog}/qt/ui")
 shutil.copy2(f"{PROJECT}/ffrec.py", prog)
 for p in glob.glob(f"{PROJECT}/qt/*.py"):
     shutil.copy2(p, f"{prog}/qt")
+shutil.copy2(f"{PROJECT}/qt/ffrec.png", f"{prog}/qt")
 for p in glob.glob(f"{PROJECT}/qt/ui/*.ui"):
     shutil.copy2(p, f"{prog}/qt/ui")
 
@@ -97,6 +98,8 @@ exec "$APPDIR/usr/bin/python3.12" "$APPDIR/usr/share/ffrec/qt/ffrec_qt.py" "$@"
 ''', s)
 assert n == 1
 open(f"{AD}/AppRun", "w").write(s.replace("(Python, Tk, GTK,", "(Python, Qt, GTK,"))
+for p in ("ffrec.png", ".DirIcon", "usr/share/icons/hicolor/256x256/apps/ffrec.png"):
+    shutil.copyfile(f"{PROJECT}/qt/ffrec.png", f"{AD}/{p}")
 d = open(f"{AD}/ffrec.desktop").read()
 d = re.sub(r"\(v[0-9.]*\)", f"({VERSION})", d)
 d = re.sub(r"X-AppImage-Version=.*", f"X-AppImage-Version={VERSION}", d)

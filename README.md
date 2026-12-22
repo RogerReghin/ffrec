@@ -5,6 +5,8 @@ A Linux/Python UI for using ffmpeg to record cameras and screens with audio.
 ffrec is a Python program with a Qt window that builds and runs ffmpeg commands for you. It was
 made on Zorin OS 18 (Ubuntu 24.04, GNOME on Wayland) with a USB webcam, and keeps a flat, plain look.
 
+![The ffrec window: the preview, the camera controls and the recording buttons](docs/screenshot.png)
+
 ## What it does
 
 - **Sources:** V4L2 cameras (MJPEG, or YUYV/NV12 for cameras such as phone-webcam apps and HDMI
@@ -43,6 +45,9 @@ PipeWire or PulseAudio for sound, VAAPI drivers if you want hardware encoding, a
 ```
 .venv/bin/python ffrec.py
 ```
+
+The first start adds ffrec to the applications menu; this is also how a Wayland desktop finds its icon. To remove it,
+delete `~/.local/share/applications/ffrec.desktop`.
 
 `qt/README.md` tells how to change the layout of the window.
 

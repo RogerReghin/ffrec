@@ -37,8 +37,8 @@ from pages_video import PreviewPage, VideoPage
 from pages_fx import EffectsPage, EffectStackWidget
 from host import Host, normalise
 from navbar import MARGIN, MenuButton, NavBar
-from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QStyledItemDelegate
+import desktop
 import style
 
 
@@ -932,12 +932,10 @@ def main(argv=None):
     core = load_core()
     if args.presets:
         use_presets_file(core, args.presets)
-    app = QApplication(sys.argv[:1])
-    app.setApplicationName("ffrec")
-    app.setDesktopFileName("ffrec")              # the desktop finds the icon with it
-    icon = Path(os.environ.get("APPDIR", "/none")) / "ffrec.png"
-    if icon.is_file():
-        app.setWindowIcon(QIcon(str(icon)))
+    app = QApplication(["ffrec"])                # (the name X11 desktops see)
+    desktop.set_icon(app)
+    if app.platformName() != "offscreen":
+        desktop.write_menu_entry()
     win = Window(core, args.ui_dir, args.preset, watch=not args.no_watch, dev=args.dev)
     sys.excepthook = win.internal_error
     win.show_tab(int(args.tab) if args.tab.isdigit() else args.tab)

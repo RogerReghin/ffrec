@@ -25,6 +25,7 @@ Last updated 2026-12-22. Update this file when something here changes.
 - Hardware zoom, pan and focus.
 - VAAPI H.264 encoding.
 - The tray icon while recording.
+- The icon of ffrec in the dock on Wayland (checked here: the entry in the applications menu, and the icon on X11).
 - The preview restarting after a change with a real camera (the device must be free again in time).
 
 ## Open

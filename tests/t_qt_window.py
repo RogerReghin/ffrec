@@ -164,5 +164,49 @@ for colour, text in (("#ffff00", "#000"), ("#00ff00", "#000"), ("#ffffff", "#000
     q.widget_set(b, colour)
     check(f"6 {colour} has {text} text", f" color: {text};" in b.styleSheet(), b.styleSheet())
 
+# 7. the icon, and the entry in the applications menu that gives it to Wayland desktops
+import configparser
+import re
+import desktop
+desktop.set_icon(app)
+w = make()
+check("7a the window has the icon", not w.windowIcon().isNull() and w.windowIcon().availableSizes()[0].width() == 256)
+w.close()
+data = tmp / "data dir"
+old_env, old_argv = dict(os.environ), sys.argv
+os.environ.pop("FFREC_BUNDLE", None)
+os.environ["XDG_DATA_HOME"] = str(data)
+sys.argv = [str(tmp / "my 100% $new" / "ffrec.py")]
+
+
+def read_entry():
+    cp = configparser.RawConfigParser()
+    cp.optionxform = str
+    cp.read(data / "applications/ffrec.desktop")
+    return cp["Desktop Entry"]
+
+
+def command(text):                               # what the desktop makes of an Exec line
+    text = text.replace("\\\\", "\\").replace("%%", "%")
+    return [re.sub(r"\\(.)", r"\1", arg) for arg in re.findall(r'"((?:\\.|[^"\\])*)"', text)]
+
+
+path = desktop.write_menu_entry()
+got = read_entry()
+check("7b the entry has the name Wayland looks for", path == data / "applications/ffrec.desktop" and app.desktopFileName() == "ffrec")
+check("7c it starts this copy, also with odd characters in the path", command(got["Exec"]) == [sys.executable, sys.argv[0]], got["Exec"])
+check("7d its icon is there", Path(got["Icon"]).read_bytes() == (ROOT / "qt/ffrec.png").read_bytes())
+os.environ.update(FFREC_BUNDLE="/mnt/x", APPIMAGE="/home/me/ffrec.appimage")
+desktop.write_menu_entry()
+check("7e the AppImage starts itself", command(read_entry()["Exec"]) == ["/home/me/ffrec.appimage"], read_entry()["Exec"])
+path.write_text("[Desktop Entry]\nName=mine\n")
+check("7f an entry of somebody else is left alone", desktop.write_menu_entry() is None and read_entry()["Name"] == "mine")
+path.unlink()
+os.environ["XDG_DATA_HOME"] = "/proc/none"
+check("7g a folder that cannot be written is no problem", desktop.write_menu_entry() is None)
+os.environ.clear()
+os.environ.update(old_env)
+sys.argv = old_argv
+
 print("\n" + ("ALL QT WINDOW PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
 sys.exit(1 if fails else 0)

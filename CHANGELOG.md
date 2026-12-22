@@ -20,6 +20,9 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
   - The colour code on a yellow or light green button was white and hard to read. It is black now.
 - Decimal numbers follow the regional settings of the system everywhere in the window: the zoom, the pan and the effects
   show 1,5 where the number fields do.
+- ffrec has its icon in the window, the dock and the task switcher, also when it is started as a Python file. Wayland
+  desktops take it from the applications menu, so ffrec adds itself there when it starts (`~/.local/share/applications/ffrec.desktop`,
+  which starts the copy that was used last). An entry with that name made by somebody else is left alone.
 - The single-file program is called `ffrec.v1.63.2.py` (without `.qt`).
 - Tests: one suite, `tests/run_qt.sh`, which runs several tests at the same time. The checks of the recording code from
   the Tk suite are kept in `tests/engine`, and `t_qt_commands.py` compares 288 ffmpeg commands with the last Tk version.
