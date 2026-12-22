@@ -3,6 +3,27 @@
 Every version is one commit; `git diff vA..vB` (by commit) shows the exact changes.
 Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 
+## v1.63.2
+- The Tk window is gone: ffrec is the Qt window now. `python3 ffrec.py` opens it. `ffrec.py` has only the recording code
+  (class `Recorder`); it is about 3,100 lines shorter. The AppImage has no Tk any more. Presets stay as they are.
+- Things that only the Tk window did, now also in the Qt window:
+  - the border chosen by hand around a camera that is alone in the picture (it was ignored),
+  - no border around a shared screen unless one is chosen,
+  - a new background picture sets the size of the video,
+  - the window of a camera closes when that camera is switched off,
+  - the zoom and focus are read again when another device is chosen for the camera on screen,
+  - unexpected errors are written in the log.
+- Fixed in the Qt window:
+  - Corner (%) of a rounded rectangle stayed at 0. It takes 0.01 to 50 again. A 0 that was saved in a preset because of
+    this becomes 18, the normal value.
+  - The field to rename a preset was lower than its text. It fills the row now, and the rows are as tall as a field.
+  - The colour code on a yellow or light green button was white and hard to read. It is black now.
+- Decimal numbers follow the regional settings of the system everywhere in the window: the zoom, the pan and the effects
+  show 1,5 where the number fields do.
+- The single-file program is called `ffrec.v1.63.2.py` (without `.qt`).
+- Tests: one suite, `tests/run_qt.sh`, which runs several tests at the same time. The checks of the recording code from
+  the Tk suite are kept in `tests/engine`, and `t_qt_commands.py` compares 288 ffmpeg commands with the last Tk version.
+
 ## v1.63.0 (was v63; the first release with the Qt window)
 - Version numbers have three parts now. The Tk program and the Qt window show the same one.
 - The window title is only "ffrec". The version is under Log in the bar on the left; a click on it opens the project

@@ -2,7 +2,7 @@
 
 A Linux/Python UI for using ffmpeg to record cameras and screens with audio.
 
-ffrec is one Python file (`ffrec.py`, Tkinter) that builds and runs ffmpeg commands for you. It was
+ffrec is a Python program with a Qt window that builds and runs ffmpeg commands for you. It was
 made on Zorin OS 18 (Ubuntu 24.04, GNOME on Wayland) with a USB webcam, and keeps a flat, plain look.
 
 ## What it does
@@ -27,10 +27,12 @@ made on Zorin OS 18 (Ubuntu 24.04, GNOME on Wayland) with a USB webcam, and keep
 
 ## Requirements
 
-Ubuntu 24.04 or similar, with:
+The AppImage has everything inside. To run it from the source, on Ubuntu 24.04 or similar:
 
 ```
-sudo apt install python3 python3-tk ffmpeg v4l-utils pulseaudio-utils x11-xserver-utils
+sudo apt install python3 python3-venv python3-gi ffmpeg v4l-utils pulseaudio-utils x11-xserver-utils
+python3 -m venv --system-site-packages .venv
+.venv/bin/pip install -r qt/requirements.txt
 ```
 
 PipeWire or PulseAudio for sound, VAAPI drivers if you want hardware encoding, and
@@ -39,21 +41,21 @@ PipeWire or PulseAudio for sound, VAAPI drivers if you want hardware encoding, a
 ## Run
 
 ```
-python3 ffrec.py                  # the Tk window
-.venv/bin/python qt/ffrec_qt.py   # the Qt window, see qt/README.md
+.venv/bin/python ffrec.py
 ```
+
+`qt/README.md` tells how to change the layout of the window.
 
 ## Tests
 
 ```
-sudo apt install xvfb python3-tk python3-gi python3-venv ffmpeg imagemagick v4l-utils pulseaudio-utils x11-xserver-utils
-tests/run_all.sh                # everything, several minutes
-tests/run_all.sh v41 persist    # only these
+sudo apt install xvfb dbus gir1.2-ayatanaappindicator3-0.1
+tests/run_qt.sh                 # everything, a few minutes
+tests/run_qt.sh tabs preview    # only these
 ```
 
-The suite drives the real interface under Xvfb with synthetic cameras and microphones, cut off from your
-desktop, your presets and your devices. It stops with the install command if something is missing. It runs every earlier check each time, so a change cannot
-quietly break something that worked.
+The suite drives the real window with synthetic cameras and microphones, cut off from your desktop, your presets
+and your devices.
 
 ## AppImage
 

@@ -1,4 +1,4 @@
-"""The single-file build (tools/build_qt_single.py -> ffrec.qt.vNN.py): builds it, runs it in an empty
+"""The single-file build (tools/build_qt_single.py -> ffrec.vNN.py): builds it, runs it in an empty
 cache/config, checks the .ui files are seeded, kept when edited, restored by --reset-ui, and that
 --extract gives back exactly the sources."""
 import os, subprocess, sys, tempfile, filecmp
@@ -13,7 +13,7 @@ def check(name, cond):
 
 tmp = Path(tempfile.mkdtemp())
 subprocess.run([sys.executable, ROOT / "tools/build_qt_single.py", "99", tmp], check=True, capture_output=True)
-single = tmp / "ffrec.qt.v99.py"
+single = tmp / "ffrec.v99.py"
 check("1a single file built", single.exists() and single.stat().st_size > 100_000)
 env = dict(os.environ, XDG_CACHE_HOME=str(tmp / "cache"), XDG_CONFIG_HOME=str(tmp / "cfg"), QT_QPA_PLATFORM="offscreen")
 def run(*a):

@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QFile, QFileSystemWatcher, QObject, QSize, QTimer, Qt, Signal
+from PySide6.QtCore import QEvent, QFile, QFileSystemWatcher, QLocale, QObject, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpinBox, QApplication, QCheckBox, QComboBox,
@@ -84,6 +84,12 @@ def _hex_ok(c):
     return c if re.fullmatch(r"#[0-9a-fA-F]{6}", str(c or "")) else "#ffffff"
 
 
+def regional(text):
+    """A text with a decimal number, written with the decimal sign of the regional settings of the system
+    (0.5 or 0,5). The number fields do this by themselves, also for what is typed."""
+    return re.sub(r"(?<=\d)\.(?=\d)", QLocale().decimalPoint(), str(text))
+
+
 def widget_get(w):
     if isinstance(w, QCheckBox):
         return w.isChecked()
@@ -140,7 +146,8 @@ def widget_set(w, value):
             c = _hex_ok(value)
             w.setProperty("hex", c)
             w.setText(c)
-            lum = QColor(c).lightness()
+            q = QColor(c)                        # how bright the eye sees it (yellow is bright, blue is dark)
+            lum = (299 * q.red() + 587 * q.green() + 114 * q.blue()) // 1000
             w.setStyleSheet(f"background-color: {c}; color: {'#000' if lum > 140 else '#fff'};")
     finally:
         w.blockSignals(False)
@@ -486,7 +493,7 @@ class SettingsPage(UiPage):
                     txt = (fmt or ("{}%" if d == 1.0 else "{:g}")).format(val)
                 except (ValueError, IndexError, KeyError):
                     txt = str(val)
-                self.say("val_" + key, txt)
+                self.say("val_" + key, regional(txt))
 
     def reload_from_cfg(self):
         """Show the values of the shared settings again (after Revert)."""

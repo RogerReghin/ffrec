@@ -70,6 +70,12 @@ for p in taken.values():
     places = [LIB] if here == LIB else [f"{SITE}/PySide6/Qt/lib", f"{SITE}/PySide6", f"{SITE}/shiboken6", LIB]
     patchelf("--force-rpath", "--set-rpath", ":".join("$ORIGIN/" + os.path.relpath(d, here) for d in places), p)
 
+# ---- an older AppImage had Tk
+for p in (f"{AD}/usr/share/tcltk", f"{AD}/usr/lib/python3.12/tkinter"):
+    shutil.rmtree(p, ignore_errors=True)
+for p in glob.glob(f"{AD}/usr/lib/python3.12/lib-dynload/_tkinter*") + glob.glob(f"{LIB}/libt[ck]l*8.6*") + glob.glob(f"{LIB}/libtk8.6*"):
+    os.remove(p)
+
 # ---- the program
 prog = f"{AD}/usr/share/ffrec"
 shutil.rmtree(prog, ignore_errors=True)
@@ -82,6 +88,7 @@ for p in glob.glob(f"{PROJECT}/qt/ui/*.ui"):
 
 # ---- the launcher and the desktop file
 s = open(f"{AD}/AppRun").read()
+s = re.sub(r'\nexport T(CL|K)_LIBRARY=.*', "", s)
 s = re.sub(r'\nexport GTK_USE_PORTAL.*|\n# the font and .*', "", s)
 s, n = re.subn(r'\nexec .*\n', '''
 # the font and the light or dark look, asked from the desktop: the GTK in this image cannot read them by itself

@@ -1,4 +1,4 @@
-"""The flat look of the Qt window: the colours of the Tk program (light), and a dark set that is used when
+"""The flat look of the Qt window: light colours, and a dark set that is used when
 the desktop is dark. Everything is one style sheet over Qt's own Fusion style; no extra packages.
 Fonts are left alone, so the desktop's font is used."""
 import atexit
@@ -55,6 +55,7 @@ QLineEdit, QComboBox, QAbstractSpinBox { background: @field@; color: @text@; bor
 QLineEdit:focus, QComboBox:focus, QAbstractSpinBox:focus { border-color: @accent@; }
 QLineEdit:disabled, QComboBox:disabled, QAbstractSpinBox:disabled { background: @off@; color: @off_text@; }
 QComboBox QLineEdit, QAbstractSpinBox QLineEdit { border: none; padding: 0; background: transparent; }
+QListView > QWidget > QLineEdit { border-radius: 0; padding: 0 4px; }
 QComboBox::drop-down { border: none; width: 22px; }
 QComboBox::down-arrow { image: url(@icons@/down.png); width: 10px; height: 10px; }
 QComboBox::down-arrow:disabled { image: url(@icons@/down_off.png); }

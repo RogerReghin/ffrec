@@ -1,7 +1,7 @@
-# Shared by run_all.sh and run_qt.sh: checks that the tools are installed and cuts the tests off from the
+# Used by run_qt.sh: checks that the tools are installed and cuts the tests off from the
 # desktop they are started from, so they give the same result on a real machine and on a server.
 
-APT_LINE="sudo apt install xvfb python3-tk python3-gi python3-venv ffmpeg imagemagick v4l-utils pulseaudio-utils x11-xserver-utils"
+APT_LINE="sudo apt install xvfb python3-gi python3-venv ffmpeg imagemagick v4l-utils pulseaudio-utils x11-xserver-utils"
 
 need_tools() {  # tool... ; stops with the install command when one is missing
   local t missing=""

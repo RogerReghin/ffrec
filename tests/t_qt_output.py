@@ -1,4 +1,4 @@
-"""Checks of the Qt proof of concept (qt/ffrec_qt.py + qt/ui/output_tab.ui), without a screen
+"""Checks of the window (qt/ffrec_qt.py + qt/ui/output_tab.ui), without a screen
 (QT_QPA_PLATFORM=offscreen). Needs PySide6; prints SKIP and exits 0 when it is not installed."""
 import json
 import os
@@ -314,6 +314,10 @@ pump(100)
 check("10f Create new preset adds an empty preset and opens its name for typing",
       "New preset" in store_names() and editor(pg) is not None)
 check("10g the box starts with the plain name", editor(pg).text() == "New preset")
+ed = editor(pg)
+row = pg.lst.visualItemRect(pg.lst.currentItem())
+check("10g2 the box fills its row and its text fits in it", ed.geometry() == row and ed.height() >= ed.fontMetrics().height() + 4,
+      f"{ed.geometry()} in {row}")
 type_name(pg, "Podcast")
 check("10h typing a name and Return renames it", "Podcast" in store_names() and "New preset" not in store_names(),
       str(store_names()))
@@ -612,7 +616,7 @@ check("12e the stream key and the WHIP token are hidden", lp.txt.toPlainText().s
       "rtmp://a.example/live/**** and Bearer **** end", lp.txt.toPlainText().splitlines()[-1])
 win.cfg["stream_key"] = "ab"
 win.log("short key ab stays")
-check("12f a key shorter than 3 characters is not masked (as in the Tk program)", lp.txt.toPlainText().splitlines()[-1] == "short key ab stays")
+check("12f a key shorter than 3 characters is not masked", lp.txt.toPlainText().splitlines()[-1] == "short key ab stays")
 win.pages["output"].get("cfg_stream_key").setText("typedKEY")
 win.log("sent typedKEY now")
 check("12g a key typed on the Output tab is hidden at once", lp.txt.toPlainText().splitlines()[-1] == "sent **** now")
@@ -662,14 +666,15 @@ check("12t show_tab selects a tab by name", win.tabs.tabText(win.tabs.currentInd
 
 # ---------------------------------------------------------------- 9. program rules
 code = (ROOT / "qt" / "ffrec_qt.py").read_text()
-check("9a the window is never moved or positioned", not any(re.search(r"setGeometry|\.move\(|\.geometry\(", f.read_text()) for f in (ROOT / "qt").glob("*.py")))
+# (editor.setGeometry: the field to rename a preset, inside its list)
+check("9a the window is never moved or positioned", not any(re.search(r"(?<!\beditor\.)setGeometry|\.move\(|\.geometry\(", f.read_text()) for f in (ROOT / "qt").glob("*.py")))
 out = tmp / "shot.png"
 r = subprocess.run([sys.executable, str(ROOT / "qt" / "ffrec_qt.py"), "--presets", str(PRES),
                     "--screenshot", str(out)], capture_output=True, text=True, timeout=120,
                    env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
 check("9b --screenshot makes a picture", r.returncode == 0 and out.exists() and out.stat().st_size > 5000,
       r.stderr[-300:])
-check("9c the Tk program is not changed by this branch", (ROOT / "ffrec.py").read_text().count("QApplication") == 0)
+check("9c the recording code does not depend on Qt or Tk", not re.search(r"import tkinter|PySide6|QApplication", (ROOT / "ffrec.py").read_text()))
 
 print("\n" + ("ALL QT PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
 sys.exit(1 if fails else 0)

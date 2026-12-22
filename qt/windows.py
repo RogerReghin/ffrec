@@ -52,7 +52,7 @@ class PictureWindow(QWidget):
 
 
 class LabelAdapter:
-    """What the Tk code expects of a label: config(image="", text=...)."""
+    """What the recording code expects of a label: config(image="", text=...)."""
 
     def __init__(self, win):
         self.win = win

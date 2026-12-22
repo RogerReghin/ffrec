@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""ffrec - small Tkinter GUI for recording a V4L2 webcam + PulseAudio with ffmpeg.
+"""ffrec: record cameras, the screen and sound with ffmpeg. This file is the recording part: the presets, the
+devices, the ffmpeg commands, and in the class Recorder everything that happens while recording. The window is in qt/;
+qt/host.py joins the two. Started as a program, this file opens the window.
 
-Requirements (Ubuntu / Zorin), when run as a plain script:
-    sudo apt install ffmpeg v4l-utils python3-tk
-Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreamer1.0-pipewire
-(Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
+Requirements (Ubuntu / Zorin), when it is not the AppImage: see README.md.
 """
 
-APP_VERSION = "v1.63.0"
+APP_VERSION = "v1.63.2"
 
 import glob
 import json
@@ -23,11 +22,8 @@ import tempfile
 import threading
 import queue
 import time
-import tkinter as tk
 from datetime import datetime
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
-import tkinter.font as tkfont
 
 CONFIG_FILE = os.path.expanduser("~/.config/ffrec.json")   # the single settings file of v31 and older
 PRESETS_FILE = os.path.expanduser("~/.config/ffrec/presets.json")
@@ -1096,8 +1092,8 @@ def host_env():
         return None
     env = dict(os.environ)
     for k in ("PYTHONHOME", "PYTHONPATH", "GI_TYPELIB_PATH", "GST_PLUGIN_SYSTEM_PATH_1_0",
-              "GST_PLUGIN_SCANNER", "GST_REGISTRY_1_0", "GST_PLUGIN_PATH_1_0", "TCL_LIBRARY",
-              "TK_LIBRARY", "SPA_PLUGIN_DIR", "PIPEWIRE_MODULE_DIR", "GSETTINGS_SCHEMA_DIR",
+              "GST_PLUGIN_SCANNER", "GST_REGISTRY_1_0", "GST_PLUGIN_PATH_1_0",
+              "SPA_PLUGIN_DIR", "PIPEWIRE_MODULE_DIR", "GSETTINGS_SCHEMA_DIR",
               "GDK_PIXBUF_MODULE_FILE", "GDK_PIXBUF_MODULEDIR", "LD_LIBRARY_PATH", "XDG_DATA_DIRS",
               "GIO_MODULE_DIR", "XLOCALEDIR", "GTK_USE_PORTAL"):
         env.pop(k, None)
@@ -1658,11 +1654,6 @@ PREVIEW_MIN = (320, 180)
 PREVIEW_FPS = 10          # frames per second sent to the preview (cheap on the CPU)
 TEST_SECONDS = 5          # length of the camera test
 
-STATUS_COLORS = {
-    False: {"ok": "#26a269", "warn": "#c64600", "error": "#c01c28", "info": "gray"},
-    True: {"ok": "#8ff0a4", "warn": "#ffa348", "error": "#ff7b63", "info": "gray"},
-}
-
 
 def preview_size(res, box=PREVIEW_MAX):
     """Even-sized (w, h) that fits the box and keeps the aspect ratio of `res`."""
@@ -2041,7 +2032,7 @@ def feeder_cmd(feed, fps):
 
 
 # --------------------------------------------------------------------- system tray
-# The tray icon lives in its own small process (GTK + AppIndicator), because GTK and Tk do not
+# The tray icon lives in its own small process (GTK + AppIndicator), because GTK and Qt do not
 # share one process well. It talks to ffrec through plain text lines:
 #   helper -> ffrec:  READY | FAIL <why> | stop | show
 #   ffrec -> helper:  label <text>   (shown in the menu);  closing stdin makes it quit
@@ -2320,18 +2311,6 @@ def detect_caps(dev, screen=False):
             "hw_af": af, "hw_focus": focus}
 
 
-def rational_scale(s):
-    """(zoom, subsample) whose ratio is the largest one not above s (zoom up to 2 only: a
-    bigger zoom of a Tk image is too slow for live video)."""
-    best = (1, 4)
-    for z in (1, 2):
-        for sub in (1, 2, 3, 4):
-            r = z / sub
-            if r <= s * 1.02 and r > best[0] / best[1]:
-                best = (z, sub)
-    return best
-
-
 class FrameReader(threading.Thread):
     """Reads raw RGB frames from ffmpeg's stdout and keeps only the newest one.
     It always drains the pipe: if nobody read it, ffmpeg would block and stall a recording."""
@@ -2469,133 +2448,7 @@ def analyze_test(rc, text, res, want_fps, with_audio, hw, monitor=False, mic=Tru
     return level, "\n".join([f"{head}: {res} @ {want_fps} fps", stat] + extra + notes)
 
 
-# ---------------------------------------------------------------- flat theme
-BG = "#f4f5f7"
-FIELD = "#ffffff"
-BORDER = "#d5d9e0"
-TEXT = "#1f2328"
-MUTED = "#6b7280"
-STATUSBAR = "#e9ebef"
-BTN = "#e6e8ec"
-BTN_HOVER = "#d9dce2"
-BTN_PRESSED = "#cbd0d8"
-ACCENT = "#2563eb"
-ACCENT_HOVER = "#1d4ed8"
-ACCENT_PRESSED = "#1e40af"
-DANGER = "#dc2626"
-DANGER_HOVER = "#b91c1c"
-DANGER_PRESSED = "#991b1b"
-DISABLED_BG = "#eceef1"
-DISABLED_FG = "#9aa1ab"
-THUMB = "#c4c9d1"
-THUMB_HOVER = "#a9afb9"
-
-
-def apply_flat_theme(root):
-    """Flat, modern look using the 'clam' ttk theme with custom colors (no extra packages)."""
-    root.configure(bg=BG)
-    style = ttk.Style(root)
-    style.theme_use("clam")
-
-    for name in ("TkDefaultFont", "TkTextFont"):
-        tkfont.nametofont(name).configure(size=10)
-    bold = tkfont.nametofont("TkDefaultFont").copy()
-    bold.configure(weight="bold")
-    root._bold_font = bold  # keep a reference
-
-    style.configure(".", background=BG, foreground=TEXT, bordercolor=BORDER,
-                    lightcolor=BORDER, darkcolor=BORDER, focuscolor=BG, troughcolor=BG)
-    style.configure("TLabel", background=BG, foreground=TEXT)
-    style.configure("Status.TFrame", background=STATUSBAR)
-    style.configure("Status.TLabel", background=STATUSBAR, foreground=TEXT)
-    style.configure("StatusMuted.TLabel", background=STATUSBAR, foreground=MUTED)
-
-    # Group boxes: thin 1px outline instead of the grooved/raised frame
-    style.configure("TLabelframe", background=BG, borderwidth=1, relief="solid",
-                    bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER)
-    style.configure("TLabelframe.Label", background=BG, foreground=MUTED, font=bold)
-
-    # Buttons: solid fills, no bevel
-    def button(name, bg, hover, pressed, fg=TEXT, dis_bg=DISABLED_BG, dis_fg=DISABLED_FG):
-        style.configure(name, background=bg, foreground=fg, bordercolor=bg, lightcolor=bg,
-                        darkcolor=bg, focuscolor=bg, borderwidth=0, relief="flat",
-                        padding=(14, 7))
-        states = [("disabled", dis_bg), ("pressed", pressed), ("active", hover)]
-        style.map(name, background=states, bordercolor=states, lightcolor=states,
-                  darkcolor=states, foreground=[("disabled", dis_fg)])
-
-    button("TButton", BTN, BTN_HOVER, BTN_PRESSED)
-    button("Accent.TButton", ACCENT, ACCENT_HOVER, ACCENT_PRESSED, fg="#ffffff",
-           dis_bg="#a9c1f5", dis_fg="#ffffff")
-    button("Danger.TButton", DANGER, DANGER_HOVER, DANGER_PRESSED, fg="#ffffff",
-           dis_bg="#f2aaaa", dis_fg="#ffffff")
-
-    # Text fields, dropdowns, spinboxes: white field, 1px border, accent border on focus
-    for name, pad in (("TEntry", 6), ("TCombobox", 5), ("TSpinbox", 5)):
-        style.configure(name, fieldbackground=FIELD, foreground=TEXT, bordercolor=BORDER,
-                        lightcolor=FIELD, darkcolor=FIELD, padding=pad,
-                        insertcolor=TEXT, selectbackground=ACCENT, selectforeground="#ffffff")
-    style.configure("TCombobox", background=FIELD, arrowcolor=MUTED, arrowsize=14)
-    style.configure("TSpinbox", background=FIELD, arrowcolor=MUTED, arrowsize=12)
-    style.map("TEntry", fieldbackground=[("disabled", DISABLED_BG)],
-              foreground=[("disabled", DISABLED_FG)], bordercolor=[("focus", ACCENT)])
-    style.map("TCombobox",
-              fieldbackground=[("disabled", DISABLED_BG), ("readonly", FIELD)],
-              foreground=[("disabled", DISABLED_FG)],
-              selectbackground=[("readonly", FIELD)], selectforeground=[("readonly", TEXT)],
-              background=[("disabled", DISABLED_BG), ("active", BTN)],
-              arrowcolor=[("disabled", DISABLED_FG)], bordercolor=[("focus", ACCENT)])
-    style.map("TSpinbox", fieldbackground=[("disabled", DISABLED_BG)],
-              foreground=[("disabled", DISABLED_FG)], bordercolor=[("focus", ACCENT)],
-              background=[("disabled", DISABLED_BG), ("active", BTN)])
-
-    # Checkboxes: flat square, filled with the accent color when checked
-    style.configure("TCheckbutton", background=BG, indicatorbackground=FIELD,
-                    indicatorforeground="#ffffff", upperbordercolor=BORDER,
-                    lowerbordercolor=BORDER)
-    style.map("TCheckbutton", background=[("active", BG)],
-              indicatorbackground=[("disabled", DISABLED_BG), ("selected", ACCENT)],
-              indicatorforeground=[("selected", "#ffffff")],
-              foreground=[("disabled", DISABLED_FG)])
-
-    # Tabs: flat, the selected one picks up the accent color underneath
-    style.configure("TNotebook", background=BG, borderwidth=0, tabmargin=(0, 0, 0, 0))
-    style.configure("TNotebook.Tab", background=BTN, foreground=MUTED, padding=(18, 8),
-                    borderwidth=0, bordercolor=BG, lightcolor=BTN, darkcolor=BTN)
-    style.map("TNotebook.Tab",
-              expand=[("selected", (0, 0, 0, 0))],
-              background=[("selected", BG), ("active", BTN_HOVER)],
-              foreground=[("selected", ACCENT), ("active", TEXT)],
-              lightcolor=[("selected", BG)], darkcolor=[("selected", BG)],
-              bordercolor=[("selected", BG)])
-    style.layout("TNotebook.Tab", [("Notebook.tab", {"sticky": "nswe", "children": [
-        ("Notebook.padding", {"sticky": "nswe", "children": [
-            ("Notebook.label", {"sticky": ""})]})]})])
-
-    # Slim flat scrollbar
-    style.configure("Vertical.TScrollbar", background=THUMB, troughcolor=BG, bordercolor=BG,
-                    lightcolor=THUMB, darkcolor=THUMB, arrowcolor=MUTED, gripcount=0,
-                    relief="flat", arrowsize=12, borderwidth=0)
-    active = [("active", THUMB_HOVER)]
-    style.map("Vertical.TScrollbar", background=active, lightcolor=active, darkcolor=active)
-
-    # Zoom slider: flat trough with an accent-colored thumb
-    style.configure("Horizontal.TScale", background=ACCENT, troughcolor=BORDER,
-                    bordercolor=BG, lightcolor=ACCENT, darkcolor=ACCENT, borderwidth=0,
-                    sliderlength=18, sliderthickness=14, troughrelief="flat", gripcount=0)
-    scale_states = [("disabled", DISABLED_FG), ("active", ACCENT_HOVER)]
-    style.map("Horizontal.TScale", background=scale_states, lightcolor=scale_states,
-              darkcolor=scale_states)
-
-    # Dropdown list of comboboxes
-    root.option_add("*TCombobox*Listbox.background", FIELD)
-    root.option_add("*TCombobox*Listbox.foreground", TEXT)
-    root.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
-    root.option_add("*TCombobox*Listbox.selectForeground", "#ffffff")
-    root.option_add("*TCombobox*Listbox.relief", "flat")
-    root.option_add("*TCombobox*Listbox.borderWidth", 0)
-
-
+# ---------------------------------------------------------------- sound test
 def _loudness(path):
     q = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-i", path, "-af",
                         "ebur128=peak=true,silencedetect=n=-50dB:d=0.5", "-f", "null", "-"],
@@ -2639,13 +2492,6 @@ def audio_apply(raw, filters, name="proc.wav"):
     return {"ok": True, "msg": msg, "raw": raw, "proc": proc, "before": a, "after": b, "filters": filters}
 
 
-def audio_test_run(inputs, filters, seconds=5):
-    raw, err = audio_record(inputs, seconds)
-    if not raw:
-        return {"ok": False, "msg": err}
-    return audio_apply(raw, filters)
-
-
 def audio_play(path):
     """Start playing a wav; returns the process (so it can be stopped) or None."""
     for cmd in (["paplay", path], ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", path]):
@@ -2657,1415 +2503,14 @@ def audio_play(path):
     return None
 
 
-class EffectStack(ttk.Frame):
-    """The list of effects of one chain: add, remove, reorder, switch on and off, edit each one's
-    few controls. `load()` returns the stack (list of dicts), `save(stack)` stores it."""
+messagebox = None        # question and message boxes: the window puts its own here (Messages in qt/host.py)
 
-    def __init__(self, parent, catalog, presets, load, save, on_change=None, height=6):
-        super().__init__(parent)
-        self.catalog, self.presets = catalog, presets
-        self._load, self._save, self.on_change = load, save, on_change
-        self.stack = []
-        self.sel = None
-        self._pvars = {}
-        self.columnconfigure(0, weight=1)
-        top = ttk.Frame(self)
-        top.grid(row=0, column=0, sticky="ew")
-        top.columnconfigure(0, weight=1)
-        self.tree = ttk.Treeview(top, columns=("on", "name"), show="headings", height=height,
-                                 selectmode="browse")
-        self.tree.heading("on", text="On")
-        self.tree.heading("name", text="Effect (top to bottom)")
-        self.tree.column("on", width=40, anchor="center", stretch=False)
-        self.tree.column("name", width=300)
-        self.tree.grid(row=0, column=0, sticky="nsew")
-        self.tree.bind("<<TreeviewSelect>>", lambda e: self._select())
-        self.tree.bind("<Button-1>", self._click)
-        bf = ttk.Frame(top)
-        bf.grid(row=0, column=1, sticky="n", padx=(8, 0))
-        self.mb_add = ttk.Menubutton(bf, text="Add ▾", width=9)
-        self.menu_add = tk.Menu(self.mb_add, tearoff=0)
-        groups = {}
-        for fid, spec in catalog.items():
-            groups.setdefault(spec["group"], []).append(fid)
-        for g, ids in groups.items():
-            sub = tk.Menu(self.menu_add, tearoff=0)
-            for fid in ids:
-                sub.add_command(label=catalog[fid]["label"], command=lambda f=fid: self.add(f))
-            self.menu_add.add_cascade(label=g, menu=sub)
-        self.mb_add["menu"] = self.menu_add
-        self.mb_add.pack(fill="x", pady=1)
-        self.mb_pre = ttk.Menubutton(bf, text="Presets ▾", width=9)
-        self.menu_pre = tk.Menu(self.mb_pre, tearoff=0)
-        for name in presets:
-            self.menu_pre.add_command(label=name, command=lambda n=name: self.preset(n))
-        self.mb_pre["menu"] = self.menu_pre
-        self.mb_pre.pack(fill="x", pady=1)
-        self.btns = []
-        for text, cmd in (("Remove", self.remove), ("▲ Up", lambda: self.move(-1)),
-                          ("▼ Down", lambda: self.move(1)), ("Reset values", self.reset_sel),
-                          ("Clear all", self.clear)):
-            b = ttk.Button(bf, text=text, width=11, command=cmd)
-            b.pack(fill="x", pady=1)
-            self.btns.append(b)
-        self.pf = ttk.LabelFrame(self, text="Settings of the selected effect")
-        self.pf.grid(row=1, column=0, sticky="ew", pady=(6, 0))
-        self.pf.columnconfigure(1, weight=1)
-        self.lbl_note = ttk.Label(self, text="", foreground="#b45309", wraplength=560, justify="left")
-        self.lbl_note.grid(row=2, column=0, sticky="w")
-        self.reload()
 
-    # ---- the data
-    def reload(self):
-        self.stack = fx_clean(self.catalog, self._load())
-        self._fill()
-
-    def _changed(self, notify=True):
-        self._save(self.stack)
-        if notify and self.on_change:
-            self.on_change()
-
-    def _fill(self, keep=None):
-        self.tree.delete(*self.tree.get_children())
-        for n, it in enumerate(self.stack):
-            self.tree.insert("", "end", iid=str(n), values=(
-                "☑" if it["on"] else "☐", self.catalog[it["f"]]["label"]))
-        if self.stack:
-            k = min(max(0, keep if keep is not None else 0), len(self.stack) - 1)
-            self.tree.selection_set(str(k))
-        else:
-            self._select()
-        heavy = [self.catalog[it["f"]]["label"] for it in self.stack if it["on"] and self.catalog[it["f"]].get("heavy")]
-        self.lbl_note.config(text=("Heavy on the CPU: " + ", ".join(heavy)) if heavy else "")
-
-    def _index(self):
-        sel = self.tree.selection()
-        return int(sel[0]) if sel else None
-
-    def add(self, fid):
-        self.stack.append({"f": fid, "on": True, "p": fx_defaults(self.catalog, fid)})
-        self._changed()
-        self._fill(len(self.stack) - 1)
-
-    def remove(self):
-        i = self._index()
-        if i is None:
-            return
-        del self.stack[i]
-        self._changed()
-        self._fill(i)
-
-    def move(self, d):
-        i = self._index()
-        if i is None or not 0 <= i + d < len(self.stack):
-            return
-        self.stack[i], self.stack[i + d] = self.stack[i + d], self.stack[i]
-        self._changed()
-        self._fill(i + d)
-
-    def clear(self):
-        self.stack = []
-        self._changed()
-        self._fill()
-
-    def preset(self, name):
-        self.stack = fx_clean(self.catalog, [{"f": f, "on": True, "p": pp} for f, pp in self.presets[name]])
-        self._changed()
-        self._fill()
-
-    def reset_sel(self):
-        i = self._index()
-        if i is not None:
-            self.stack[i]["p"] = fx_defaults(self.catalog, self.stack[i]["f"])
-            self._changed()
-            self._select()
-
-    def toggle(self, i):
-        self.stack[i]["on"] = not self.stack[i]["on"]
-        self._changed()
-        self._fill(i)
-
-    def _click(self, event):
-        if self.tree.identify_region(event.x, event.y) == "cell" and self.tree.identify_column(event.x) == "#1":
-            row = self.tree.identify_row(event.y)
-            if row:
-                self.after(1, lambda r=int(row): self.toggle(r))
-
-    def set_enabled(self, on):
-        st = ["!disabled"] if on else ["disabled"]
-        for w in self.btns + [self.mb_add, self.mb_pre]:
-            w.state(st)
-
-    # ---- the controls of the selected effect
-    def _select(self):
-        for w in self.pf.winfo_children():
-            w.destroy()
-        self._pvars = {}
-        i = self._index()
-        if i is None or i >= len(self.stack):
-            ttk.Label(self.pf, text="Add an effect, or pick a preset.", foreground="gray").grid(
-                row=0, column=0, padx=8, pady=8, sticky="w")
-            return
-        it = self.stack[i]
-        for r, prm in enumerate(self.catalog[it["f"]]["params"]):
-            kind, key, label = prm[0], prm[1], prm[2]
-            ttk.Label(self.pf, text=label).grid(row=r, column=0, sticky="w", padx=8, pady=3)
-            val = it["p"][key]
-            if kind == "num":
-                var = tk.DoubleVar(value=val)
-                lbl = ttk.Label(self.pf, width=7, anchor="e", text=_n(val, 2))
-                sc = ttk.Scale(self.pf, from_=prm[3], to=prm[4], variable=var, orient="horizontal",
-                               command=lambda x, k=key, st=prm[6], lb=lbl, v=var, ii=i: self._num(ii, k, st, lb, v))
-                sc.grid(row=r, column=1, sticky="ew", padx=4)
-                lbl.grid(row=r, column=2, padx=(0, 8))
-                sc.bind("<ButtonRelease-1>", lambda e: self._changed())
-                sc.bind("<KeyRelease>", lambda e: self._changed())
-            elif kind == "choice":
-                var = tk.StringVar(value=val)
-                cb = ttk.Combobox(self.pf, textvariable=var, values=prm[3], state="readonly", width=24)
-                cb.grid(row=r, column=1, sticky="w", padx=4)
-                cb.bind("<<ComboboxSelected>>", lambda e, k=key, v=var, ii=i: self._set(ii, k, v.get()))
-            elif kind == "bool":
-                var = tk.BooleanVar(value=val)
-                ttk.Checkbutton(self.pf, variable=var, command=lambda k=key, v=var, ii=i: self._set(ii, k, v.get())
-                                ).grid(row=r, column=1, sticky="w", padx=4)
-            elif kind == "colour":
-                var = tk.StringVar(value=val)
-                b = tk.Button(self.pf, width=8, bg=_hex_or(val), relief="flat", bd=1,
-                              command=lambda k=key, v=var, ii=i: self._pick_colour(ii, k, v))
-                b.grid(row=r, column=1, sticky="w", padx=4)
-                var._btn = b
-            else:  # text, file
-                var = tk.StringVar(value=val)
-                ent = ttk.Entry(self.pf, textvariable=var)
-                ent.grid(row=r, column=1, sticky="ew", padx=4)
-                ent.bind("<FocusOut>", lambda e, k=key, v=var, ii=i: self._set(ii, k, v.get()))
-                ent.bind("<Return>", lambda e, k=key, v=var, ii=i: self._set(ii, k, v.get()))
-                if kind == "file":
-                    ttk.Button(self.pf, text="…", width=3, command=lambda k=key, v=var, ii=i, pt=prm[4]: self._pick_file(ii, k, v, pt)
-                               ).grid(row=r, column=2, padx=(0, 8))
-            self._pvars[key] = var
-
-    def _num(self, i, key, step, lbl, var):
-        v = round(round(float(var.get()) / step) * step, 4)
-        self.stack[i]["p"][key] = v
-        lbl.config(text=_n(v, 2))
-
-    def _set(self, i, key, val):
-        if i < len(self.stack):
-            self.stack[i]["p"][key] = val
-            self._changed()
-
-    def _pick_colour(self, i, key, var):
-        from tkinter import colorchooser
-        c = colorchooser.askcolor(color=var.get(), parent=self)[1]
-        if c:
-            var.set(c)
-            var._btn.config(bg=c)
-            self._set(i, key, c)
-
-    def _pick_file(self, i, key, var, patterns):
-        f = filedialog.askopenfilename(parent=self, filetypes=[("Files", patterns), ("All files", "*")])
-        if f:
-            var.set(f)
-            self._set(i, key, f)
-
-
-def _hex_or(c, default="#ffffff"):
-    return c if re.fullmatch(r"#[0-9a-fA-F]{6}", str(c or "")) else default
-
-
-class ScrollFrame(ttk.Frame):
-    """A frame with a vertical scrollbar: put the content in `.inner`."""
-
-    def __init__(self, parent):
-        super().__init__(parent)
-        self.canvas = tk.Canvas(self, bg=BG, highlightthickness=0, bd=0)
-        self.vsb = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
-        self.canvas.configure(yscrollcommand=self.vsb.set)
-        self.canvas.grid(row=0, column=0, sticky="nsew")
-        self.vsb.grid(row=0, column=1, sticky="ns")
-        self.columnconfigure(0, weight=1)
-        self.rowconfigure(0, weight=1)
-        self.inner = ttk.Frame(self.canvas)
-        self._win = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
-        self.inner.bind("<Configure>",
-                        lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
-        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self._win, width=e.width))
-        root = self.winfo_toplevel()
-        if not getattr(root, "_scroll_wheel_installed", False):
-            root._scroll_wheel_installed = True
-            root.bind_all("<Button-4>", lambda e: ScrollFrame.dispatch(e, -1), add="+")
-            root.bind_all("<Button-5>", lambda e: ScrollFrame.dispatch(e, 1), add="+")
-            root.bind_all("<MouseWheel>", lambda e: ScrollFrame.dispatch(e, -1 if e.delta > 0 else 1), add="+")
-
-    @staticmethod
-    def dispatch(event, direction):
-        """The wheel scrolls the page the pointer is on, unless the pointer is over a widget that
-        scrolls by itself (a text, a list)."""
-        w = event.widget
-        if isinstance(w, str):
-            return
-        while w is not None:
-            if w.winfo_class() in ("Text", "Listbox", "Treeview", "TCombobox"):
-                return
-            if isinstance(w, ScrollFrame):
-                w._wheel(direction)
-                return
-            w = w.master
-
-    def _wheel(self, direction):
-        if self.inner.winfo_reqheight() > self.canvas.winfo_height():
-            self.canvas.yview_scroll(direction * 3, "units")
-
-
-class App(tk.Tk):
-    def __init__(self):
-        super().__init__()
-        apply_flat_theme(self)
-        self.log_colors = (FIELD, TEXT, BORDER, False)  # colors for the plain tk widgets
-        self.title(f"FFmpeg Webcam Recorder {APP_VERSION}")
-        self.minsize(900, 640)
-        self._box_size = PREVIEW_MAX   # size of the preview area on screen
-        self._main_box = PREVIEW_MAX   # ... of the preview area inside the window
-        self._pv_win = self._pv_label_d = None  # the detached preview window
-        self.cam_win = {}      # camera number -> its own preview window {win, label, box, size}
-        self._cam_taps = {}    # camera number -> {"fd": pipe to write to, "size": (w, h)}
-        self._cam_readers = {}  # camera number -> FrameReader
-        self._cam_sizes = {}
-        self._enc_hist = []    # (wall time, encoded seconds) from ffmpeg's progress lines
-        self._rec_t0 = 0.0
-        self._lag_min = None   # smallest (wall - encoded) seen: the normal start-up latency
-        self._stop_target = None
-        self._cam_photos = {}
-        self._box_after = None
-        self._modes_cache = {}
-        self._out_extras = []
-
-        self.proc = None
-        self.out_path = None
-        self.last_saved = None
-        self.start_time = 0.0
-        self.stopping = False
-        self.lines = queue.Queue()
-        self.modes = dict(DEFAULT_MODES)
-        # zoom state
-        self.session = session_type()  # 'wayland' or 'x11': decides how the screen is captured
-        self._feed_size = None         # size of the frames the Wayland feeder sends
-        self.rec_screen = False        # is the running recording a desktop one?
-        self.share_lost = None         # why the desktop sharing ended by itself, if it did
-        self._prog = (None, 0.0)       # last ffmpeg 'time=' seen and when it changed (stall watch)
-        self.tray = None               # the system-tray helper process, while recording
-        self.tray_ready = False
-        self.tray_hidden = False       # is the main window hidden because of the tray?
-        self.tray_events = queue.Queue()
-        self._tray_t0 = 0.0
-        self._tray_label_t = 0.0
-        self._keepalive = False        # can the PipeWire source repeat frames of a still desktop?
-        self._token_backup = None      # the remembered sharing choice, while a new one is asked for
-        self.feed = None               # a granted Wayland screen-sharing stream, until it is used
-        self.last_screen = None        # (w, h) of the last shared Wayland screen
-        self._feed_job = None          # a screen-sharing request waiting for the user
-        self._feed_go = None
-        self._feed_fps = 30
-        self.img_win = None    # the "Image adjustments" window, when open
-        self.hw_af = None      # name of the camera control that switches auto-focus, if any
-        self.hw_focus = None   # (min, max, step, default) of manual focus, if any
-        self._focus_after = None
-        self.hw_flip = {"flip_h": False, "flip_v": False}  # does the camera flip by itself?
-        self.hw_pan = {"pan_x": None, "pan_y": None}  # camera pan/tilt ranges, when it has them
-        self.hw_zoom = None          # (min, max, step, default) of the camera's zoom control
-        self._zoom_busy = False
-        self._hw_after = None
-        self._restart_after = None
-        self._guard_running = False
-        self._busy_since = None
-        self._last_zoom_apply = 0.0
-        self._zoom_sched = 0
-        self.zcheck = None           # a running "Check zoom": dict, "done" is set when finished
-        self.fixing = None           # a running sync fix after recording
-        self.twopass = None          # a running two-pass re-encode after recording
-        self.post_final = None       # the file made after a raw recording
-        self.postjob = None
-        self.live_server = None      # the web server for the HLS / DASH folders
-        self._starts, self._cur_in = {}, None   # first-timestamp of each ffmpeg input (from its log)
-        self._noise_seen = self._noise_noted = False
-        # live preview / camera test state
-        self.frame_reader = None
-        self._photo = None
-        self.preview_proc = None
-        self.preview_err = []
-        self.preview_err_thread = None
-        self.test_proc = None
-        self._solo = None           # camera number, only while a command for that camera alone is made
-        self._test_idx = 0          # the camera the running (or last) test looks at
-        self._test_info = {}
-        self.test_err = []
-        self.test_err_thread = None
-        self.test_t0 = 0.0
-
-        cfg = dict(DEFAULTS)
-        self.store = load_store()
-        self.preset = self.store["current"]
-        cfg.update(self.store["presets"][self.preset])
-        try:
-            save_store(self.store)  # (the first run turns the old settings file into 'Default')
-        except OSError:
-            pass
-        if not cfg["folder"]:
-            cfg["folder"] = default_videos_dir()
-
-        # cameras and microphones by their real names (older settings held /dev/videoN, 'default')
-        self.cam_map, self.mic_map = {}, {}
-        self._scan_devices()
-        cfg["device"] = match_label(cfg["device"], self.cam_map, self.cam_labels[0])
-        cfg["asource"] = match_label(cfg["asource"], self.mic_map, DEFAULT_MIC)
-
-        self.v = {
-            "device": tk.StringVar(value=cfg["device"]),
-            "res": tk.StringVar(value=cfg["res"]),
-            "fps": tk.StringVar(value=str(cfg["fps"])),
-            "hw": tk.BooleanVar(value=cfg["hw"]),
-            "lowpower": tk.BooleanVar(value=cfg["lowpower"]),
-            "vaapi_device": tk.StringVar(value=cfg["vaapi_device"]),
-            "quality": tk.IntVar(value=cfg["quality"]),
-            "capture": tk.StringVar(value=cfg["capture"]),
-            "vfx": tk.StringVar(value=cfg["vfx"]),
-            "afx_mic": tk.StringVar(value=cfg["afx_mic"]),
-            "afx_master": tk.StringVar(value=cfg["afx_master"]),
-            "fx_bypass": tk.BooleanVar(value=cfg["fx_bypass"]),
-            "afx_bypass": tk.BooleanVar(value=cfg["afx_bypass"]),
-            "duck_on": tk.BooleanVar(value=cfg["duck_on"]),
-            "duck_amt": tk.IntVar(value=cfg["duck_amt"]),
-            "codec": tk.StringVar(value=cfg["codec"] if cfg["codec"] in VIDEO_CODECS else "H.264"),
-            "hwapi": tk.StringVar(value=cfg["hwapi"] if cfg["hwapi"] in HW_APIS else "VAAPI"),
-            "rc": tk.StringVar(value=cfg["rc"] if cfg["rc"] in RATE_MODES else RATE_MODES[0]),
-            "preset": tk.StringVar(value=cfg["preset"] if cfg["preset"] in ENC_PRESETS else "veryfast"),
-            "vkbps": tk.IntVar(value=cfg["vkbps"]),
-            "acodec": tk.StringVar(value=cfg["acodec"] if cfg["acodec"] in AUDIO_CODECS else "AAC"),
-            "two_pass": tk.BooleanVar(value=cfg["two_pass"]),
-            "one_encode": tk.BooleanVar(value=cfg["one_encode"]),
-            "hls_on": tk.BooleanVar(value=cfg["hls_on"]),
-            "hls_dir": tk.StringVar(value=cfg["hls_dir"]),
-            "hls_time": tk.IntVar(value=cfg["hls_time"]),
-            "dash_on": tk.BooleanVar(value=cfg["dash_on"]),
-            "dash_dir": tk.StringVar(value=cfg["dash_dir"]),
-            "whip_on": tk.BooleanVar(value=cfg["whip_on"]),
-            "whip_url": tk.StringVar(value=cfg["whip_url"]),
-            "whip_token": tk.StringVar(value=cfg["whip_token"]),
-            "vcam_on": tk.BooleanVar(value=cfg["vcam_on"]),
-            "vcam_dev": tk.StringVar(value=cfg["vcam_dev"]),
-            "serve_on": tk.BooleanVar(value=cfg["serve_on"]),
-            "serve_port": tk.IntVar(value=cfg["serve_port"]),
-            "audio": tk.BooleanVar(value=cfg["audio"]),
-            "abitrate": tk.StringVar(value=cfg["abitrate"]),
-            "asource": tk.StringVar(value=cfg["asource"]),
-            "folder": tk.StringVar(value=cfg["folder"]),
-            "template": tk.StringVar(value=cfg["template"]),
-            "container": tk.StringVar(value=cfg["container"]),
-            "stop_delay": tk.IntVar(value=cfg["stop_delay"]),
-            "rec_preview": tk.BooleanVar(value=cfg["rec_preview"]),
-            "preview_all": tk.BooleanVar(value=cfg["preview_all"]),
-            "bg_image": tk.StringVar(value=cfg["bg_image"]),
-            "bg_arr": tk.StringVar(value=cfg["bg_arr"] if cfg["bg_arr"] in BG_ARRANGEMENTS
-                                   else DEFAULTS["bg_arr"]),
-            "bg_margin": tk.IntVar(value=cfg["bg_margin"]),
-            "bg_size": tk.StringVar(value=cfg["bg_size"] if cfg["bg_size"] in BG_SIZES
-                                    else DEFAULTS["bg_size"]),
-            "bg_gap": tk.IntVar(value=cfg["bg_gap"]),
-            "stream_on": tk.BooleanVar(value=cfg["stream_on"]),
-            "stream_url": tk.StringVar(value=cfg["stream_url"]),
-            "stream_key": tk.StringVar(value=cfg["stream_key"]),
-            "stream_kbps": tk.IntVar(value=cfg["stream_kbps"]),
-            "stream_res": tk.StringVar(value=cfg["stream_res"] if cfg["stream_res"] in STREAM_RES
-                                       else DEFAULTS["stream_res"]),
-            "zoom_mode": tk.StringVar(value=cfg["zoom_mode"]),
-            "zoom_digital": tk.DoubleVar(value=cfg["zoom_digital"]),
-            "zoom_hw": tk.IntVar(value=cfg["zoom_hw"]),
-            "portal_token": tk.StringVar(value=cfg["portal_token"]),
-            "tray_hide": tk.BooleanVar(value=cfg["tray_hide"]),
-            "image": tk.StringVar(value=cfg["image"]),
-            "autofocus": tk.BooleanVar(value=cfg["autofocus"]),
-            "focus": tk.IntVar(value=cfg["focus"]),
-            "flip_h": tk.BooleanVar(value=cfg["flip_h"]),
-            "flip_v": tk.BooleanVar(value=cfg["flip_v"]),
-            "hw_pan": tk.IntVar(value=cfg["hw_pan"]),
-            "hw_tilt": tk.IntVar(value=cfg["hw_tilt"]),
-            "pan_x": tk.DoubleVar(value=cfg["pan_x"]),
-            "pan_y": tk.DoubleVar(value=cfg["pan_y"]),
-            "monitor": tk.BooleanVar(value=cfg["monitor"]),
-            "mic_gain": tk.IntVar(value=cfg["mic_gain"]),
-            "mic_delay": tk.IntVar(value=cfg["mic_delay"]),
-            "mon_gain": tk.IntVar(value=cfg["mon_gain"]),
-            "audio_delay": tk.IntVar(value=cfg["audio_delay"]),
-            "auto_sync": tk.BooleanVar(value=cfg["auto_sync"]),
-            "layout": tk.StringVar(value=cfg["layout"] if cfg["layout"] in LAYOUTS else LAYOUTS[0]),
-        }
-        for k in BOX_KEYS:
-            c = str(cfg[k])
-            self.v[k] = tk.StringVar(value=c if re.fullmatch(r"#[0-9a-fA-F]{6}", c) else "#ffffff")
-        for k in BOXS_KEYS:
-            self.v[k] = tk.StringVar(value=cfg[k] if cfg[k] in BOX_STYLES else "Solid")
-        for k in VDELAY_KEYS:
-            try:
-                d = int(cfg[k])
-            except (TypeError, ValueError):
-                d = 0
-            self.v[k] = tk.IntVar(value=max(0, min(5000, d)))
-        for k in AUD_KEYS:
-            old = AUDIO_OLD_NAMES.get(cfg[k], cfg[k])
-            self.v[k] = tk.StringVar(value=old if old in AUDIO_CHOICES else DEFAULTS[k])
-        for k in SHAPE_KEYS:
-            self.v[k] = tk.StringVar(value=cfg[k] if cfg[k] in SHAPES else "Rectangle")
-        for k in ROUND_KEYS:
-            try:
-                d = float(cfg[k])
-            except (TypeError, ValueError):
-                d = DEFAULTS[k]
-            self.v[k] = tk.DoubleVar(value=round(max(ROUND_MIN, min(ROUND_MAX, d)), 2))
-        for k in BSIZE_KEYS:
-            self.v[k] = tk.StringVar(value=str(cfg[k]) if str(cfg[k]) in BSIZES else "Auto")
-        for k in MX_KEYS + MY_KEYS:
-            try:
-                d = int(cfg[k])
-            except (TypeError, ValueError):
-                d = 0
-            self.v[k] = tk.IntVar(value=max(-100, min(100, d)))
-        self.v["box_touched"] = tk.StringVar(value=str(cfg["box_touched"]))
-        grid_txt = cfg["pip_grid"] if cfg["pip_grid"] in PIP_GRIDS else "3x3"
-        self.v["pip_grid"] = tk.StringVar(value=grid_txt)
-        self._pip_prev = int(grid_txt[0])
-        for k in POS_KEYS:
-            self.v[k] = tk.StringVar(value=pip_code(cfg[k], self._pip_prev)
-                                     or pip_code(DEFAULTS[k], self._pip_prev))
-        # settings of each camera (zoom, pan, flip, focus, image); the variables above always
-        # hold the camera selected under "Controls for", the others wait in self.cams
-        self.ctl = 0
-        self._caps_cache = {}
-        try:
-            saved_cams = json.loads(cfg["camcfg"]) if isinstance(cfg["camcfg"], str) else cfg["camcfg"]
-        except ValueError:
-            saved_cams = {}
-        if not isinstance(saved_cams, dict):
-            saved_cams = {}
-        self.cams = [{"cfg": {k: cfg[k] for k in PER_CAM_KEYS}}]
-        for i in range(1, 4):
-            base = {k: DEFAULTS[k] for k in PER_CAM_KEYS}
-            got = saved_cams.get(str(i))
-            if isinstance(got, dict):
-                base.update({k: got[k] for k in PER_CAM_KEYS if k in got})
-            self.cams.append({"cfg": base})
-        self._zoom_pref = cfg["zoom_mode"]  # the zoom type the user wants, when the camera allows it
-
-        # additional cameras and microphones (rows of the Video and Audio tabs)
-        def saved_list(text):
-            try:
-                data = json.loads(text) if isinstance(text, str) else text
-            except ValueError:
-                data = []
-            return data if isinstance(data, list) else []
-
-        xc, xm = saved_list(cfg["xcams"]), saved_list(cfg["xmics"])
-        self.xcam, self.xmic = [], []
-        cams_only = self._camera_labels()
-        for i in range(MAX_EXTRA_CAMS):
-            d = xc[i] if i < len(xc) and isinstance(xc[i], dict) else {}
-            dev = match_label(d.get("dev", ""), self.cam_map, "")
-            if not dev or dev not in cams_only:
-                dev = cams_only[min(i + 1, len(cams_only) - 1)] if cams_only else ""
-            self.xcam.append({"on": tk.BooleanVar(value=bool(d.get("on"))),
-                              "dev": tk.StringVar(value=dev),
-                              "res": tk.StringVar(value=str(d.get("res", AUTO))),
-                              "fps": tk.StringVar(value=str(d.get("fps", AUTO)))})
-        for i in range(MAX_EXTRA_MICS):
-            d = xm[i] if i < len(xm) and isinstance(xm[i], dict) else {}
-            src = match_label(d.get("src", ""), self.mic_map, DEFAULT_MIC)
-            try:
-                gain = int(d.get("gain", 100))
-            except (TypeError, ValueError):
-                gain = 100
-            try:
-                mdelay = int(d.get("delay", 0))
-            except (TypeError, ValueError):
-                mdelay = 0
-            self.xmic.append({"on": tk.BooleanVar(value=bool(d.get("on"))),
-                              "src": tk.StringVar(value=src),
-                              "gain": tk.IntVar(value=max(0, min(200, gain))),
-                              "delay": tk.IntVar(value=max(0, min(5000, mdelay)))})
-
-        self.report_callback_exception = self._callback_error
-        self._build_ui()
-        for var in self.v.values():
-            var.trace_add("write", lambda *_: self._refresh_state())
-        for row in self.xcam + self.xmic:
-            for var in row.values():
-                var.trace_add("write", lambda *_: self._extras_changed())
-        for k in ("layout",) + BG_KEYS + BOX_KEYS + BOXS_KEYS + POS_KEYS + SHAPE_KEYS + ROUND_KEYS + BSIZE_KEYS + MX_KEYS + MY_KEYS + AUD_KEYS:
-            self.v[k].trace_add("write", lambda *_: self._extras_changed())
-        self.v["pip_grid"].trace_add("write", lambda *_: self._pip_grid_changed())
-        self.v["preview_all"].trace_add("write", lambda *_: self._restart_preview())
-        self.v["bg_image"].trace_add("write", lambda *_: self._bg_image_changed())
-        self.v["audio"].trace_add("write", lambda *_: self._refresh_sound_lists())
-        self.v["asource"].trace_add("write", lambda *_: self._refresh_sound_lists())
-        for row in self.xmic:
-            row["on"].trace_add("write", lambda *_: self._refresh_sound_lists())
-            row["src"].trace_add("write", lambda *_: self._refresh_sound_lists())
-        for i, row in enumerate(self.xcam):
-            row["dev"].trace_add("write", lambda *_, i=i: self._cam_device_changed(i))
-            row["res"].trace_add("write", lambda *_, i=i: self._fill_cam_modes(i, fps_only=True))
-            row["res"].trace_add("write", lambda *_: self._refresh_zoom_state())
-        self._detect_modes()
-        self._auto_box()
-        self._detect_zoom()
-        self._refresh_ctl_list()  # the cameras of the saved settings, under "Controls for"
-        self._extras_changed()    # (also settles places, duplicates and the state of every control)
-        self._refresh_state()
-        self._log(f"Desktop session: {self.session}." + (
-            " Wayland screens are captured through PipeWire (a permission dialog appears the "
-            "first time)." if self.session == "wayland" else ""))
-        self.protocol("WM_DELETE_WINDOW", self._on_close)
-        self.after(200, self._poll)
-        self.after(100, self._tick_preview)
-        self.after(500, self._zoom_guard)
-
-    # ------------------------------------------------------------------ UI
-    def _build_ui(self):
-        pad = {"padx": 8, "pady": 4}
-        self.columnconfigure(0, weight=1)
-        self.rowconfigure(1, weight=1)
-
-        # ---- the preset in use, always visible at the top
-        hdr = ttk.Frame(self, style="Status.TFrame", padding=(14, 7))  # same colour as the status bar
-        hdr.grid(row=0, column=0, sticky="ew")
-        self.lbl_preset = ttk.Label(hdr, text="", style="Status.TLabel", font=self._bold_font)
-        self.lbl_preset.pack(side="left")
-        ttk.Separator(self, orient="horizontal").grid(row=0, column=0, sticky="sew")
-        self._show_preset_name()
-
-        # ---- tabs: Preview (main), Video (with Encoding), Audio, Output, Presets, Log
-        self.nb = ttk.Notebook(self)
-        self.nb.grid(row=1, column=0, sticky="nsew", padx=10, pady=(6, 0))
-        tabs = {}
-        for key, title in (("preview", "Preview"), ("video", "Video"), ("audio", "Audio"),
-                           ("effects", "Effects"), ("output", "Output"), ("presets", "Presets"), ("log", "Log")):
-            f = ttk.Frame(self.nb, padding=10)
-            self.nb.add(f, text=title)
-            tabs[key] = f
-
-        # ================= Preview tab: a big picture that follows the window + camera controls
-        pt = tabs["preview"]
-        pt.columnconfigure(0, weight=1)
-        pt.rowconfigure(0, weight=1)
-        left = ttk.Frame(pt)
-        left.grid(row=0, column=0, sticky="nsew")
-        left.columnconfigure(0, weight=1)
-        left.rowconfigure(0, weight=1)
-        self.preview_box = tk.Frame(left, width=640, height=400, bg="#111111")
-        self.preview_box.grid(row=0, column=0, sticky="nsew")
-        self.preview_box.grid_propagate(False)
-        self.preview_label = tk.Label(self.preview_box, text="Preview off", bg="#111111",
-                                      fg="#8a8a8a", bd=0)
-        self.preview_label.place(relx=0.5, rely=0.5, anchor="center")
-        self.preview_box.bind("<Configure>", self._on_box_resize)
-
-        pb = ttk.Frame(left)
-        pb.grid(row=1, column=0, sticky="ew", pady=(10, 0))
-        self.btn_preview = ttk.Button(pb, text="▶ Live preview", command=self.toggle_preview)
-        self.btn_preview.pack(side="left", padx=(0, 6))
-        detf = ttk.Frame(pb)  # like "Open video": the main action, and a menu with the other windows
-        detf.pack(side="left", padx=(6, 0))
-        self.btn_detach = ttk.Button(detf, text="⧉ Detach preview", command=self.toggle_detach)
-        self.btn_detach.pack(side="left")
-        self.btn_detach_more = ttk.Button(detf, text="▾", width=2, command=self._detach_menu)
-        self.btn_detach_more.pack(side="left", padx=(2, 0))
-        optf = ttk.Frame(left)
-        optf.grid(row=2, column=0, sticky="w", pady=(8, 0))
-        ttk.Checkbutton(optf, text="Show preview while recording",
-                        variable=self.v["rec_preview"]).pack(side="left")
-        self.chk_prev_all = ttk.Checkbutton(
-            optf, text="Show all cameras (separate files / tracks)",
-            variable=self.v["preview_all"])
-        self.chk_prev_all.pack(side="left", padx=(16, 0))
-        self.lbl_result = ttk.Label(left, text="", wraplength=600, justify="left")
-        self.lbl_result.grid(row=4, column=0, sticky="ew", pady=(8, 0))
-        left.bind("<Configure>", lambda e: self.lbl_result.config(wraplength=max(200, e.width - 10)))
-
-        side = ttk.LabelFrame(pt, text="Camera controls")
-        side.grid(row=0, column=1, sticky="ns", padx=(12, 0))
-        ctlf = ttk.Frame(side)
-        ctlf.pack(fill="x", padx=10, pady=(8, 0))
-        ttk.Label(ctlf, text="Controls for").pack(side="left")
-        self.ctl_var = tk.StringVar(value=self._ctl_label(0))
-        self.cb_ctl = ttk.Combobox(ctlf, textvariable=self.ctl_var, state="readonly", width=26)
-        self.cb_ctl.pack(side="left", padx=(8, 0), fill="x", expand=True)
-        self.cb_ctl.bind("<<ComboboxSelected>>", lambda e: self._on_ctl_pick())
-        zf = ttk.Frame(side)
-        zf.pack(fill="both", expand=True, padx=10, pady=8)
-        zf.columnconfigure(1, weight=1)
-        WRAP = 300
-        ttk.Label(zf, text="Zoom").grid(row=0, column=0, sticky="w")
-        self.zoom_scale = ttk.Scale(zf, from_=1.0, to=4.0, orient="horizontal",
-                                    command=self._on_zoom)
-        self.zoom_scale.grid(row=0, column=1, sticky="ew", padx=8)
-        self.lbl_zoom = ttk.Label(zf, text="×1.0", width=12, anchor="e")
-        self.lbl_zoom.grid(row=0, column=2)
-        zbf = ttk.Frame(zf)
-        zbf.grid(row=1, column=2, sticky="e", pady=(6, 0))
-        self.btn_zreset = ttk.Button(zbf, text="Reset", width=6, command=self._zoom_reset)
-        self.btn_zreset.pack(side="left")
-        self.btn_zcheck = ttk.Button(zbf, text="⌕ Check zoom", command=self.check_zoom)
-        self.btn_zcheck.pack(side="left", padx=(4, 0))
-        ttk.Label(zf, text="Type").grid(row=1, column=0, sticky="w", pady=(6, 0))
-        self.cb_zoom_mode = ttk.Combobox(zf, textvariable=self.v["zoom_mode"],
-                                         values=[ZOOM_DIGITAL], state="readonly", width=22)
-        self.cb_zoom_mode.grid(row=1, column=1, sticky="w", padx=8, pady=(6, 0))
-        self.cb_zoom_mode.bind("<<ComboboxSelected>>", lambda e: self._on_zoom_mode())
-        self.pan_widgets = []
-        for r, (label, key) in enumerate((("Pan ↔", "pan_x"), ("Pan ↕", "pan_y")), start=2):
-            lb = ttk.Label(zf, text=label)
-            lb.grid(row=r, column=0, sticky="w", pady=(6, 0))
-            sc = ttk.Scale(zf, from_=-1.0, to=1.0, orient="horizontal",
-                           command=lambda val, k=key: self._on_pan(k, val))
-            sc.grid(row=r, column=1, sticky="ew", padx=8, pady=(6, 0))
-            sc.set(self.v[key].get())
-            lv = ttk.Label(zf, text="", width=12, anchor="e")
-            lv.grid(row=r, column=2, pady=(6, 0))
-            self.pan_widgets.append((key, lb, sc, lv))
-        self.lbl_zoom_hint = ttk.Label(zf, text="", foreground="gray",
-                                       wraplength=WRAP, justify="left")
-        self.lbl_zoom_hint.grid(row=4, column=0, columnspan=3, sticky="w", pady=(4, 0))
-        self.lbl_pan_note = ttk.Label(zf, text="", foreground="#b45309",
-                                      wraplength=WRAP, justify="left")
-        self.lbl_pan_note.grid(row=5, column=0, columnspan=3, sticky="w", pady=(4, 0))
-        ttk.Label(zf, text="Flip").grid(row=6, column=0, sticky="w", pady=(6, 0))
-        fr = ttk.Frame(zf)
-        fr.grid(row=6, column=1, columnspan=2, sticky="w", padx=8, pady=(6, 0))
-        self.chk_flip_h = ttk.Checkbutton(fr, text="Horizontal (mirror)", variable=self.v["flip_h"],
-                                          command=self._on_flip)
-        self.chk_flip_h.pack(side="left")
-        self.chk_flip_v = ttk.Checkbutton(fr, text="Vertical", variable=self.v["flip_v"],
-                                          command=self._on_flip)
-        self.chk_flip_v.pack(side="left", padx=(12, 0))
-        self.lbl_flip_note = ttk.Label(zf, text="", foreground="gray",
-                                       wraplength=WRAP, justify="left")
-        self.lbl_flip_note.grid(row=7, column=0, columnspan=3, sticky="w", pady=(2, 0))
-        ttk.Label(zf, text="Focus").grid(row=8, column=0, sticky="w", pady=(6, 0))
-        self.chk_af = ttk.Checkbutton(zf, text="Auto-focus", variable=self.v["autofocus"],
-                                      command=self._on_autofocus)
-        self.chk_af.grid(row=8, column=1, sticky="w", padx=8, pady=(6, 0))
-        ttk.Label(zf, text="Manual").grid(row=9, column=0, sticky="w", pady=(6, 0))
-        self.focus_scale = ttk.Scale(zf, from_=0, to=255, orient="horizontal",
-                                     command=self._on_focus)
-        self.focus_scale.grid(row=9, column=1, sticky="ew", padx=8, pady=(6, 0))
-        self.lbl_focus = ttk.Label(zf, text="", width=12, anchor="e")
-        self.lbl_focus.grid(row=9, column=2, pady=(6, 0))
-        self.lbl_focus_note = ttk.Label(zf, text="", foreground="gray",
-                                        wraplength=WRAP, justify="left")
-        self.lbl_focus_note.grid(row=10, column=0, columnspan=3, sticky="w", pady=(2, 0))
-        row11 = ttk.Frame(zf)
-        row11.grid(row=11, column=0, columnspan=3, sticky="w", pady=(8, 0))
-        self.btn_image = ttk.Button(row11, text="◐ Image adjustments…", command=self.open_image_dialog)
-        self.btn_image.pack(side="left")
-        row12 = ttk.Frame(zf)
-        row12.grid(row=12, column=0, columnspan=3, sticky="w", pady=(6, 0))
-        self.row_reselect = row12
-        self.btn_reselect = ttk.Button(row12, text="🖵 Choose what to share…",
-                                       command=self.reselect_screen)
-        self.btn_reselect.pack(side="left")
-        row13 = ttk.Frame(zf)  # the checks of the camera chosen under "Controls for"
-        row13.grid(row=13, column=0, columnspan=3, sticky="w", pady=(10, 0))
-        self.btn_test = ttk.Button(row13, text="✔ Test camera", command=self.test_camera)
-        self.btn_test.pack(side="left")
-
-        # ================= Video tab: source, additional cameras, and Encoding as a sub group
-        tabs["video"].columnconfigure(0, weight=1)
-        tabs["video"].rowconfigure(0, weight=1)
-        sf_video = ScrollFrame(tabs["video"])
-        sf_video.grid(row=0, column=0, sticky="nsew")
-        vt = sf_video.inner
-        vt.columnconfigure(0, weight=1)
-        # The Video tab has four pages: Sources (what is recorded), Layout (how the pictures are
-        # joined and placed), Appearance (the look of each picture) and Encoding.
-        vnb = ttk.Notebook(vt)
-        pg_src, pg_lay, pg_app, pg_enc = (ttk.Frame(vnb, padding=6) for _ in range(4))
-        for pg, title in ((pg_src, "Sources"), (pg_lay, "Layout"), (pg_app, "Appearance"),
-                          (pg_enc, "Encoding")):
-            pg.columnconfigure(0, weight=1)
-            vnb.add(pg, text=title)
-        self.video_nb = vnb
-
-        # ---- Sources: four cameras laid out the same way, each with its own sound
-        vnb.grid(row=0, column=0, sticky="nsew", **pad)
-        rbar = ttk.Frame(pg_src)
-        rbar.grid(row=0, column=0, sticky="e", padx=8, pady=(0, 2))
-        self.btn_addnet = ttk.Button(rbar, text="Add network camera or file…", command=self._add_network_input)
-        self.btn_addnet.pack(side="left", padx=(0, 6))
-        self.btn_rescan = ttk.Button(rbar, text="Rescan cameras", command=self._rescan)
-        self.btn_rescan.pack(side="left")
-        self.cb_device = None  # created with the Camera 1 row below
-        self.swatches = []
-        self.xcam_chk, self.xcam_cb, self.xcam_res, self.xcam_fps = [], [], [], []
-        self.cb_boxstyle, self.btn_boxcolor, self.sp_vdelay = [], [], []
-        self.sp_round = []
-        self.cb_shape, self.cb_bsize, self.sc_move, self.btn_moverst = [], [], [], []
-        self.cb_cam_audio = []
-        self.aud_disp = []
-        self.main_use = tk.BooleanVar(value=True)
-        for c in range(4):
-            cfm = ttk.LabelFrame(pg_src, text=f"Camera {c + 1}")
-            cfm.grid(row=1 + c, column=0, sticky="ew", padx=8, pady=4)
-            cfm.columnconfigure(1, weight=1)
-            if c == 0:
-                chk = ttk.Checkbutton(cfm, text="Use", variable=self.main_use)
-                chk.state(["disabled"])  # camera 1 is always recorded
-                chk.grid(row=0, column=0, sticky="w", **pad)
-                self.cb_device = ttk.Combobox(cfm, textvariable=self.v["device"],
-                                              values=self.cam_labels, state="readonly")
-                self.cb_device.grid(row=0, column=1, sticky="ew", **pad)
-                self.cb_device.bind("<<ComboboxSelected>>", lambda e: self._on_camera_change())
-                line = ttk.Frame(cfm)
-                line.grid(row=1, column=0, columnspan=2, sticky="w", padx=8, pady=(0, 6))
-                ttk.Label(line, text="Resolution").pack(side="left")
-                self.cb_res = ttk.Combobox(line, textvariable=self.v["res"], width=11,
-                                           state="readonly")
-                self.cb_res.pack(side="left", padx=(6, 14))
-                self.cb_res.bind("<<ComboboxSelected>>",
-                                 lambda e: (self._update_fps_list(), self._refresh_zoom_state(),
-                                            self._restart_preview()))
-                ttk.Label(line, text="FPS").pack(side="left")
-                self.cb_fps = ttk.Combobox(line, textvariable=self.v["fps"], width=6,
-                                           state="readonly")
-                self.cb_fps.pack(side="left", padx=(6, 14))
-            else:
-                row = self.xcam[c - 1]
-                chk = ttk.Checkbutton(cfm, text="Use", variable=row["on"])
-                chk.grid(row=0, column=0, sticky="w", **pad)
-                cb = ttk.Combobox(cfm, textvariable=row["dev"], values=self._camera_labels(),
-                                  state="readonly")
-                cb.grid(row=0, column=1, sticky="ew", **pad)
-                self.xcam_chk.append(chk)
-                self.xcam_cb.append(cb)
-                line = ttk.Frame(cfm)
-                line.grid(row=1, column=0, columnspan=2, sticky="w", padx=8, pady=(0, 6))
-                ttk.Label(line, text="Resolution").pack(side="left")
-                cbr = ttk.Combobox(line, textvariable=row["res"], values=[AUTO], width=11,
-                                   state="readonly",
-                                   postcommand=lambda i=c - 1: self._fill_cam_modes(i))
-                cbr.pack(side="left", padx=(6, 14))
-                ttk.Label(line, text="FPS").pack(side="left")
-                cbf = ttk.Combobox(line, textvariable=row["fps"], values=[AUTO], width=6,
-                                   state="readonly",
-                                   postcommand=lambda i=c - 1: self._fill_cam_modes(i, fps_only=True))
-                cbf.pack(side="left", padx=(6, 14))
-                self.xcam_res.append(cbr)
-                self.xcam_fps.append(cbf)
-            ttk.Label(line, text="Delay (ms)").pack(side="left")
-            spd = ttk.Spinbox(line, from_=0, to=5000, increment=50, width=6,
-                              textvariable=self.v[VDELAY_KEYS[c]])
-            spd.pack(side="left", padx=(6, 14))
-            self.sp_vdelay.append(spd)
-            ttk.Label(line, text="Sound").pack(side="left")
-            dv = tk.StringVar(value=self.v[AUD_KEYS[c]].get())
-            self.aud_disp.append(dv)
-            cba = ttk.Combobox(line, textvariable=dv, values=list(AUDIO_CHOICES),
-                               width=30, state="readonly")
-            cba.pack(side="left", padx=(6, 0))
-            cba.bind("<<ComboboxSelected>>", lambda e, c=c: self._aud_picked(c))
-            self.v[AUD_KEYS[c]].trace_add("write", lambda *_: self._refresh_sound_lists())
-            self.cb_cam_audio.append(cba)
-        self.lbl_multi_note = ttk.Label(
-            pg_src, text="", foreground="gray", wraplength=700, justify="left")
-        self.lbl_multi_note.grid(row=5, column=0, sticky="w", **pad)
-        pg_src.bind("<Configure>", lambda e: self.lbl_multi_note.config(wraplength=max(200, e.width - 30)))
-        ttk.Label(pg_src, text="Sound per camera: with Separate files each file gets the sound chosen for "
-                               "its camera; with Video tracks (mkv) every camera with a sound adds a "
-                               "titled audio track. A joined picture (or one camera) has one sound track: the "
-                               "microphones ticked in the Audio tab, plus the system sound when a camera "
-                               "chooses it.",
-                  foreground="gray", wraplength=700, justify="left").grid(row=6, column=0, sticky="w", **pad)
-
-        # ---- Layout: how the cameras are joined, and (picture-in-picture) where each one sits
-        top = ttk.Frame(pg_lay)
-        top.grid(row=0, column=0, sticky="ew", **pad)
-        ttk.Label(top, text="Layout").pack(side="left")
-        self.cb_layout = ttk.Combobox(top, textvariable=self.v["layout"], values=LAYOUTS,
-                                      width=30, state="readonly")
-        self.cb_layout.pack(side="left", padx=(8, 0))
-        # ---- background layout: a picture behind a table of cells
-        bgf = ttk.LabelFrame(pg_lay, text="Background image layout")
-        bgf.grid(row=1, column=0, sticky="ew", **pad)
-        self.grp_bg = bgf
-        bgf.columnconfigure(1, weight=1)
-        ttk.Label(bgf, text="Background image").grid(row=0, column=0, sticky="w", **pad)
-        self.ent_bg = ttk.Entry(bgf, textvariable=self.v["bg_image"])
-        self.ent_bg.grid(row=0, column=1, sticky="ew", **pad)
-        bgb = ttk.Frame(bgf)
-        bgb.grid(row=0, column=2, padx=(0, 8))
-        self.btn_bg_browse = ttk.Button(bgb, text="Browse…", command=self._browse_bg)
-        self.btn_bg_browse.pack(side="left")
-        self.btn_bg_clear = ttk.Button(bgb, text="Clear", command=lambda: self.v["bg_image"].set(""))
-        self.btn_bg_clear.pack(side="left", padx=(4, 0))
-        ttk.Label(bgf, text="Video size").grid(row=2, column=0, sticky="w", **pad)
-        szf = ttk.Frame(bgf)
-        szf.grid(row=2, column=1, columnspan=2, sticky="w", **pad)
-        self.cb_bg_size = ttk.Combobox(szf, textvariable=self.v["bg_size"], values=list(BG_SIZES),
-                                       state="readonly", width=12)
-        self.cb_bg_size.pack(side="left")
-        ttk.Label(szf, text="the recording resolution; a picture picks the next larger size, "
-                            "stretched to fill it (aspect kept)", foreground="gray").pack(
-            side="left", padx=(10, 0))
-        ttk.Label(bgf, text="Table").grid(row=1, column=0, sticky="w", **pad)
-        self.cb_bg_arr = ttk.Combobox(bgf, textvariable=self.v["bg_arr"], values=list(BG_ARRANGEMENTS),
-                                      state="readonly", width=44)
-        self.cb_bg_arr.grid(row=1, column=1, columnspan=2, sticky="w", **pad)
-        bgm = ttk.Frame(bgf)
-        bgm.grid(row=3, column=0, columnspan=3, sticky="w", padx=8, pady=(0, 4))
-        ttk.Label(bgm, text="Margin (% of width)").pack(side="left")
-        self.sp_bg_margin = ttk.Spinbox(bgm, from_=0, to=20, width=4, textvariable=self.v["bg_margin"])
-        self.sp_bg_margin.pack(side="left", padx=(6, 16))
-        ttk.Label(bgm, text="Gap between cells (%)").pack(side="left")
-        self.sp_bg_gap = ttk.Spinbox(bgm, from_=0, to=10, width=4, textvariable=self.v["bg_gap"])
-        self.sp_bg_gap.pack(side="left", padx=(6, 0))
-        ttk.Label(bgf, foreground="gray", wraplength=640, justify="left",
-                  text="Camera 1 takes 4/5 of the table; cameras 2-4 take the three small cells in the "
-                       "other 1/5. Use the sliders below to move a camera inside its cell.").grid(
-            row=4, column=0, columnspan=3, sticky="w", padx=8, pady=(0, 6))
-        pf = ttk.LabelFrame(pg_lay, text="Picture-in-picture places / position inside the cell")
-        pf.grid(row=2, column=0, sticky="ew", **pad)
-        self.grp_pip = pf
-        gl = ttk.Frame(pf)
-        self.pip_gl = gl
-        gl.grid(row=0, column=0, columnspan=4, sticky="w", padx=8, pady=(8, 0))
-        ttk.Label(gl, text="Places grid").pack(side="left")
-        self.cb_pipgrid = ttk.Combobox(gl, textvariable=self.v["pip_grid"], values=list(PIP_GRIDS),
-                                       width=6, state="readonly")
-        self.cb_pipgrid.pack(side="left", padx=(8, 0))
-        self.pos_btns, self.pos_cols = {}, {}
-        for c in range(4):
-            col = ttk.Frame(pf)
-            col.grid(row=1, column=c, padx=10, pady=8, sticky="n")
-            self.pos_cols[c] = col
-            # where an inset sits inside its place
-            mv = ttk.Frame(pf)
-            mv.grid(row=2, column=c, padx=10, pady=(0, 6), sticky="n")
-            scs = []
-            for axis, keys in (("← →", MX_KEYS), ("↑ ↓", MY_KEYS)):
-                rowf = ttk.Frame(mv)
-                rowf.pack(fill="x")
-                ttk.Label(rowf, text=axis, width=4).pack(side="left")
-                val = ttk.Label(rowf, width=5, anchor="e")
-                sc = ttk.Scale(rowf, from_=-100, to=100, length=110, orient="horizontal",
-                               command=lambda x, kk=keys[c], lb=val: self._on_move(kk, lb, x))
-                sc.set(self.v[keys[c]].get())
-                sc.pack(side="left", padx=(2, 2))
-                val.pack(side="left")
-                self._on_move(keys[c], val, self.v[keys[c]].get(), quiet=True)
-                scs.append(sc)
-            rst = ttk.Button(mv, text="Centre", command=lambda i=c: self._move_reset(i))
-            rst.pack(pady=(4, 0))
-            self.sc_move.append(scs)
-            self.btn_moverst.append(rst)
-        self._build_pos_grids()
-        self.pip_note = ttk.Label(pf, text="", foreground="gray", wraplength=640, justify="left")
-        self.pip_note.grid(row=3, column=0, columnspan=4, sticky="w", padx=8, pady=(0, 6))
-
-        # ---- Appearance: shape, box, colour and border of each picture, one line per camera
-        af2 = ttk.LabelFrame(pg_app, text="Pictures")
-        af2.grid(row=0, column=0, sticky="ew", **pad)
-        for j, h in enumerate(("Camera", "Shape", "Corner (%)", "Box", "Colour", "Border (px)")):
-            ttk.Label(af2, text=h, foreground="gray").grid(row=0, column=j, sticky="w", padx=8,
-                                                           pady=(6, 2))
-        for c in range(4):
-            r = 1 + c
-            ttk.Label(af2, text="1 (main)" if c == 0 else str(c + 1)).grid(
-                row=r, column=0, sticky="w", padx=8, pady=4)
-            cbh = ttk.Combobox(af2, textvariable=self.v[SHAPE_KEYS[c]], values=list(SHAPES),
-                               width=16, state="readonly")
-            cbh.grid(row=r, column=1, sticky="w", padx=8, pady=4)
-            spr = ttk.Spinbox(af2, from_=ROUND_MIN, to=ROUND_MAX, increment=0.5, format="%.2f",
-                              width=6, textvariable=self.v[ROUND_KEYS[c]])
-            spr.grid(row=r, column=2, sticky="w", padx=8, pady=4)
-            self.sp_round.append(spr)
-            cbs = ttk.Combobox(af2, textvariable=self.v[BOXS_KEYS[c]], values=list(BOX_STYLES),
-                               width=11, state="readonly")
-            cbs.grid(row=r, column=3, sticky="w", padx=8, pady=4)
-            cbs.bind("<<ComboboxSelected>>", lambda e, i=c: self._box_touch(i))
-            colf = ttk.Frame(af2)
-            colf.grid(row=r, column=4, sticky="w", padx=8, pady=4)
-            self._make_swatch(colf, BOX_KEYS[c]).pack(side="left")
-            bcol = ttk.Button(colf, text="Colour…", command=lambda k=BOX_KEYS[c]: self._pick_color(k))
-            bcol.pack(side="left", padx=(6, 0))
-            cbz = ttk.Combobox(af2, textvariable=self.v[BSIZE_KEYS[c]], values=list(BSIZES),
-                               width=5, state="readonly")
-            cbz.grid(row=r, column=5, sticky="w", padx=8, pady=4)
-            cbz.bind("<<ComboboxSelected>>", lambda e, i=c: self._box_touch(i))
-            self.cb_shape.append(cbh)
-            self.cb_boxstyle.append(cbs)
-            self.btn_boxcolor.append(bcol)
-            self.cb_bsize.append(cbz)
-        ttk.Label(pg_app, text="A shape and a border can be set for every camera, in any layout. In a "
-                               "single camera or in separate files a look is only drawn once you "
-                               "choose one. A circle crops the picture to its middle square (the "
-                               "recorded video is then square); Corner is the rounding in % of the "
-                               "short side, with decimals; Auto border follows the picture size.", foreground="gray",
-                  wraplength=700, justify="left").grid(row=1, column=0, sticky="w", **pad)
-
-        # ---- Encoding
-        cmf = ttk.LabelFrame(pg_enc, text="When to encode")
-        cmf.grid(row=0, column=0, sticky="ew", **pad)
-        self.cb_capture = ttk.Combobox(cmf, textvariable=self.v["capture"], values=CAPTURE_MODES,
-                                       width=32, state="readonly")
-        self.cb_capture.grid(row=0, column=0, sticky="w", padx=8, pady=6)
-        self.cb_capture.bind("<<ComboboxSelected>>", lambda e: self._refresh_state())
-        self.lbl_capture = ttk.Label(cmf, text="", foreground="gray", wraplength=640, justify="left")
-        self.lbl_capture.grid(row=1, column=0, sticky="w", padx=8, pady=(0, 6))
-        ef = ttk.LabelFrame(pg_enc, text="Encoding")
-        ef.grid(row=1, column=0, sticky="ew", **pad)
-        self.enc_frame = ef
-        self._enc_locked = False
-        ef.columnconfigure(1, weight=1)
-
-        ttk.Label(ef, text="Video codec").grid(row=0, column=0, sticky="w", **pad)
-        cdf = ttk.Frame(ef)
-        cdf.grid(row=0, column=1, columnspan=2, sticky="w", **pad)
-        self.cb_codec = ttk.Combobox(cdf, textvariable=self.v["codec"], values=list(VIDEO_CODECS),
-                                     width=14, state="readonly")
-        self.cb_codec.pack(side="left")
-        ttk.Label(cdf, text="Speed").pack(side="left", padx=(16, 6))
-        self.cb_preset = ttk.Combobox(cdf, textvariable=self.v["preset"], values=list(ENC_PRESETS),
-                                      width=10, state="readonly")
-        self.cb_preset.pack(side="left")
-        hwf = ttk.Frame(ef)
-        hwf.grid(row=1, column=0, columnspan=3, sticky="w", **pad)
-        self.chk_hw = ttk.Checkbutton(hwf, text="Hardware acceleration", variable=self.v["hw"])
-        self.chk_hw.pack(side="left")
-        self.cb_hwapi = ttk.Combobox(hwf, textvariable=self.v["hwapi"], values=list(HW_APIS),
-                                     width=8, state="readonly")
-        self.cb_hwapi.pack(side="left", padx=(8, 0))
-        self.chk_lp = ttk.Checkbutton(ef, text="Low-power encoder (-low_power 1)",
-                                      variable=self.v["lowpower"])
-        self.chk_lp.grid(row=2, column=0, columnspan=3, sticky="w", padx=24, pady=2)
-        ttk.Label(ef, text="VAAPI device").grid(row=3, column=0, sticky="w", **pad)
-        self.ent_vaapi = ttk.Entry(ef, textvariable=self.v["vaapi_device"])
-        self.ent_vaapi.grid(row=3, column=1, columnspan=2, sticky="ew", **pad)
-
-        ttk.Label(ef, text="Rate control").grid(row=4, column=0, sticky="w", **pad)
-        rcf = ttk.Frame(ef)
-        rcf.grid(row=4, column=1, columnspan=2, sticky="w", **pad)
-        self.cb_rc = ttk.Combobox(rcf, textvariable=self.v["rc"], values=list(RATE_MODES),
-                                  width=20, state="readonly")
-        self.cb_rc.pack(side="left")
-        self.lbl_q = ttk.Label(rcf, text="Quality (lower = better)")
-        self.lbl_q.pack(side="left", padx=(16, 6))
-        self.sp_quality = ttk.Spinbox(rcf, from_=10, to=40, width=6, textvariable=self.v["quality"])
-        self.sp_quality.pack(side="left")
-        self.lbl_kb = ttk.Label(rcf, text="Bitrate (kbit/s)")
-        self.lbl_kb.pack(side="left", padx=(16, 6))
-        self.sp_vkbps = ttk.Spinbox(rcf, from_=500, to=200000, increment=500, width=8,
-                                    textvariable=self.v["vkbps"])
-        self.sp_vkbps.pack(side="left")
-        self.chk_2pass = ttk.Checkbutton(
-            ef, text="After recording, re-encode the file with two passes (bitrate modes, software "
-                     "encoders): smaller or better than a live encode", variable=self.v["two_pass"])
-        self.chk_2pass.grid(row=5, column=0, columnspan=3, sticky="w", **pad)
-
-        ttk.Label(ef, text="Container").grid(row=6, column=0, sticky="w", **pad)
-        cf2 = ttk.Frame(ef)
-        cf2.grid(row=6, column=1, columnspan=2, sticky="w", **pad)
-        self.cb_container = ttk.Combobox(cf2, textvariable=self.v["container"], values=CONTAINERS,
-                                         width=8, state="readonly")
-        self.cb_container.pack(side="left")
-        self.lbl_container_note = ttk.Label(cf2, text="", foreground="#b45309")
-        self.lbl_container_note.pack(side="left", padx=(10, 0))
-        self.lbl_enc_note = ttk.Label(ef, text="", foreground="gray", wraplength=640, justify="left")
-        self.lbl_enc_note.grid(row=7, column=0, columnspan=3, sticky="w", padx=8, pady=(2, 6))
-
-        # ================= Audio tab
-        at = tabs["audio"]
-        at.columnconfigure(0, weight=1)
-        self.btn_rescan_mics = ttk.Button(at, text="Rescan microphones",
-                                          command=lambda: self._refresh_mics(log=True))
-        self.btn_rescan_mics.grid(row=0, column=0, sticky="e", padx=8, pady=(8, 0))
-        af = ttk.LabelFrame(at, text="Audio")
-        af.grid(row=1, column=0, sticky="ew", **pad)
-        af.columnconfigure(1, weight=1)
-
-        ttk.Label(af, text="System sound volume").grid(row=0, column=0, sticky="w", **pad)
-        self.sc_mon = ttk.Scale(af, from_=0, to=200, orient="horizontal",
-                                command=lambda val: self._on_gain("mon_gain", self.lbl_mon_gain, val))
-        self.sc_mon.grid(row=0, column=1, sticky="ew", **pad)
-        self.lbl_mon_gain = ttk.Label(af, text="100%", width=6, anchor="e")
-        self.lbl_mon_gain.grid(row=0, column=2, **pad)
-        self.sc_mon.set(self.v["mon_gain"].get())
-
-        ttk.Label(af, text="Sound codec / bitrate").grid(row=1, column=0, sticky="w", **pad)
-        qf = ttk.Frame(af)
-        qf.grid(row=1, column=1, columnspan=2, sticky="w", **pad)
-        self.cb_acodec = ttk.Combobox(qf, textvariable=self.v["acodec"], values=list(AUDIO_CODECS),
-                                      width=7, state="readonly")
-        self.cb_acodec.pack(side="left", padx=(0, 6))
-        self.cb_ab = ttk.Combobox(qf, textvariable=self.v["abitrate"],
-                                  values=AUDIO_BITRATES, width=8, state="readonly")
-        self.cb_ab.pack(side="left")
-        ttk.Label(qf, text="Audio delay (ms)").pack(side="left", padx=(18, 6))
-        self.sp_delay = ttk.Spinbox(qf, from_=-2000, to=2000, increment=10, width=6,
-                                    textvariable=self.v["audio_delay"])
-        self.sp_delay.pack(side="left")
-        self.chk_sync = ttk.Checkbutton(af, text="Auto-correct audio/video sync after recording",
-                                        variable=self.v["auto_sync"])
-        self.chk_sync.grid(row=2, column=0, columnspan=3, sticky="w", **pad)
-
-        # microphones (1 to 4), mixed together; the system sound is chosen per camera (Video > Sources)
-        mf = ttk.LabelFrame(at, text="Microphones (mixed together)")
-        mf.grid(row=2, column=0, sticky="ew", **pad)
-        mf.columnconfigure(1, weight=1)
-        self.xmic_chk, self.xmic_cb, self.xmic_sc, self.xmic_lbl = [], [], [], []
-        self.xmic_dl = []
-        # Microphone 1 (the main one) has the same rows as the others, without a Delay box
-        self.chk_mic = ttk.Checkbutton(mf, text="Microphone 1", variable=self.v["audio"])
-        self.chk_mic.grid(row=0, column=0, sticky="w", **pad)
-        self.ent_asrc = ttk.Combobox(mf, textvariable=self.v["asource"], values=self.mic_labels,
-                                     state="readonly", postcommand=self._refresh_mics)
-        self.ent_asrc.grid(row=0, column=1, columnspan=2, sticky="ew", **pad)
-        ttk.Label(mf, text="Volume").grid(row=1, column=0, sticky="e", padx=(8, 8), pady=(0, 4))
-        self.sc_mic = ttk.Scale(mf, from_=0, to=200, orient="horizontal",
-                                command=lambda val: self._on_gain("mic_gain", self.lbl_mic_gain, val))
-        self.sc_mic.grid(row=1, column=1, sticky="ew", padx=8, pady=(0, 4))
-        self.lbl_mic_gain = ttk.Label(mf, text="100%", width=6, anchor="e")
-        self.lbl_mic_gain.grid(row=1, column=2, padx=8, pady=(0, 4))
-        dl0 = ttk.Frame(mf)
-        dl0.grid(row=1, column=3, padx=(0, 8), pady=(0, 4))
-        ttk.Label(dl0, text="Delay (ms)").pack(side="left", padx=(0, 6))
-        self.sp_mic_delay = ttk.Spinbox(dl0, from_=0, to=5000, increment=50, width=6,
-                                        textvariable=self.v["mic_delay"])
-        self.sp_mic_delay.pack(side="left")
-        self.sc_mic.set(self.v["mic_gain"].get())
-        for i, row in enumerate(self.xmic):
-            r0 = 2 + 2 * i
-            chk = ttk.Checkbutton(mf, text=f"Microphone {i + 2}", variable=row["on"])
-            chk.grid(row=r0, column=0, sticky="w", **pad)
-            cb = ttk.Combobox(mf, textvariable=row["src"], values=self.mic_labels,
-                              state="readonly", postcommand=self._refresh_mics)
-            cb.grid(row=r0, column=1, columnspan=2, sticky="ew", **pad)
-            ttk.Label(mf, text="Volume").grid(row=r0 + 1, column=0, sticky="e", padx=(8, 8), pady=(0, 4))
-            lbl = ttk.Label(mf, text="100%", width=6, anchor="e")
-            sc = ttk.Scale(mf, from_=0, to=200, orient="horizontal",
-                           command=lambda val, r=row, l=lbl: self._on_xgain(r, l, val))
-            sc.grid(row=r0 + 1, column=1, sticky="ew", padx=8, pady=(0, 4))
-            lbl.grid(row=r0 + 1, column=2, padx=8, pady=(0, 4))
-            sc.set(row["gain"].get())
-            lbl.config(text=f"{row['gain'].get()}%")
-            dl = ttk.Frame(mf)
-            dl.grid(row=r0 + 1, column=3, padx=(0, 8), pady=(0, 4))
-            ttk.Label(dl, text="Delay (ms)").pack(side="left", padx=(0, 6))
-            spm = ttk.Spinbox(dl, from_=0, to=5000, increment=50, width=6, textvariable=row["delay"])
-            spm.pack(side="left")
-            self.xmic_dl.append(spm)
-            self.xmic_chk.append(chk)
-            self.xmic_cb.append(cb)
-            self.xmic_sc.append(sc)
-            self.xmic_lbl.append(lbl)
-
-        # ================= Effects tab: picture effects per camera, sound effects
-        et = tabs["effects"]
-        et.columnconfigure(0, weight=1)
-        et.rowconfigure(0, weight=1)
-        enb = ttk.Notebook(et)
-        enb.grid(row=0, column=0, sticky="nsew")
-        self.fx_nb = enb
-        sfp, sfs = ScrollFrame(enb), ScrollFrame(enb)
-        fpic, fsnd = sfp.inner, sfs.inner
-        fpic.configure(padding=8)
-        fsnd.configure(padding=8)
-        enb.add(sfp, text="Picture")
-        enb.add(sfs, text="Sound")
-        fpic.columnconfigure(0, weight=1)
-        ph = ttk.Frame(fpic)
-        ph.grid(row=0, column=0, sticky="ew")
-        ttk.Label(ph, text="Apply to").pack(side="left")
-        self.fx_cam_var = tk.StringVar()
-        self.cb_fxcam = ttk.Combobox(ph, textvariable=self.fx_cam_var, state="readonly", width=38)
-        self.cb_fxcam.pack(side="left", padx=(6, 12))
-        self.cb_fxcam.bind("<<ComboboxSelected>>", lambda e: self._fx_cam_pick())
-        ttk.Checkbutton(ph, text="Compare: show without effects", variable=self.v["fx_bypass"]).pack(side="left")
-        self.btn_fx_prev = ttk.Button(ph, text="Start / stop preview", command=self.toggle_preview)
-        self.btn_fx_prev.pack(side="left", padx=(12, 0))
-        body = ttk.Frame(fpic)
-        body.grid(row=1, column=0, sticky="ew", pady=(6, 0))
-        self.fx_video = EffectStack(body, VFX, VFX_PRESETS, self._vfx_load, self._vfx_save,
-                                    on_change=self._fx_changed)
-        self.fx_video.grid(row=0, column=0, sticky="nw")
-        self.fx_mini = ttk.Label(body, text="Start the preview to see the effects here", foreground="gray",
-                                 anchor="center", width=46)
-        self.fx_mini.grid(row=0, column=1, sticky="n", padx=(14, 0))
-        body.columnconfigure(1, weight=1)
-        self._fx_mini_photo = None
-        ttk.Label(fpic, foreground="gray", wraplength=720, justify="left",
-                  text="Effects are applied to the camera chosen above, in the order of the list, in the "
-                       "preview and in the recording. Tick/untick to try them, drag nothing: use the arrows to "
-                       "reorder. Text, clocks and logos scale with the picture. A green screen replaces the "
-                       "background with a colour or a picture (best with even lighting).").grid(
-            row=2, column=0, sticky="w", pady=(6, 0))
-
-        fsnd.columnconfigure(0, weight=1)
-        sh = ttk.Frame(fsnd)
-        sh.grid(row=0, column=0, sticky="ew")
-        self.afx_which = tk.StringVar(value="mic")
-        ttk.Radiobutton(sh, text="Microphones (each one)", variable=self.afx_which, value="mic",
-                        command=self._afx_switch).pack(side="left")
-        ttk.Radiobutton(sh, text="Everything recorded (final mix)", variable=self.afx_which, value="master",
-                        command=self._afx_switch).pack(side="left", padx=(14, 0))
-        ttk.Checkbutton(sh, text="Compare: without effects", variable=self.v["afx_bypass"]).pack(side="left", padx=(20, 0))
-        self.fx_sound = EffectStack(fsnd, AFX, AFX_PRESETS, self._afx_load, self._afx_save,
-                                    on_change=self._fx_changed)
-        self.fx_sound.grid(row=1, column=0, sticky="nw", pady=(6, 0))
-        dk = ttk.LabelFrame(fsnd, text="Ducking")
-        dk.grid(row=2, column=0, sticky="ew", pady=(8, 0))
-        ttk.Checkbutton(dk, text="Lower the system sound while a microphone is speaking",
-                        variable=self.v["duck_on"]).pack(side="left", padx=8, pady=6)
-        ttk.Label(dk, text="Strength").pack(side="left", padx=(12, 4))
-        ttk.Spinbox(dk, from_=1, to=10, width=4, textvariable=self.v["duck_amt"]).pack(side="left")
-        tf = ttk.LabelFrame(fsnd, text="Test the sound")
-        tf.grid(row=3, column=0, sticky="ew", pady=(8, 0))
-        tf.columnconfigure(1, weight=1)
-        ttk.Label(tf, text="Sound to test").grid(row=0, column=0, sticky="w", padx=8, pady=(6, 2))
-        self.atest_src = tk.StringVar(value=self.v["asource"].get())
-        self.cb_atest_src = ttk.Combobox(tf, textvariable=self.atest_src, state="readonly", width=48,
-                                         postcommand=self._atest_sources)
-        self.cb_atest_src.grid(row=0, column=1, sticky="w", padx=4, pady=(6, 2))
-        row2 = ttk.Frame(tf)
-        row2.grid(row=1, column=0, columnspan=2, sticky="w", padx=8, pady=4)
-        self.btn_atest = ttk.Button(row2, text="● 1. Record 5 s", command=self.audio_test)
-        self.btn_atest.pack(side="left")
-        self.btn_aplay_o = ttk.Button(row2, text="▶ 2. Original", command=lambda: self._audio_play("raw"), state="disabled")
-        self.btn_aplay_o.pack(side="left", padx=(10, 6))
-        self.btn_aplay_e = ttk.Button(row2, text="▶ 3. With the effects now in the list",
-                                      command=lambda: self._audio_play("proc"), state="disabled")
-        self.btn_aplay_e.pack(side="left")
-        self.btn_astop = ttk.Button(row2, text="■ Stop", command=self._audio_stop, state="disabled")
-        self.btn_astop.pack(side="left", padx=(10, 0))
-        ttk.Label(tf, foreground="gray", wraplength=700, justify="left",
-                  text="Record once. The recording is kept: change the effects as often as you like and "
-                       "press step 3 again, it is processed again every time from the same recording "
-                       "(microphone effects and final-mix effects both apply, unless the Compare box is "
-                       "ticked). Speak or play something while it records.").grid(
-            row=2, column=0, columnspan=2, sticky="w", padx=8, pady=(0, 6))
-        self.lbl_atest = ttk.Label(fsnd, text="", foreground="gray", wraplength=720, justify="left")
-        self.lbl_atest.grid(row=4, column=0, sticky="w", pady=(4, 0))
-        self._atest = {}
-        self._aplayer = None
-        self._fx_refresh_cams()
-
-        # ================= Output tab
-        tabs["output"].columnconfigure(0, weight=1)
-        tabs["output"].rowconfigure(0, weight=1)
-        sf_out = ScrollFrame(tabs["output"])
-        sf_out.grid(row=0, column=0, sticky="nsew")
-        ot = sf_out.inner
-        ot.columnconfigure(0, weight=1)
-        of = ttk.LabelFrame(ot, text="Output")
-        of.grid(row=0, column=0, sticky="ew", **pad)
-        of.columnconfigure(1, weight=1)
-
-        ttk.Label(of, text="Folder").grid(row=0, column=0, sticky="w", **pad)
-        ttk.Entry(of, textvariable=self.v["folder"], width=40).grid(
-            row=0, column=1, sticky="ew", **pad)
-        ttk.Button(of, text="Browse…", command=self._browse).grid(row=0, column=2, **pad)
-
-        ttk.Label(of, text="Filename template").grid(row=1, column=0, sticky="w", **pad)
-        ttk.Entry(of, textvariable=self.v["template"]).grid(
-            row=1, column=1, columnspan=2, sticky="ew", **pad)
-        ttk.Label(of, text="Tokens: {res} {fps} {timestamp} {date} {time} {preset} "
-                           "{cam1}…{cam4} {mic1}…{mic4} — strftime codes like %Y-%m-%d also work",
-                  foreground="gray", wraplength=640, justify="left").grid(row=2, column=0, columnspan=3,
-                                          sticky="w", **pad)
-        self.lbl_preview = ttk.Label(of, text="", foreground="#1a6")
-        self.lbl_preview.grid(row=3, column=0, columnspan=3, sticky="w", **pad)
-
-        ttk.Label(of, text="Extra recording after Stop (s)").grid(
-            row=4, column=0, sticky="w", **pad)
-        ttk.Spinbox(of, from_=0, to=60, width=6,
-                    textvariable=self.v["stop_delay"]).grid(
-            row=4, column=1, sticky="w", **pad)
-        self.chk_tray = ttk.Checkbutton(
-            of, text="When recording the desktop, hide this window to the system tray",
-            variable=self.v["tray_hide"])
-        self.chk_tray.grid(row=5, column=0, columnspan=3, sticky="w", **pad)
-
-        # ---- live streaming (in addition to the file)
-        stf = ttk.LabelFrame(ot, text="Live streaming")
-        stf.grid(row=1, column=0, sticky="ew", **pad)
-        stf.columnconfigure(1, weight=1)
-        self.chk_stream = ttk.Checkbutton(stf, text="Also stream live while recording",
-                                          variable=self.v["stream_on"])
-        self.chk_stream.grid(row=0, column=0, columnspan=3, sticky="w", **pad)
-        ttk.Label(stf, text="Server address").grid(row=1, column=0, sticky="w", **pad)
-        self.ent_surl = ttk.Entry(stf, textvariable=self.v["stream_url"])
-        self.ent_surl.grid(row=1, column=1, columnspan=2, sticky="ew", **pad)
-        ttk.Label(stf, text="Stream key").grid(row=2, column=0, sticky="w", **pad)
-        self.ent_skey = ttk.Entry(stf, textvariable=self.v["stream_key"], show="•")
-        self.ent_skey.grid(row=2, column=1, sticky="ew", **pad)
-        self.var_showkey = tk.BooleanVar(value=False)
-        ttk.Checkbutton(stf, text="Show", variable=self.var_showkey,
-                        command=lambda: self.ent_skey.config(
-                            show="" if self.var_showkey.get() else "•")).grid(row=2, column=2, **pad)
-        sf2 = ttk.Frame(stf)
-        sf2.grid(row=3, column=0, columnspan=3, sticky="w", padx=8, pady=4)
-        ttk.Label(sf2, text="Video bitrate (kbit/s)").pack(side="left")
-        self.sp_skbps = ttk.Spinbox(sf2, from_=500, to=50000, increment=500, width=7,
-                                    textvariable=self.v["stream_kbps"])
-        self.sp_skbps.pack(side="left", padx=(6, 16))
-        ttk.Label(sf2, text="Stream size").pack(side="left")
-        self.cb_sres = ttk.Combobox(sf2, textvariable=self.v["stream_res"], values=list(STREAM_RES),
-                                    width=18, state="readonly")
-        self.cb_sres.pack(side="left", padx=(6, 0))
-        self.stream_widgets = [self.chk_stream, self.ent_surl, self.ent_skey, self.sp_skbps]
-        ttk.Label(stf, foreground="gray", justify="left", wraplength=620,
-                  text="Addresses: rtmp:// or rtmps:// (YouTube, Twitch, …; the key is added to the end), "
-                       "srt:// or rtsp://. The stream carries one picture: the joined picture, or the "
-                       "camera chosen in Controls for when the cameras are recorded separately. It has "
-                       "its own encoder (constant bitrate, a key frame every 2 s) and the mix of the "
-                       "microphones and system sound. The key is kept in your preset and hidden in "
-                       "the log. If the server drops the connection, the recording stops too."
-                  ).grid(row=4, column=0, columnspan=3, sticky="w", padx=8, pady=(0, 6))
-
-        # ---- more outputs: one encode for everything, HLS, DASH, WebRTC, a virtual webcam
-        mo = ttk.LabelFrame(ot, text="More outputs")
-        mo.grid(row=2, column=0, sticky="ew", **pad)
-        mo.columnconfigure(1, weight=1)
-        self.mo_widgets = []
-
-        def row_of(r, check, var_on, var_text=None, browse=False, width=None):
-            c = ttk.Checkbutton(mo, text=check, variable=var_on)
-            c.grid(row=r, column=0, sticky="w", **pad)
-            ent = None
-            if var_text is not None:
-                ent = ttk.Entry(mo, textvariable=var_text)
-                ent.grid(row=r, column=1, sticky="ew", **pad)
-                if browse:
-                    b = ttk.Button(mo, text="…", width=3, command=lambda e=var_text: self._pick_dir(e))
-                    b.grid(row=r, column=2, **pad)
-                    self.mo_widgets.append(b)
-            self.mo_widgets += [c] + ([ent] if ent else [])
-            return c, ent
-
-        self.chk_one = ttk.Checkbutton(
-            mo, text="Use ONE encode for the file and the live outputs (tee): half the CPU/GPU work, "
-                     "the same picture everywhere", variable=self.v["one_encode"])
-        self.chk_one.grid(row=0, column=0, columnspan=3, sticky="w", **pad)
-        self.lbl_one_note = ttk.Label(mo, text="", foreground="#b45309", wraplength=640, justify="left")
-        self.lbl_one_note.grid(row=1, column=0, columnspan=3, sticky="w", padx=24)
-        _c, self.ent_hls = row_of(2, "HLS (folder)", self.v["hls_on"], self.v["hls_dir"], True)
-        _c, self.ent_dash = row_of(3, "DASH (folder)", self.v["dash_on"], self.v["dash_dir"], True)
-        hf2 = ttk.Frame(mo)
-        hf2.grid(row=4, column=0, columnspan=3, sticky="w", padx=24, pady=2)
-        ttk.Label(hf2, text="Segment length (s)").pack(side="left")
-        self.sp_hlst = ttk.Spinbox(hf2, from_=1, to=10, width=4, textvariable=self.v["hls_time"])
-        self.sp_hlst.pack(side="left", padx=(6, 18))
-        self.chk_serve = ttk.Checkbutton(hf2, text="Serve the folders over HTTP, port",
-                                         variable=self.v["serve_on"])
-        self.chk_serve.pack(side="left")
-        self.sp_port = ttk.Spinbox(hf2, from_=1024, to=65535, width=6, textvariable=self.v["serve_port"])
-        self.sp_port.pack(side="left", padx=(6, 0))
-        self.lbl_serve = ttk.Label(mo, text="", foreground="gray")
-        self.lbl_serve.grid(row=5, column=0, columnspan=3, sticky="w", padx=24)
-        _c, self.ent_whip = row_of(6, "WebRTC (WHIP)", self.v["whip_on"], self.v["whip_url"])
-        wf = ttk.Frame(mo)
-        wf.grid(row=7, column=0, columnspan=3, sticky="ew", padx=24, pady=2)
-        wf.columnconfigure(1, weight=1)
-        ttk.Label(wf, text="Bearer token").grid(row=0, column=0, sticky="w")
-        self.ent_wtok = ttk.Entry(wf, textvariable=self.v["whip_token"], show="•")
-        self.ent_wtok.grid(row=0, column=1, sticky="ew", padx=(6, 0))
-        self.lbl_whip = ttk.Label(mo, text="", foreground="#b45309", wraplength=640, justify="left")
-        self.lbl_whip.grid(row=8, column=0, columnspan=3, sticky="w", padx=24)
-        self.chk_vcam = ttk.Checkbutton(mo, text="Virtual webcam", variable=self.v["vcam_on"])
-        self.chk_vcam.grid(row=9, column=0, sticky="w", **pad)
-        vf = ttk.Frame(mo)
-        vf.grid(row=9, column=1, columnspan=2, sticky="ew", **pad)
-        self.cb_vcam = ttk.Combobox(vf, textvariable=self.v["vcam_dev"], width=38)
-        self.cb_vcam.pack(side="left")
-        ttk.Button(vf, text="Rescan", command=self._refresh_vcams).pack(side="left", padx=(6, 0))
-        self.lbl_vcam = ttk.Label(mo, text="", foreground="gray", wraplength=640, justify="left")
-        self.lbl_vcam.grid(row=10, column=0, columnspan=3, sticky="w", padx=24, pady=(0, 6))
-        self.mo_widgets += [self.chk_one, self.sp_hlst, self.chk_serve, self.sp_port, self.ent_wtok,
-                            self.chk_vcam, self.cb_vcam]
-        self._refresh_vcams()
-
-        # ================= Log tab
-        lt = tabs["log"]
-        lt.columnconfigure(0, weight=1)
-        lt.rowconfigure(1, weight=1)
-        lh = ttk.Frame(lt)
-        lh.grid(row=0, column=0, sticky="ew")
-        ttk.Label(lh, text="ffmpeg output and messages", foreground=MUTED).pack(side="left")
-        ttk.Button(lh, text="Clear log", command=self.clear_log).pack(side="right")
-        logf = ttk.Frame(lt)
-        logf.grid(row=1, column=0, sticky="nsew", pady=(6, 0))
-        logf.columnconfigure(0, weight=1)
-        logf.rowconfigure(0, weight=1)
-        self.log = tk.Text(logf, height=4, width=56, state="disabled", wrap="word",
-                           font=("monospace", 9), relief="flat", borderwidth=0,
-                           padx=8, pady=6, bg=self.log_colors[0], fg=self.log_colors[1],
-                           insertbackground=self.log_colors[1], highlightthickness=1,
-                           highlightbackground=self.log_colors[2],
-                           highlightcolor=self.log_colors[2])
-        sb = ttk.Scrollbar(logf, orient="vertical", command=self.log.yview)
-        self.log.configure(yscrollcommand=sb.set)
-        self.log.grid(row=0, column=0, sticky="nsew")
-        sb.grid(row=0, column=1, sticky="ns")
-
-        self.locked_widgets = [self.cb_device, self.cb_res, self.cb_fps]
-        self._build_presets_tab(tabs["presets"])
-
-        # ================= Controls, always visible under the tabs
-        cf = ttk.Frame(self)
-        cf.grid(row=2, column=0, sticky="ew", padx=12, pady=8)
-        self.btn_start = ttk.Button(cf, text="● Start recording", command=self.start,
-                                    style="Accent.TButton")
-        self.btn_start.pack(side="left", padx=4)
-        self.btn_stop = ttk.Button(cf, text="■ Stop", command=self.stop, state="disabled",
-                                   style="Danger.TButton")
-        self.btn_stop.pack(side="left", padx=4)
-        open_box = ttk.Frame(cf)
-        open_box.pack(side="left", padx=4)
-        self.btn_open = ttk.Button(open_box, text="▶ Open video", command=self.open_video,
-                                   state="disabled")
-        self.btn_open.pack(side="left")
-        self.btn_open_more = ttk.Button(open_box, text="▾", width=2, command=self._open_menu,
-                                        state="disabled")
-        self.btn_open_more.pack(side="left", padx=(2, 0))
-        field, fg, border, dark = self.log_colors
-        self.open_menu = tk.Menu(self, tearoff=0, bg=field, fg=fg, bd=0, relief="flat",
-                                 activebackground="#3584e4", activeforeground="#ffffff")
-        self.open_menu.add_command(label="Open video", command=self.open_video)
-        self.open_menu.add_command(label="Open video folder", command=self.open_folder)
-
-        # Status bar along the bottom of the window: metrics on the left, saved file on the right
-        ttk.Separator(self, orient="horizontal").grid(row=3, column=0, sticky="ew")
-        bar = ttk.Frame(self, style="Status.TFrame", padding=(14, 7))
-        bar.grid(row=4, column=0, sticky="ew")
-        self.lbl_status = ttk.Label(bar, text="Idle", style="Status.TLabel")
-        self.lbl_status.pack(side="left")
-        self.lbl_saved = ttk.Label(bar, text="", style="StatusMuted.TLabel")
-        self.lbl_saved.pack(side="right")
-
-        # (no geometry call anywhere: the first size follows from the widgets, and where the
-        # window goes, and where it comes back after the tray, is up to the desktop)
+class Recorder:
+    """Everything that records. It has no window of its own: qt/host.py runs these methods and gives them the settings
+    (self.v), the cameras and microphones, the buttons and labels they change, and timers (self.after)."""
 
     # ------------------------------------------------------------ helpers
-    def _callback_error(self, exc, val, tb):
-        import traceback
-        text = "".join(traceback.format_exception(exc, val, tb))
-        try:
-            self._log("Internal error (please report):\n" + text)
-        except Exception:
-            pass
-        sys.stderr.write(text)
-
-    def _browse(self):
-        d = filedialog.askdirectory(initialdir=self.v["folder"].get())
-        if d:
-            self.v["folder"].set(d)
 
     def src_kind(self):
         """'camera', 'x11' (ffmpeg x11grab) or 'wayland' (PipeWire portal) for the chosen source."""
@@ -4087,7 +2532,7 @@ class App(tk.Tk):
             return (self.feed["w"], self.feed["h"], 0, 0)
         if self.last_screen:
             return (self.last_screen[0], self.last_screen[1], 0, 0)
-        return (self.winfo_screenwidth(), self.winfo_screenheight(), 0, 0)
+        return (*self.screen_pixels(), 0, 0)
 
     def screen_out(self):
         """Even (w, h) of the recorded picture: the chosen width, with the screen's own shape."""
@@ -4117,19 +2562,6 @@ class App(tk.Tk):
             return preview_size(self.v["res"].get(), self._box())
         return preview_size("%dx%d" % self.screen_out(), self._box())
 
-    def _on_box_resize(self, event):
-        """The preview area changed size (window resized): after it settles, restart a running
-        live preview so ffmpeg delivers pictures of the new size."""
-        size = (max(1, event.width), max(1, event.height))
-        if event.widget is self.preview_box:
-            self._main_box = size
-            if self._pv_win:  # the picture is in its own window: that one sets the size
-                return
-        self._box_size = size
-        if self._box_after:
-            self.after_cancel(self._box_after)
-        self._box_after = self.after(600, self._box_settled)
-
     # ---- one preview window per camera
     def detach_menu_items(self):
         """(key, text) of the menu of the detach button: the preview, then each camera when two or
@@ -4140,70 +2572,6 @@ class App(tk.Tk):
             items += [(i, ("Attach" if i in self.cam_win else "Detach") + f" camera {i + 1}")
                       for i in ids]
         return items
-
-    def _detach_menu(self):
-        field, fg, _border, _dark = self.log_colors
-        menu = tk.Menu(self, tearoff=0, bg=field, fg=fg, bd=0, relief="flat",
-                       activebackground="#3584e4", activeforeground="#ffffff")
-        for key, text in self.detach_menu_items():
-            menu.add_command(label=text, command=(
-                self.toggle_detach if key == "preview" else (lambda i=key: self.toggle_cam_window(i))))
-        b = self.btn_detach_more
-        try:
-            menu.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
-        finally:
-            menu.grab_release()
-
-    def _refresh_cam_buttons(self):
-        """Close the window of a camera that is no longer in use."""
-        ids = self._ctl_ids()
-        for i in list(self.cam_win):
-            if i not in ids or len(ids) < 2:
-                self._close_cam_window(i, restart=False)
-
-    def toggle_cam_window(self, i):
-        if i in self.cam_win:
-            self._close_cam_window(i)
-            return
-        win = tk.Toplevel(self)
-        win.title(f"ffrec – camera {i + 1}")
-        box = tk.Frame(win, width=480, height=300, bg="#111111")
-        box.pack(fill="both", expand=True)
-        box.pack_propagate(False)
-        label = tk.Label(box, text="Preview off", bg="#111111", fg="#8a8a8a", bd=0)
-        label.place(relx=0.5, rely=0.5, anchor="center")
-        info = {"win": win, "label": label, "box": box, "size": (480, 300), "after": None}
-        self.cam_win[i] = info
-        box.bind("<Configure>", lambda e, i=i: self._on_cam_box(i, e))
-        win.protocol("WM_DELETE_WINDOW", lambda i=i: self._close_cam_window(i))
-        if self.proc or self.test_proc:
-            label.config(text="Shown from the next preview or recording")
-        self._cam_windows_changed()
-
-    def _close_cam_window(self, i, restart=True):
-        info = self.cam_win.pop(i, None)
-        if info:
-            if info.get("after"):
-                try:
-                    self.after_cancel(info["after"])
-                except (ValueError, tk.TclError):
-                    pass
-            try:
-                info["win"].destroy()
-            except tk.TclError:
-                pass
-        self._cam_photos.pop(i, None)
-        if restart:
-            self._cam_windows_changed()
-
-    def _on_cam_box(self, i, event):
-        info = self.cam_win.get(i)
-        if not info:
-            return
-        info["size"] = (max(1, event.width), max(1, event.height))
-        if info.get("after"):
-            self.after_cancel(info["after"])
-        info["after"] = self.after(600, lambda: self._cam_box_settled(i))
 
     def _cam_box_settled(self, i):
         info = self.cam_win.get(i)
@@ -4282,72 +2650,6 @@ class App(tk.Tk):
         self._cam_sizes = {i: t["size"] for i, t in self._cam_taps.items()}
         self._cam_taps = {}
 
-    def _tick_cam_windows(self):
-        for i, rd in list(self._cam_readers.items()):
-            info = self.cam_win.get(i)
-            if not info:
-                continue
-            frame = rd.take()
-            if frame is None:
-                continue
-            try:
-                photo = tk.PhotoImage(data=b"P6 %d %d 255\n" % (rd.w, rd.h) + frame, format="PPM")
-                bw, bh = info["size"]
-                z, sub = rational_scale(min(bw / rd.w, bh / rd.h))
-                if z != 1:
-                    photo = photo.zoom(z)
-                if sub != 1:
-                    photo = photo.subsample(sub)
-                self._cam_photos[i] = photo
-                info["label"].config(image=photo, text="")
-            except tk.TclError:
-                pass
-
-    def _browse_bg(self):
-        path = filedialog.askopenfilename(
-            title="Background image",
-            filetypes=[("Pictures", "*.png *.jpg *.jpeg *.webp *.bmp *.gif"), ("All files", "*.*")])
-        if path:
-            self.v["bg_image"].set(path)
-
-    def toggle_detach(self):
-        """Move the live picture into its own resizable window, or back into the tab."""
-        if self._pv_win:
-            self._attach_preview()
-            return
-        win = tk.Toplevel(self)
-        win.title("ffrec preview")
-        box = tk.Frame(win, width=640, height=400, bg="#111111")
-        box.pack(fill="both", expand=True)
-        box.pack_propagate(False)
-        label = tk.Label(box, text="Preview off", bg="#111111", fg="#8a8a8a", bd=0)
-        label.place(relx=0.5, rely=0.5, anchor="center")
-        box.bind("<Configure>", self._on_box_resize)
-        win.protocol("WM_DELETE_WINDOW", self._attach_preview)
-        self._pv_win, self._pv_label_d, self._pv_box_d = win, label, box
-        self.preview_label.config(image="", text="The preview is in its own window.")
-        self.btn_detach.config(text="⧈ Attach preview")
-        self._box_size = (640, 400)
-        self._photo = None
-        label.config(text="Preview off" if not self.preview_proc else "Starting camera…")
-        if self.preview_proc or self.proc or self.test_proc:
-            self._box_after = self.after(600, self._box_settled)
-
-    def _attach_preview(self):
-        win, self._pv_win, self._pv_label_d = self._pv_win, None, None
-        if win:
-            try:
-                win.destroy()
-            except tk.TclError:
-                pass
-        self.btn_detach.config(text="⧉ Detach preview")
-        self._box_size = self._main_box
-        self._photo = None
-        self.preview_label.config(image="", text="Preview off" if not (
-            self.preview_proc or self.proc or self.test_proc) else "Starting camera…")
-        if self.preview_proc or self.proc or self.test_proc:
-            self._box_after = self.after(600, self._box_settled)
-
     def _box_settled(self):
         self._box_after = None
         r = self.frame_reader
@@ -4355,11 +2657,6 @@ class App(tk.Tk):
             pw, ph = self._preview_dims()
             if abs(pw - r.w) > 0.05 * r.w or abs(ph - r.h) > 0.05 * r.h:
                 self._restart_preview()
-
-    # ---- additional cameras and microphones
-    def _camera_labels(self):
-        """Names of the real cameras (screens cannot be an additional camera)."""
-        return [l for l, pth in self.cam_map.items() if not str(pth).startswith("screen:")]
 
     def extra_cams(self):
         """Device paths of the enabled additional cameras (no duplicates, no screens)."""
@@ -4402,7 +2699,7 @@ class App(tk.Tk):
                 continue
             try:
                 gain = max(0, min(200, int(row["gain"].get()))) / 100
-            except (tk.TclError, ValueError):
+            except ValueError:
                 gain = 1.0
             label = row["src"].get()
             out.append((self.mic_map.get(label, label), gain))
@@ -4446,61 +2743,8 @@ class App(tk.Tk):
     def _mic_delay_s(v):
         try:
             return max(0, min(5000, int(v["mic_delay"]))) / 1000.0
-        except (TypeError, ValueError, tk.TclError):
+        except (TypeError, ValueError):
             return 0.0
-
-    def _sys_wanted(self):
-        """True when a camera in use takes the system sound as its sound source."""
-        for i in range(4):
-            if i > 0 and not self.xcam[i - 1]["on"].get():
-                continue
-            if self.v[AUD_KEYS[i]].get() == "System sound":
-                return True
-        return False
-
-    def _sound_choices(self):
-        """What a camera's Sound box offers: only the microphones ticked in the Audio tab."""
-        out = ["None", "Mix of all sources"]
-        if self.v["audio"].get():
-            out.append("Microphone 1")
-        out += [f"Microphone {i + 2}" for i, r in enumerate(self.xmic) if r["on"].get()]
-        return out + ["System sound"]
-
-    def _aud_label(self, choice):
-        """What the Sound box shows for a choice: microphones carry their real name."""
-        m = re.fullmatch(r"Microphone (\d)", choice)
-        if not m:
-            return choice
-        n = int(m.group(1))
-        try:
-            if n == 1:
-                name = self.v["asource"].get()
-            else:
-                name = self.xmic[n - 2]["src"].get()
-        except (IndexError, tk.TclError):
-            name = ""
-        return f"Mic {n}: {name}" if name else choice
-
-    def _aud_picked(self, i):
-        shown = self.aud_disp[i].get()
-        for ch in self._sound_choices():
-            if self._aud_label(ch) == shown:
-                self.v[AUD_KEYS[i]].set(ch)
-                return
-
-    def _refresh_sound_lists(self, *_a):
-        vals = self._sound_choices()
-        labels = [self._aud_label(c) for c in vals]
-        for i, cb in enumerate(self.cb_cam_audio):
-            cb["values"] = labels
-            if self.v[AUD_KEYS[i]].get() not in vals:
-                self.v[AUD_KEYS[i]].set("None")  # that microphone was unticked
-            self.aud_disp[i].set(self._aud_label(self.v[AUD_KEYS[i]].get()))
-
-    def _sync_monitor(self, *_a):
-        want = self._sys_wanted()
-        if bool(self.v["monitor"].get()) != want:
-            self.v["monitor"].set(want)
 
     def extra_mic_delays(self):
         """Seconds each enabled additional microphone is held back (same order as extra_mics)."""
@@ -4512,7 +2756,7 @@ class App(tk.Tk):
                 continue
             try:
                 out.append(max(0, min(5000, int(row["delay"].get()))) / 1000.0)
-            except (tk.TclError, ValueError):
+            except ValueError:
                 out.append(0.0)
         return out
 
@@ -4523,61 +2767,12 @@ class App(tk.Tk):
             self._modes_cache[path] = detect_modes(path) or dict(DEFAULT_MODES)
         return self._modes_cache[path]
 
-    def _on_move(self, key, label, value, quiet=False):
-        pct = int(round(float(value) / 5.0) * 5)
-        label.config(text=f"{pct}%")
-        if not quiet and self.v[key].get() != pct:
-            self.v[key].set(pct)
-
-    def _move_reset(self, i):
-        for keys, sc in zip((MX_KEYS, MY_KEYS), self.sc_move[i]):
-            self.v[keys[i]].set(0)
-            sc.set(0)
-
-    def _make_swatch(self, parent, key):
-        """A coloured square that shows (and opens the chooser for) one camera's box colour."""
-        lab = tk.Label(parent, width=3, relief="solid", bd=1, cursor="hand2")
-        self.swatches.append((key, lab))
-
-        def paint(*_):
-            try:
-                lab.config(bg=self.v[key].get())
-            except tk.TclError:
-                pass
-        self.v[key].trace_add("write", paint)
-        lab.bind("<Button-1>", lambda e: self._pick_color(key))
-        paint()
-        return lab
-
-    def _pick_color(self, key):
-        from tkinter import colorchooser
-        picked = colorchooser.askcolor(color=self.v[key].get(), parent=self,
-                                       title="Box colour")[1]
-        if picked and re.fullmatch(r"#[0-9a-fA-F]{6}", picked):
-            self.v[key].set(picked.lower())
-            if key in BOX_KEYS:
-                self._box_touch(BOX_KEYS.index(key))
-
     def _vdelay(self, idx):
         """Seconds the video source idx (0 = main) is held back."""
         try:
             return max(0, min(5000, int(self.v[VDELAY_KEYS[min(idx, 3)]].get()))) / 1000.0
-        except (tk.TclError, ValueError):
+        except ValueError:
             return 0.0
-
-    def _box_touch(self, idx):
-        """The user chose this box by hand: the automatic default no longer applies to it."""
-        t = set(self.v["box_touched"].get().split(","))
-        t.add(str(idx))
-        self.v["box_touched"].set(",".join(sorted(x for x in t if x)))
-
-    def _auto_box(self):
-        """A shared desktop gets no box unless one was asked for; cameras keep the 'Solid' default."""
-        if "0" in self.v["box_touched"].get().split(","):
-            return
-        want = "None" if self._kind_of(0) != "camera" else "Solid"
-        if self.v["box_s1"].get() in ("Solid", "None") and self.v["box_s1"].get() != want:
-            self.v["box_s1"].set(want)
 
     def _shape_of(self, idx):
         return self.v[SHAPE_KEYS[min(idx, 3)]].get()
@@ -4631,35 +2826,10 @@ class App(tk.Tk):
         return (f"[{label}]fps={PREVIEW_FPS},scale={pw}:{ph}:force_original_aspect_ratio=decrease,"
                 f"pad={pw}:{ph}:(ow-iw)/2:(oh-ih)/2:black,format=rgb24[vp]")
 
-    def _show_layout_groups(self, lay):
-        """The Background image group only with that layout; the places grid only with
-        picture-in-picture (the sliders that move a camera inside its cell also serve the
-        background layout, so that layout keeps the group, without the grid)."""
-        if lay == LAYOUT_BG:
-            self.grp_bg.grid()
-        else:
-            self.grp_bg.grid_remove()
-        if lay in (LAYOUT_PIP, LAYOUT_BG):
-            self.grp_pip.grid()
-            pip = lay == LAYOUT_PIP
-            for w in [self.pip_gl] + list(self.pos_cols.values()):
-                if pip:
-                    w.grid()
-                else:
-                    w.grid_remove()
-            self.grp_pip.config(text="Picture-in-picture places / position inside the cell" if pip
-                                else "Position inside the cell")
-            self.pip_note.config(text=(
-                "One camera can fill the picture; the others sit on it as small insets. Two cameras "
-                "cannot share a place. The sliders move a camera inside its place." if pip else
-                "The sliders move a camera inside its cell of the table."))
-        else:
-            self.grp_pip.grid_remove()
-
     def _corner_of(self, idx):
         try:
             return round(max(ROUND_MIN, min(ROUND_MAX, float(self.v[ROUND_KEYS[min(idx, 3)]].get()))), 2)
-        except (tk.TclError, ValueError):
+        except ValueError:
             return DEFAULTS["round1"]
 
     def _border_px(self, idx, cw, ch, k=1.0):
@@ -4676,7 +2846,7 @@ class App(tk.Tk):
         try:
             fx = max(-100, min(100, int(self.v[MX_KEYS[min(idx, 3)]].get()))) / 100.0
             fy = max(-100, min(100, int(self.v[MY_KEYS[min(idx, 3)]].get()))) / 100.0
-        except (tk.TclError, ValueError):
+        except ValueError:
             return 0.0, 0.0
         return fx, fy
 
@@ -4702,273 +2872,15 @@ class App(tk.Tk):
         except (ValueError, IndexError):
             return 3
 
-    def _build_pos_grids(self):
-        """One n x n grid of places (plus 'Full picture') for each camera."""
-        n = self._pip_n()
-        cw, chh = {2: (84, 36), 3: (50, 32), 4: (48, 30), 5: (38, 26)}[n]  # a cell, in pixels
-        if not hasattr(self, "_pip_blank"):
-            self._pip_blank = tk.PhotoImage(width=1, height=1)  # makes width/height count pixels
-        xfont = tkfont.Font(family="TkDefaultFont", size=-(chh - 2), weight="bold")
-        self._pip_xfont = xfont
-        for c, col in self.pos_cols.items():
-            for w in col.winfo_children():
-                w.destroy()
-            ttk.Label(col, text=f"Camera {c + 1}").pack()
-            grid = tk.Frame(col, bg=BG)
-            grid.pack(pady=(4, 4))
-            btns = {}
-            for r in range(n):
-                for k in range(n):
-                    code = f"{r},{k}"
-                    b = tk.Button(grid, image=self._pip_blank, compound="center", width=cw,
-                                  height=chh, relief="flat", bd=0, text="", font=xfont, padx=0,
-                                  pady=0, disabledforeground="#aab0ba",
-                                  command=lambda i=c, q=code: self._set_pos(i, q))
-                    b.grid(row=r, column=k, padx=2, pady=2)
-                    btns[code] = b
-            full = tk.Button(col, text="Full picture", relief="flat", bd=0, padx=8, pady=2,
-                             command=lambda i=c: self._set_pos(i, "full"))
-            full.pack(fill="x")
-            btns["full"] = full
-            self.pos_btns[c] = btns
-
-    def _pip_grid_changed(self):
-        """A different grid: every camera keeps the matching place, then clashes are resolved."""
-        n, old = self._pip_n(), self._pip_prev
-        if n == old:
-            return
-        self._pip_prev = n
-        self._fixing_pos = True
-        try:
-            for k in POS_KEYS:
-                self.v[k].set(pip_code(self.v[k].get(), n, old) or "full")
-        finally:
-            self._fixing_pos = False
-        self._build_pos_grids()
-        self._extras_changed()
-
-    def _fix_positions(self):
-        """Give every camera in use a place of its own (the first free one when it is taken)."""
-        if getattr(self, "_fixing_pos", False):
-            return
-        self._fixing_pos = True
-        try:
-            used = set()
-            for idx in self._ctl_ids():
-                code = pip_code(self._pos_of(idx), self._pip_n(), self._pip_n())
-                if code is None or code in used:
-                    code = "full" if ("full" not in used and idx == 0) else next(
-                        (q for q in pip_order(self._pip_n()) if q not in used), "full")
-                if code != self._pos_of(idx):
-                    self.v[POS_KEYS[idx]].set(code)
-                used.add(code)
-        finally:
-            self._fixing_pos = False
-
-    def _set_pos(self, idx, code):
-        taken = {self._pos_of(i) for i in self._ctl_ids() if i != idx}
-        if code in taken or idx not in self._ctl_ids():
-            return
-        self.v[POS_KEYS[idx]].set(code)
-
-    def _refresh_pos_buttons(self, enabled):
-        ids = self._ctl_ids()
-        for idx, btns in self.pos_btns.items():
-            mine = self._pos_of(idx)
-            others = {self._pos_of(i) for i in ids if i != idx}
-            used = idx == 0 or bool(self.xcam[idx - 1]["on"].get())  # is this camera in use at all?
-            active = enabled and used
-            for code, b in btns.items():
-                cell = code != "full"
-                if not used:  # a camera that is not selected shows no place at all
-                    b.config(bg=DISABLED_BG, activebackground=DISABLED_BG, fg=DISABLED_FG,
-                             state="disabled", **({"text": ""} if cell else {}))
-                elif code == mine:
-                    b.config(bg=ACCENT, activebackground=ACCENT, fg="#ffffff",
-                             state="normal" if active else "disabled", **({"text": ""} if cell else {}))
-                elif code in others:  # taken by another camera: crossed out
-                    b.config(bg=BG, activebackground=BG, fg="#aab0ba",  # the window's colour
-                             state="disabled", **({"text": "✕"} if cell else {}))
-                elif not active:
-                    b.config(bg=DISABLED_BG, activebackground=DISABLED_BG, fg=DISABLED_FG,
-                             state="disabled", **({"text": ""} if cell else {}))
-                else:
-                    b.config(bg=BTN, activebackground=BTN_HOVER, fg=TEXT, state="normal",
-                             **({"text": ""} if cell else {}))
-
-    def _on_xgain(self, row, label, value):
-        pct = int(round(float(value) / 5.0) * 5)
-        if row["gain"].get() != pct:
-            row["gain"].set(pct)
-        label.config(text=f"{pct}%")
-
-    def _resolve_duplicates(self):
-        """One device cannot be two inputs. A ticked camera that is the same device as the main
-        one (or as another ticked camera) is switched to a free camera, or unticked when there
-        is none; this is said in the log instead of silently dropping the camera."""
-        if getattr(self, "_resolving", False):
-            return
-        self._resolving = True
-        try:
-            labels = self._camera_labels()
-            path_of = lambda lab: self.cam_map.get(lab, lab)
-            used = {self.cam_path()}
-            for i, row in enumerate(self.xcam):
-                if not row["on"].get():
-                    continue
-                if path_of(row["dev"].get()) in used:
-                    claimed = set(used) | {path_of(r["dev"].get()) for j, r in enumerate(self.xcam)
-                                           if r["on"].get() and j != i}
-                    free = next((l for l in labels if path_of(l) not in claimed), None)
-                    if free:
-                        row["dev"].set(free)
-                        self._log(f"Camera {i + 2} was the same device as another input; "
-                                  f"switched to {free}.")
-                    else:
-                        row["on"].set(False)
-                        self._log(f"Camera {i + 2} was the same device as another input and "
-                                  f"there is no other camera: switched off.")
-                        continue
-                used.add(path_of(row["dev"].get()))
-        finally:
-            self._resolving = False
-
-    def _extras_changed(self):
-        if hasattr(self, "btn_detach_more"):
-            self._refresh_cam_buttons()
-        self._refresh_sound_lists()
-        self._sync_monitor()
-        self._resolve_duplicates()
-        if (self.v["layout"].get() == LAYOUT_TRACKS and self.extra_cams()
-                and self.v["container"].get() != "mkv"):
-            self.v["container"].set("mkv")  # several video tracks need Matroska
-            self._log("Layout 'Separate video tracks' needs the mkv container: switched to mkv.")
-        self._fix_positions()
-        self._refresh_ctl_list()
-        self._refresh_state()
-        if self.preview_proc and not self.proc and not self.test_proc:
-            self._schedule_preview_restart()
-
-    def _fill_cam_modes(self, i, fps_only=False):
-        """Fill the resolution and FPS lists of additional camera i from what it supports."""
-        row, cb_res, cb_fps = self.xcam[i], self.xcam_res[i], self.xcam_fps[i]
-        path = self._path_of(i + 1)
-        if not path:
-            return
-        modes = self._modes_for(path)
-        if not fps_only:
-            cb_res["values"] = [AUTO] + list(modes)
-            if row["res"].get() not in cb_res["values"]:
-                row["res"].set(AUTO)
-        rates = modes.get(row["res"].get())
-        cb_fps["values"] = [AUTO] + [str(f) for f in (rates or [])]
-        if row["fps"].get() not in cb_fps["values"]:
-            row["fps"].set(AUTO)
-
-    def _detect_modes(self):
-        if self.src_kind() != "camera":
-            cw, ch, _x, _y = self.screen_geom()
-            self.modes = {r: [30, 60, 25, 15, 10, 5] for r in screen_sizes(cw, ch)}
-            self._log(f"Screen source: {self.v['device'].get()}")
-            self.cb_res["values"] = [AUTO] + list(self.modes)  # Auto = the size of the share
-            if self.v["res"].get() not in self.cb_res["values"]:
-                self.v["res"].set(AUTO)
-            self._update_fps_list()
-            return
-        modes = detect_modes(self.cam_path())
-        if modes:
-            self.modes = modes
-            self._log(f"Detected {len(modes)} MJPEG modes on {self.v['device'].get()}")
-        else:
-            self.modes = dict(DEFAULT_MODES)
-            self._log("Could not detect camera modes (is v4l2-ctl installed?). "
-                      "Using the default list.")
-        self.cb_res["values"] = list(self.modes)
-        if self.v["res"].get() not in self.modes:
-            self.v["res"].set(next(iter(self.modes)))
-        self._update_fps_list()
-
-    def _update_fps_list(self):
-        rates = self.modes.get(self.v["res"].get())
-        if rates is None and self.src_kind() != "camera":  # Auto (the size of the share)
-            rates = next(iter(self.modes.values()), [30, 15])
-        fps_list = [str(f) for f in (rates or [30, 15])]
-        self.cb_fps["values"] = fps_list
-        if self.v["fps"].get() not in fps_list and fps_list:
-            self.v["fps"].set(fps_list[0])
-
     # ---- effects: storage, chains, tests
     def _vfx_dict(self):
         try:
             d = json.loads(self.v["vfx"].get() or "{}")
             return d if isinstance(d, dict) else {}
-        except (ValueError, tk.TclError):
+        except ValueError:
             return {}
 
     WHOLE_LABEL = "Whole video (the complete layout)"
-
-    def _fx_cam(self):
-        """The target of the list on screen: a camera number (0-3) or "all" for the whole video."""
-        t = getattr(self, "_fx_cam_idx", 0)
-        if t == "all":
-            return "all"
-        try:
-            return int(t)
-        except (TypeError, ValueError):
-            return 0
-
-    def _fx_key(self):
-        t = self._fx_cam()
-        return "all" if t == "all" else str(min(t, 3))
-
-    def _vfx_load(self):
-        return self._vfx_dict().get(self._fx_key(), [])
-
-    def _vfx_save(self, stack):
-        d = self._vfx_dict()
-        d[self._fx_key()] = stack
-        self.v["vfx"].set(json.dumps(d))
-
-    def _fx_targets(self):
-        ids = self._ctl_ids()
-        return [("all", self.WHOLE_LABEL)] + [(i, self._ctl_label(i)) for i in ids]
-
-    def _fx_refresh_cams(self):
-        if not hasattr(self, "cb_fxcam"):
-            return
-        tg = self._fx_targets()
-        self.cb_fxcam["values"] = [l for _, l in tg]
-        if self._fx_cam() not in [t for t, _ in tg]:
-            self._fx_cam_idx = 0
-            self.fx_video.reload()
-        self.fx_cam_var.set(dict(tg)[self._fx_cam()])
-
-    def _fx_cam_pick(self):
-        for t, l in self._fx_targets():
-            if l == self.fx_cam_var.get():
-                self._fx_cam_idx = t
-                break
-        self.fx_video.reload()
-        self._fx_changed()
-
-    def _afx_load(self):
-        try:
-            d = json.loads(self.v["afx_" + self.afx_which.get()].get() or "[]")
-            return d if isinstance(d, list) else []
-        except (ValueError, tk.TclError):
-            return []
-
-    def _afx_save(self, stack):
-        self.v["afx_" + self.afx_which.get()].set(json.dumps(stack))
-
-    def _afx_switch(self):
-        self.fx_sound.reload()
-
-    def _fx_changed(self):
-        if self.preview_proc and not self.proc and not self.test_proc:
-            if getattr(self, "_fx_after", None):
-                self.after_cancel(self._fx_after)
-            self._fx_after = self.after(450, self._restart_preview)
 
     def _cam_size(self, i):
         try:
@@ -4986,14 +2898,14 @@ class App(tk.Tk):
             if self.v["fx_bypass"].get():
                 return ""
             stack = self._vfx_dict().get(str(min(i, 3)))
-        except tk.TclError:
+        except ValueError:
             return ""
         if not stack:
             return ""
         w, h = self._cam_size(i)
         try:
             fps = int(float(self.v["fps"].get()))
-        except (ValueError, tk.TclError):
+        except ValueError:
             fps = 30
         return fx_chain(VFX, stack, {"w": w, "h": h, "fps": fps})
 
@@ -5004,7 +2916,7 @@ class App(tk.Tk):
                 return ""
             stack = self._vfx_dict().get("all")
             fps = fps or int(float(self.v["fps"].get()))
-        except (tk.TclError, ValueError):
+        except ValueError:
             return ""
         return fx_chain(VFX, stack, {"w": int(w), "h": int(h), "fps": fps}) if stack else ""
 
@@ -5030,7 +2942,7 @@ class App(tk.Tk):
             if self.v["afx_bypass"].get():
                 return ""
             return fx_chain(AFX, json.loads(self.v["afx_mic"].get() or "[]"))
-        except (ValueError, tk.TclError):
+        except ValueError:
             return ""
 
     def _master_fx(self):
@@ -5038,160 +2950,8 @@ class App(tk.Tk):
             if self.v["afx_bypass"].get():
                 return ""
             return fx_chain(AFX, json.loads(self.v["afx_master"].get() or "[]"))
-        except (ValueError, tk.TclError):
+        except ValueError:
             return ""
-
-    def _atest_sources(self):
-        names = list(self.mic_map) + ["System sound (what the computer is playing)"]
-        self.cb_atest_src["values"] = names
-
-    def _atest_input(self):
-        label = self.atest_src.get()
-        if label.startswith("System sound"):
-            return ["-f", "pulse", "-i", default_monitor()], "the system sound"
-        return ["-f", "pulse", "-i", self.mic_map.get(label, "default")], label
-
-    def audio_test(self):
-        """Step 1: record a few seconds from the chosen source; it is kept for steps 2 and 3."""
-        if self.proc or self.test_proc:
-            self.lbl_atest.config(text="Stop the recording first: the sound device is in use.", foreground="#b45309")
-            return
-        self._audio_stop()
-        inputs, shown = self._atest_input()
-        self.btn_atest.config(state="disabled")
-        for b in (self.btn_aplay_o, self.btn_aplay_e):
-            b.config(state="disabled")
-        self.lbl_atest.config(text=f"Recording 5 seconds from {shown}: speak or play something now…",
-                              foreground="#b45309")
-        job = self._atest = {"done": False}
-
-        def work():
-            job["raw"], job["err"] = audio_record(inputs, 5)
-            job["done"] = True
-        threading.Thread(target=work, daemon=True).start()
-        self.after(300, self._audio_test_poll)
-
-    def _audio_test_poll(self):
-        job = self._atest
-        if not job.get("done"):
-            self.after(300, self._audio_test_poll)
-            return
-        self.btn_atest.config(state="normal")
-        if not job.get("raw"):
-            self.lbl_atest.config(text="✖ " + job.get("err", "?"), foreground="#b91c1c")
-            return
-        for b in (self.btn_aplay_o, self.btn_aplay_e):
-            b.config(state="normal")
-        self.lbl_atest.config(text="Recorded. Press ▶ Original, or ▶ With the effects to hear them.",
-                              foreground="gray")
-
-    def _audio_filters(self):
-        parts = [x for x in (self._mic_fx(), self._master_fx()) if x]
-        return ",".join(parts)
-
-    def _audio_play(self, which):
-        raw = self._atest.get("raw")
-        if not raw:
-            return
-        self._audio_stop()
-        path = raw
-        if which == "proc":
-            filters = self._audio_filters()
-            if not filters:
-                self.lbl_atest.config(
-                    text="No sound effect is switched on (or Compare is ticked): this is the same as the original.",
-                    foreground="#b45309")
-            res = audio_apply(raw, filters)
-            if not res["ok"]:
-                self.lbl_atest.config(text="✖ " + res["msg"], foreground="#b91c1c")
-                return
-            path = res["proc"]
-            names = [AFX[x["f"]]["label"] for stack in (self._json_list("afx_mic"), self._json_list("afx_master"))
-                     for x in stack if x.get("on") and x.get("f") in AFX]
-            self.lbl_atest.config(text=("Applied: " + (", ".join(names) or "nothing") + ".   " + res["msg"]),
-                                  foreground="gray")
-        self._aplayer = audio_play(path)
-        self.btn_astop.config(state="normal" if self._aplayer else "disabled")
-        if not self._aplayer:
-            self.lbl_atest.config(text="Nothing to play the sound with (ffplay or paplay is needed).",
-                                  foreground="#b91c1c")
-
-    def _json_list(self, key):
-        try:
-            d = json.loads(self.v[key].get() or "[]")
-            return d if isinstance(d, list) else []
-        except (ValueError, tk.TclError):
-            return []
-
-    def _audio_stop(self):
-        p = getattr(self, "_aplayer", None)
-        if p and p.poll() is None:
-            p.terminate()
-        self._aplayer = None
-        if hasattr(self, "btn_astop"):
-            self.btn_astop.config(state="disabled")
-
-    def _pick_dir(self, var):
-        d = filedialog.askdirectory(initialdir=var.get() or self.v["folder"].get())
-        if d:
-            var.set(d)
-
-    def _refresh_vcams(self):
-        found = list_loopbacks()
-        self.vcam_map = {lbl: node for lbl, node in found}
-        self.cb_vcam["values"] = list(self.vcam_map)
-        cur = self.v["vcam_dev"].get()
-        if found and cur not in self.vcam_map and cur not in [n for _l, n in found]:
-            self.v["vcam_dev"].set(found[0][0])
-        if found:
-            self.lbl_vcam.config(text="The composed picture is sent to this device; pick it as the camera "
-                                      "in Zoom, Meet, a browser, …")
-        else:
-            self.lbl_vcam.config(text="No virtual camera device found. Create one with: sudo modprobe "
-                                      "v4l2loopback exclusive_caps=1 card_label=ffrec "
-                                      "(package v4l2loopback-dkms), then press Rescan.")
-
-    def _vcam_node(self):
-        val = self.v["vcam_dev"].get().strip()
-        return getattr(self, "vcam_map", {}).get(val, val)
-
-    def _refresh_outputs(self, busy):
-        for w in self.mo_widgets:
-            try:
-                w.state(["disabled"] if busy else ["!disabled"])
-            except tk.TclError:
-                pass
-        v = self._values()
-        op = self._out_plan(v, v["layout"] == LAYOUT_TRACKS and bool(self.extra_cams()), False, False) \
-            if not busy else {"why": "", "share": False}
-        want_one = bool(self.v["one_encode"].get())
-        self.lbl_one_note.config(text=("Not used: " + op["why"]) if (want_one and op["why"] and not op["share"]) else "")
-        if not have_muxer("whip"):
-            self.lbl_whip.config(text="This ffmpeg has no WHIP output (needs ffmpeg 7.1 or newer), so "
-                                      "WebRTC is not available here.")
-            self.ent_whip.state(["disabled"])
-            self.ent_wtok.state(["disabled"])
-        else:
-            self.lbl_whip.config(text="")
-        if not have_muxer("dash"):
-            self.ent_dash.state(["disabled"])
-        if not have_muxer("v4l2"):
-            self.chk_vcam.state(["disabled"])
-        urls = []
-        if self.v["serve_on"].get():
-            if self.v["hls_on"].get():
-                urls.append(f"http://localhost:{self.v['serve_port'].get()}/hls/index.m3u8")
-            if self.v["dash_on"].get():
-                urls.append(f"http://localhost:{self.v['serve_port'].get()}/dash/manifest.mpd")
-        self.lbl_serve.config(text="Open: " + "   ".join(urls) if urls else "")
-
-    def _lock_widgets(self, w, lock):
-        for c in w.winfo_children():
-            try:
-                c.state(["disabled"] if lock else ["!disabled"])
-            except (tk.TclError, AttributeError):
-                pass
-            self._lock_widgets(c, lock)
 
     def _maybe_post_encode(self):
         """After a raw recording: convert it with the chosen encoder."""
@@ -5206,160 +2966,6 @@ class App(tk.Tk):
         self.lbl_status.config(text="Encoding the recording… 0%")
         self.btn_start.config(state="disabled")
         threading.Thread(target=post_encode, args=(self.postjob, raw, final, pv), daemon=True).start()
-
-    def _refresh_encoding(self):
-        """Encoding page: what is available, what is used, which boxes matter."""
-        busy = bool(self.proc or self.test_proc)
-        if self._enc_locked:
-            self._lock_widgets(self.enc_frame, False)
-            self._enc_locked = False
-        self._refresh_outputs(busy)
-        v = self._values()
-        if v.get("post"):
-            v = dict(v, **v["post"])        # the page shows what will be used afterwards
-        eng = v["engine"]
-        raw_hw = bool(self.v["hw"].get())
-        apis = [a for a, found in (("VAAPI", vaapi_codecs(v["vaapi_device"])), ("NVENC", nvenc_codecs()))
-                if found and os.path.exists("/dev/dri" if a == "VAAPI" else "/dev/nvidiactl")]
-        self.cb_hwapi["values"] = apis or list(HW_APIS)
-        self.chk_hw.state(["!disabled"] if (apis and not busy) else ["disabled"])
-        self.cb_hwapi.state(["!disabled", "readonly"] if (raw_hw and apis and not busy) else ["disabled"])
-        self.chk_lp.state(["!disabled"] if (eng == "vaapi" and not busy) else ["disabled"])
-        self.ent_vaapi.state(["!disabled"] if (raw_hw and self.v["hwapi"].get() == "VAAPI") else ["disabled"])
-        quality = self.v["rc"].get() == RATE_MODES[0]
-        self.sp_quality.state(["!disabled"] if (quality and not busy) else ["disabled"])
-        self.sp_vkbps.state(["!disabled"] if (not quality and not busy) else ["disabled"])
-        self.cb_preset.state(["!disabled", "readonly"] if (eng != "vaapi" and not busy) else ["disabled"])
-        for w in (self.cb_codec, self.cb_rc):
-            w.state(["!disabled", "readonly"] if not busy else ["disabled"])
-        two_ok = (not quality) and eng == "sw" and v["codec"] != "AV1"
-        self.chk_2pass.state(["!disabled"] if (two_ok and not busy) else ["disabled"])
-        name = {"vaapi": VAAPI_ENCODERS, "nvenc": NVENC_ENCODERS}.get(eng, {}).get(v["codec"]) or sw_encoder(v["codec"])
-        note = f"Encoding with {name} ({'GPU' if eng != 'sw' else 'CPU'})."
-        if raw_hw and eng == "sw":
-            note += (f" The {self.v['hwapi'].get()} hardware cannot encode {v['codec']} here: "
-                     "the CPU does it.")
-        self.lbl_enc_note.config(text=note)
-        mode = self.v["capture"].get()
-        self.lbl_capture.config(text={
-            CAPTURE_MODES[0]: "Encoded as it is recorded, with the settings below. Allows live outputs.",
-            CAPTURE_MODES[1]: "Nothing is encoded: the camera's own picture (MJPEG) is stored as it is, "
-                              "or raw frames when the picture is edited (layouts, zoom, effects): raw "
-                              "frames are enormous (1080p30 is about 90 MB/s) and sound is stored as PCM. "
-                              "Written to .mkv. No live outputs.",
-            CAPTURE_MODES[2]: "Recorded like the previous choice (light on the CPU), then converted with "
-                              "the settings below when recording stops; the temporary raw file is deleted "
-                              "when the conversion succeeds. No live outputs.",
-        }.get(mode, ""))
-        if mode == CAPTURE_MODES[1]:
-            self._lock_widgets(self.enc_frame, True)
-            self._enc_locked = True
-        self.cb_capture.state(["disabled"] if busy else ["!disabled", "readonly"])
-        cont = container_fix({"container": self.v["container"].get(), "codec": self.v["codec"].get(),
-                              "acodec": self.v["acodec"].get()})
-        self._enc_container_note = "; ".join(cont[3])
-
-    def _refresh_state(self):
-        self._refresh_encoding()
-        mic = bool(self.v["audio"].get())
-        mon = bool(self.v["monitor"].get())
-        self.ent_asrc.state(["!disabled"] if mic else ["disabled"])
-        self.cb_ab.state(["!disabled"] if (mic or mon) else ["disabled"])
-        busy = bool(self.proc or self.test_proc)  # the audio mix is fixed once ffmpeg starts
-        self.sc_mic.state(["!disabled"] if (mic and not busy) else ["disabled"])
-        self.sp_mic_delay.state(["!disabled"] if (mic and not busy) else ["disabled"])
-        self.chk_mic.state(["!disabled"] if not busy else ["disabled"])
-        self.sc_mon.state(["!disabled"] if not busy else ["disabled"])
-        self.chk_prev_all.state(["!disabled"] if self.v["layout"].get() in SPLIT_LAYOUTS else ["disabled"])
-        for w in self.stream_widgets:
-            w.state(["!disabled"] if not busy else ["disabled"])
-        self.cb_sres.state(["!disabled", "readonly"] if not busy else ["disabled"])
-        free = (mic or mon) and not busy
-        self.sp_delay.state(["!disabled"] if free else ["disabled"])
-        self.chk_sync.state(["!disabled"] if free else ["disabled"])
-        for i, row in enumerate(self.xcam):
-            on = bool(row["on"].get())
-            self.xcam_chk[i].state(["!disabled"] if not busy else ["disabled"])
-            self.xcam_cb[i].state(["!disabled", "readonly"] if (on and not busy) else ["disabled"])
-        for i, row in enumerate(self.xmic):
-            on = bool(row["on"].get())
-            self.xmic_chk[i].state(["!disabled"] if not busy else ["disabled"])
-            self.xmic_cb[i].state(["!disabled", "readonly"] if (on and not busy) else ["disabled"])
-            self.xmic_sc[i].state(["!disabled"] if (on and not busy) else ["disabled"])
-            self.xmic_dl[i].state(["!disabled"] if (on and not busy) else ["disabled"])
-        any_cam = any(r["on"].get() for r in self.xcam)
-        lay = self.v["layout"].get()
-        joined = (any_cam or lay == LAYOUT_BG) and lay not in SPLIT_LAYOUTS
-        self.cb_layout.state(["!disabled", "readonly"] if not busy else ["disabled"])
-        self._show_layout_groups(lay)
-        bg_on = lay == LAYOUT_BG and not busy
-        for w in (self.ent_bg, self.btn_bg_browse, self.btn_bg_clear, self.sp_bg_margin, self.sp_bg_gap):
-            w.state(["!disabled"] if bg_on else ["disabled"])
-        self.cb_bg_arr.state(["!disabled", "readonly"] if bg_on else ["disabled"])
-        self.cb_bg_size.state(["!disabled", "readonly"] if bg_on else ["disabled"])
-        for i in range(4):
-            exists = i == 0 or bool(self.xcam[i - 1]["on"].get())
-            on = not busy and exists  # the look of a picture can be set in every layout
-            self.cb_boxstyle[i].state(["!disabled", "readonly"] if on else ["disabled"])
-            self.sp_vdelay[i].state(["!disabled"] if (exists and not busy) else ["disabled"])
-            self.btn_boxcolor[i].state(["!disabled"] if on else ["disabled"])
-            self.cb_cam_audio[i].state(["!disabled", "readonly"] if (
-                exists and not busy) else ["disabled"])
-            self.cb_shape[i].state(["!disabled", "readonly"] if on else ["disabled"])
-            self.cb_bsize[i].state(["!disabled", "readonly"] if on else ["disabled"])
-            self.sp_round[i].state(["!disabled"] if (on and self.v[SHAPE_KEYS[i]].get()
-                                                     == "Rounded rectangle") else ["disabled"])
-            movable = on and joined and ((lay == LAYOUT_PIP and self._pos_of(i) != "full")
-                              or (lay == LAYOUT_BG and (i == 0 or exists)))
-            for sc in self.sc_move[i]:
-                sc.state(["!disabled"] if movable else ["disabled"])
-            self.btn_moverst[i].state(["!disabled"] if movable else ["disabled"])
-        for i, row in enumerate(self.xcam):
-            on = bool(row["on"].get()) and not busy
-            self.xcam_res[i].state(["!disabled", "readonly"] if on else ["disabled"])
-            self.xcam_fps[i].state(["!disabled", "readonly"] if on else ["disabled"])
-        pip_on = lay == LAYOUT_PIP and any_cam and not busy
-        self.cb_pipgrid.state(["!disabled", "readonly"] if pip_on else ["disabled"])
-        try:
-            self._refresh_pos_buttons(pip_on)
-        except tk.TclError:
-            pass
-        tracks = any_cam and lay == LAYOUT_TRACKS
-        self.cb_container.state(["disabled"] if (tracks or busy) else ["!disabled", "readonly"])
-        self.lbl_container_note.config(
-            text="mkv is required: one file with several video tracks" if tracks
-            else getattr(self, "_enc_container_note", ""))
-        if lay == LAYOUT_BG:
-            self.lbl_multi_note.config(text=(
-                "Background image layout: the cameras sit on the picture in a table (see the Layout "
-                "tab). Camera 1 is the big one. " if any_cam else
-                "Background image layout: camera 1 sits in the centre of the table on the picture "
-                "(see the Layout tab). Tick Use on Camera 2, 3 or 4 to add more cameras. ") +
-                "Cameras on the same USB controller share its bandwidth.")
-        elif any_cam:
-            if lay == LAYOUT_SEP:
-                note = ("Each camera is saved in its own file (…_cam2, …_cam3). Only the main file "
-                        "gets the sound; the preview shows the main camera.")
-            elif lay == LAYOUT_TRACKS:
-                note = ("All cameras are saved in ONE file, each as its own video track, so the "
-                        "container must be mkv (mp4 is not used for this; the container is switched "
-                        "to mkv). Most players play only the first track: in VLC choose "
-                        "Video > Video Track. The preview shows the main camera.")
-            else:
-                note = ("All cameras are joined into one picture of the selected resolution, each "
-                        "(Auto resolution = the smallest camera mode that is not enlarged to fill "
-                        "its box.) "
-                        "inside its own box (colour and style per camera). Zoom, pan, flip, focus "
-                        "and image settings are per camera: pick the camera under 'Controls for' "
-                        "on the Preview tab.")
-            self.lbl_multi_note.config(text=note + "  Cameras on the same USB controller share its "
-                                       "bandwidth: if one fails with 'No space left on device', "
-                                       "lower its resolution or FPS above or use another USB port.")
-        else:
-            self.lbl_multi_note.config(text="Tick Use on Camera 2, 3 or 4 to record more than one "
-                                            "camera at the same time.")
-        name = self._file_name()
-        self.lbl_preview.config(text=f"→ {name}.{self._container()}")
 
     def _name_tokens(self):
         """{preset}, {cam1}..{cam4} and {mic1}..{mic4} for the file name; a camera or microphone
@@ -5379,12 +2985,6 @@ class App(tk.Tk):
     def _file_name(self):
         return render_name(self.v["template"].get(), self._res_label(), self.v["fps"].get(),
                            extra=self._name_tokens())
-
-    def clear_log(self):
-        """Empty the log window (works at any time, also while recording)."""
-        self.log.config(state="normal")
-        self.log.delete("1.0", "end")
-        self.log.config(state="disabled")
 
     def _drain_lines(self):
         try:
@@ -5419,319 +3019,7 @@ class App(tk.Tk):
             self._starts[self._cur_in] = float(m.group(1))
             self._cur_in = None
 
-    def _log(self, text):
-        for name in ("stream_key", "whip_token"):
-            try:
-                key = self.v[name].get().strip()
-            except (tk.TclError, KeyError):
-                key = ""
-            if len(key) >= 3:
-                text = text.replace(key, "****")  # never write a stream key or token in the log
-        self.log.config(state="normal")
-        self.log.insert("end", text.rstrip() + "\n")
-        self.log.see("end")
-        self.log.config(state="disabled")
-
-    def _save_config(self):
-        try:
-            data = {}
-            for k, var in self.v.items():
-                try:
-                    data[k] = var.get()
-                except tk.TclError:  # e.g. a spinbox left empty or non-numeric
-                    data[k] = DEFAULTS[k] if DEFAULTS[k] != "" else ""
-            self._store_ctl()
-            for k in PER_CAM_KEYS:  # the main camera's settings (the variables may show another)
-                data[k] = self.cams[0]["cfg"][k]
-            data["camcfg"] = json.dumps({str(i): {k: self.cams[i]["cfg"][k] for k in PER_CAM_KEYS}
-                                         for i in range(1, 4)})
-            data["xcams"] = json.dumps([{"on": bool(r["on"].get()), "dev": r["dev"].get(),
-                                         "res": r["res"].get(), "fps": r["fps"].get()}
-                                        for r in self.xcam])
-            xm = []
-            for r in self.xmic:
-                try:
-                    g = int(r["gain"].get())
-                except (tk.TclError, ValueError):
-                    g = 100
-                try:
-                    dl = int(r["delay"].get())
-                except (tk.TclError, ValueError):
-                    dl = 0
-                xm.append({"on": bool(r["on"].get()), "src": r["src"].get(), "gain": g,
-                           "delay": dl})
-            data["xmics"] = json.dumps(xm)
-            # only this preset's part of the file changes (the file is read again: it may have
-            # been changed by preset actions meanwhile)
-            store = load_store()
-            store["presets"][self.preset] = data
-            store["current"] = self.preset
-            self.store = store
-            save_store(store)
-        except Exception:
-            pass
-
-    # ------------------------------------------------------------------ presets
-    def _show_preset_name(self):
-        self.lbl_preset.config(text="Current preset: " + shorten(self.preset, 90))
-
-    def _build_presets_tab(self, pt):
-        pt.columnconfigure(0, weight=1)
-        pt.rowconfigure(1, weight=1)
-        top = ttk.Frame(pt)
-        top.grid(row=0, column=0, sticky="ew", pady=(0, 8))
-        top.columnconfigure(0, weight=1)
-        ttk.Label(top, text="Presets keep a complete set of settings under a name.",
-                  foreground="gray").grid(row=0, column=0, sticky="w")
-        self.btn_newprof = ttk.Button(top, text="＋ Create new preset",
-                                      command=self._preset_new)
-        self.btn_newprof.grid(row=0, column=1, sticky="e")
-        box = ttk.Frame(pt)
-        box.grid(row=1, column=0, sticky="nsew")
-        box.columnconfigure(0, weight=1)
-        box.rowconfigure(0, weight=1)
-        st = ttk.Style(self)
-        st.configure("Prof.Treeview", rowheight=30, background=FIELD, fieldbackground=FIELD,
-                     foreground=TEXT, bordercolor=BORDER)
-        st.configure("Prof.Treeview.Heading", background=BG, foreground=TEXT)
-        st.map("Prof.Treeview", background=[("selected", "#dbe7fd")],
-               foreground=[("selected", TEXT)])
-        self.prof_tree = ttk.Treeview(box, style="Prof.Treeview", columns=("name", "menu"),
-                                      show="headings", selectmode="browse")
-        self.prof_tree.heading("name", text="Preset", anchor="w")
-        self.prof_tree.heading("menu", text="")
-        self.prof_tree.column("name", anchor="w", stretch=True, minwidth=160)
-        self.prof_tree.column("menu", anchor="center", width=56, stretch=False, minwidth=56)
-        self.prof_tree.tag_configure("current", font=self._bold_font)
-        sb = ttk.Scrollbar(box, orient="vertical", command=self.prof_tree.yview)
-        self.prof_tree.configure(yscrollcommand=sb.set)
-        self.prof_tree.grid(row=0, column=0, sticky="nsew")
-        sb.grid(row=0, column=1, sticky="ns")
-        self.prof_tree.bind("<Button-1>", self._prof_click)
-        self.prof_tree.bind("<Double-Button-1>", self._prof_double)
-        self.prof_tree.bind("<Return>", lambda e: self._preset_load())
-        self.prof_tree.bind("<F2>", lambda e: self._prof_rename_selected())
-        ttk.Label(pt, text="Double-click a preset to load it (the app restarts with it). "
-                           "Click ⋮ for Rename, Clone and Delete.",
-                  foreground="gray").grid(row=2, column=0, sticky="w", pady=(8, 0))
-        self.prof_menu = tk.Menu(self, tearoff=0)
-        self.prof_menu.add_command(label="Rename", command=self._prof_rename_selected)
-        self.prof_menu.add_command(label="Clone", command=self._preset_clone)
-        self.prof_menu.add_command(label="Delete", command=self._preset_delete)
-        self._prof_edit = None
-        self._prof_refresh()
-
-    def _prof_refresh(self, select=None):
-        self._prof_cancel_edit()
-        t = self.prof_tree
-        t.delete(*t.get_children())
-        self.store = load_store()
-        for name in sorted_presets(self.store):
-            cur = name == self.preset
-            t.insert("", "end", iid=name, values=((f"{name}   (in use)" if cur else name), "⋮"),
-                     tags=("current",) if cur else ())
-        pick = select if select in self.store["presets"] else self.preset
-        if t.exists(pick):
-            t.selection_set(pick)
-            t.see(pick)
-
-    def _prof_busy(self):
-        return bool(self.proc and self.proc.poll() is None)
-
-    def _prof_click(self, e):
-        t = self.prof_tree
-        row = t.identify_row(e.y)
-        if self._prof_edit:
-            self._prof_commit()
-        if not row or t.identify_region(e.x, e.y) != "cell":
-            return
-        t.selection_set(row)
-        if t.identify_column(e.x) == "#2":
-            self._prof_popup(row, e.x_root, e.y_root)
-            return "break"
-
-    def _prof_popup(self, name, x, y):
-        only = len(self.store["presets"]) < 2  # the last preset cannot be deleted
-        self.prof_menu.entryconfigure(
-            "Delete", state="disabled" if (only or name == self.preset) else "normal")
-        try:
-            self.prof_menu.tk_popup(x, y)
-        finally:
-            self.prof_menu.grab_release()
-
-    def _prof_double(self, e):
-        row = self.prof_tree.identify_row(e.y)
-        if row and self.prof_tree.identify_column(e.x) == "#1":
-            self.prof_tree.selection_set(row)
-            self._preset_load()
-            return "break"
-
-    def _prof_selected(self):
-        sel = self.prof_tree.selection()
-        return sel[0] if sel else None
-
-    # ---- create / clone
-    def _preset_new(self):
-        store = load_store()
-        name = unique_preset_name(store, "New preset")
-        store["presets"][name] = {}  # empty: every setting at its default
-        save_store(store)
-        self._prof_refresh(select=name)
-        self._prof_rename(name)  # let the user type the real name right away
-
-    def _preset_clone(self):
-        src = self._prof_selected()
-        if not src:
-            return
-        if src == self.preset:
-            self._save_config()  # the clone gets what is on screen now
-        store = load_store()
-        name = unique_preset_name(store, f"Clone of {src}")
-        store["presets"][name] = json.loads(json.dumps(store["presets"][src]))
-        save_store(store)
-        self._prof_refresh(select=name)
-
-    # ---- delete
-    def _preset_delete(self):
-        name = self._prof_selected()
-        if not name:
-            return
-        if len(load_store()["presets"]) < 2:
-            messagebox.showinfo("Delete preset", "The last preset cannot be deleted.")
-            return
-        if name == self.preset:
-            messagebox.showinfo("Delete preset", "This preset is in use. Load another preset "
-                                "first, then delete it.")
-            return
-        if not messagebox.askyesno("Delete preset",
-                                   f"Delete the preset \"{name}\" and all its settings?\n\n"
-                                   "This cannot be undone.", icon="warning", default="no"):
-            return
-        store = load_store()
-        store["presets"].pop(name, None)
-        save_store(store)
-        self._prof_refresh()
-
-    # ---- rename, in the list itself
-    def _prof_rename_selected(self):
-        name = self._prof_selected()
-        if name:
-            self._prof_rename(name)
-
-    def _prof_rename(self, name):
-        self._prof_cancel_edit()
-        t = self.prof_tree
-        t.see(name)
-        t.update_idletasks()
-        bb = t.bbox(name, "name")
-        if not bb:
-            return
-        x, y, w, h = bb
-        var = tk.StringVar(value=name)
-        ent = tk.Entry(t, textvariable=var, relief="solid", bd=1)
-        ent.place(x=x, y=y, width=w, height=h)
-        ent.focus_set()
-        ent.select_range(0, "end")
-        ent.icursor("end")
-        ent.bind("<Return>", lambda e: self._prof_commit())
-        ent.bind("<Escape>", lambda e: self._prof_cancel_edit())
-        ent.bind("<FocusOut>", lambda e: self.after(50, self._prof_commit))
-        self._prof_edit = {"old": name, "entry": ent, "var": var}
-
-    def _prof_cancel_edit(self):
-        ed = getattr(self, "_prof_edit", None)
-        if ed:
-            self._prof_edit = None
-            try:
-                ed["entry"].destroy()
-            except tk.TclError:
-                pass
-
-    def _prof_commit(self):
-        ed = self._prof_edit
-        if not ed:
-            return
-        old, new = ed["old"], ed["var"].get().strip()
-        self._prof_edit = None  # (the entry is closed before any dialog, so none loops)
-        try:
-            ed["entry"].destroy()
-        except tk.TclError:
-            pass
-        if new == old:
-            return
-        store = load_store()
-        clash = any(n.casefold() == new.casefold() and n != old for n in store["presets"])
-        if not new or len(new) > PRESET_NAME_MAX or clash:
-            messagebox.showwarning(
-                "Rename preset",
-                "The name cannot be empty." if not new else
-                f"That name is too long ({PRESET_NAME_MAX} characters at most)." if len(new) > PRESET_NAME_MAX else
-                f"A preset named \"{new}\" already exists.")
-            self._prof_refresh(select=old)
-            self._prof_rename(old)
-            return
-        if old == self.preset:
-            self._save_config()  # what is on screen goes under the new name
-            store = load_store()
-        store["presets"][new] = store["presets"].pop(old)
-        if store["current"] == old:
-            store["current"] = new
-        save_store(store)
-        if old == self.preset:
-            self.preset = new
-            self._show_preset_name()
-        self._prof_refresh(select=new)
-
-    # ---- load: the app restarts with the chosen preset
-    def _preset_load(self):
-        name = self._prof_selected()
-        if not name:
-            return
-        if name == self.preset:
-            return
-        if self._prof_busy() or self.test_proc and self.test_proc.poll() is None:
-            messagebox.showinfo("Load preset", "Stop the recording or test first, then load "
-                                "the preset.")
-            return
-        self._save_config()  # the preset being left keeps its latest settings
-        store = load_store()
-        if name not in store["presets"]:
-            self._prof_refresh()
-            return
-        store["current"] = name
-        save_store(store)
-        self._restart()
-
-    def _restart(self):
-        """Close everything, then start the program again (it opens the preset now marked current)."""
-        self._stop_preview()
-        if self.test_proc and self.test_proc.poll() is None:
-            self.test_proc.kill()
-        self._release(self.test_proc)
-        self._release(self.proc)
-        self._tray_stop()
-        self.destroy()
-        args = [sys.executable] + sys.argv
-        try:
-            os.execv(sys.executable, args)
-        except OSError:
-            subprocess.Popen(args)
-            os._exit(0)
-
     # ------------------------------------------- cameras and microphones
-    def _scan_devices(self):
-        HIDDEN_CAMS.clear()
-        try:
-            if getattr(self, "v", None) and self.v["vcam_on"].get() and self._vcam_node():
-                HIDDEN_CAMS.add(self._vcam_node())
-        except (tk.TclError, KeyError, AttributeError):
-            pass
-        cams = list_cameras()
-        screens = list_screens(self.session, (self.winfo_screenwidth(), self.winfo_screenheight()))
-        self.cam_map = dict(sorted_devices(cams + screens)) or {"/dev/video0": "/dev/video0"}
-        self.mic_map = dict(sorted_devices(list_microphones()))
-        self.cam_labels = list(self.cam_map)
-        self.mic_labels = list(self.mic_map)
 
     def cam_path(self):
         label = self.v["device"].get()
@@ -5740,73 +3028,6 @@ class App(tk.Tk):
     def mic_source(self):
         label = self.v["asource"].get()
         return self.mic_map.get(label, label)
-
-    def _add_network_input(self, url=None, label=None):
-        """Remember a network camera (rtsp://, http://, srt://…) or a video file as a camera."""
-        from tkinter import simpledialog
-        if url is None:
-            url = simpledialog.askstring("Add a camera", "Address (rtsp://user:pass@host/stream, http://…, "
-                                         "srt://… or the path of a video file):", parent=self)
-        url = (url or "").strip()
-        if not url:
-            return
-        label = label or "Network: " + re.sub(r"//[^@/]*@", "//", url)[:48]
-        items = [x for x in load_custom_inputs() if x["url"] != url] + [{"label": label, "url": url}]
-        save_custom_inputs(items)
-        self._rescan()
-
-    def _rescan(self):
-        """Look for cameras and microphones again (after plugging something in)."""
-        cam = self.v["device"].get()
-        self._scan_devices()
-        self.cb_device["values"] = self.cam_labels
-        self.v["device"].set(match_label(cam, self.cam_map, self.cam_labels[0]))
-        self._log("Cameras: " + ", ".join(self.cam_labels))
-        self._modes_cache.clear()
-        self._caps_cache.clear()
-        names = self._camera_labels()
-        for row, cb in zip(self.xcam, self.xcam_cb):
-            cb["values"] = names
-            if row["dev"].get() not in names:
-                row["dev"].set(names[0] if names else "")
-        self._refresh_mics(log=True)
-        self._on_camera_change()
-
-    def _on_gain(self, key, label, value):
-        """Volume slider moved: snap to steps of 5 %, store, and show it."""
-        pct = int(round(float(value) / 5.0) * 5)
-        if self.v[key].get() != pct:
-            self.v[key].set(pct)
-        label.config(text=f"{pct}%")
-
-    def _refresh_mics(self, log=False):
-        """Re-read the microphone list. Also runs every time the dropdown is opened, so a
-        headset that was connected after the app started shows up without a rescan."""
-        sel = self.v["asource"].get()
-        self.mic_map = dict(sorted_devices(list_microphones()))
-        self.mic_labels = list(self.mic_map)
-        self.ent_asrc["values"] = self.mic_labels
-        new = match_label(sel, self.mic_map, DEFAULT_MIC)
-        if new != sel:
-            self.v["asource"].set(new)
-        for row, cb in zip(self.xmic, self.xmic_cb):
-            cb["values"] = self.mic_labels
-            cur = row["src"].get()
-            fixed = match_label(cur, self.mic_map, DEFAULT_MIC)
-            if fixed != cur:
-                row["src"].set(fixed)
-        if log:
-            names = [m for m in self.mic_labels if m != DEFAULT_MIC]
-            self._log("Microphones: " + (", ".join(names) if names else "none found besides the default"))
-
-    def _on_camera_change(self):
-        self._auto_box()
-        self._resolve_duplicates()
-        self._detect_modes()
-        if self.ctl == 0:
-            self._detect_zoom()
-        self._refresh_ctl_list()
-        self._restart_preview()
 
     # ------------------------------------------------------------------ zoom
     # Every camera has its own zoom, pan, flip, focus and image settings. The variables in self.v
@@ -5830,7 +3051,7 @@ class App(tk.Tk):
         for k in PER_CAM_KEYS:
             try:
                 out[k] = self.v[k].get()
-            except tk.TclError:
+            except ValueError:
                 out[k] = DEFAULTS[k]
         return out
 
@@ -5844,12 +3065,6 @@ class App(tk.Tk):
         if key not in self._caps_cache:
             self._caps_cache[key] = detect_caps(key[0], screen)
         return self._caps_cache[key]
-
-    def _store_ctl(self):
-        """Keep the live values of the selected camera in self.cams."""
-        c = self._cfg(self.ctl)
-        c["zoom_mode"] = self._zoom_pref
-        self.cams[self.ctl]["cfg"] = c
 
     def _cam_hw(self, i):
         if self._kind_of(i) != "camera":
@@ -5902,12 +3117,6 @@ class App(tk.Tk):
     def digital_zoom(self):
         return self._cam_dzoom(self.ctl)
 
-    def digital_pan(self):
-        return self._cam_dpan(self.ctl)
-
-    def _crop_filter(self):
-        return self._cam_crop(self.ctl)
-
     def _hw_mode(self):
         return self._cam_hw(self.ctl)
 
@@ -5916,7 +3125,7 @@ class App(tk.Tk):
     def _flip_on(self, key):
         try:
             return bool(self.v[key].get())
-        except tk.TclError:
+        except ValueError:
             return False
 
     def _flip_filter(self):
@@ -5928,48 +3137,6 @@ class App(tk.Tk):
     # ---- choosing the camera whose controls are shown
     def _ctl_ids(self):
         return [0] + [r + 1 for r in self.extra_cam_indices()]
-
-    def _ctl_label(self, i):
-        name = self.v["device"].get() if i == 0 else self.xcam[i - 1]["dev"].get()
-        return f"Camera {i + 1} – {name}"
-
-    def _refresh_ctl_list(self):
-        ids = self._ctl_ids()
-        self.cb_ctl["values"] = [self._ctl_label(i) for i in ids]
-        if self.ctl not in ids:
-            self._select_ctl(0)
-        self.ctl_var.set(self._ctl_label(self.ctl))
-        self._fx_refresh_cams()
-        self.cb_ctl.state(["!disabled", "readonly"] if len(ids) > 1 else ["disabled"])
-
-    def _on_ctl_pick(self):
-        text = self.ctl_var.get()
-        for i in self._ctl_ids():
-            if self._ctl_label(i) == text:
-                self._select_ctl(i)
-                return
-
-    def _select_ctl(self, i):
-        if i == self.ctl:
-            return
-        self._store_ctl()
-        self.ctl = i
-        cfg = self.cams[i]["cfg"]
-        for k in PER_CAM_KEYS:
-            if k != "zoom_mode":
-                self.v[k].set(cfg[k])
-        self._zoom_pref = cfg["zoom_mode"]
-        self._detect_zoom()
-        self.ctl_var.set(self._ctl_label(i))
-        if self.v["layout"].get() in SPLIT_LAYOUTS and self.extra_cams():
-            self._restart_preview()  # the preview follows the selected camera
-
-    def _cam_device_changed(self, i):
-        """The device of an additional camera was changed."""
-        if self.ctl == i + 1:
-            self._detect_zoom()
-        self._fill_cam_modes(i)
-        self._refresh_ctl_list()
 
     def _apply_flip(self):
         """Tell the camera to flip, for the directions it can do itself (both on and off, so
@@ -5983,7 +3150,7 @@ class App(tk.Tk):
         try:
             d = json.loads(self.v["image"].get() or "{}")
             return d if isinstance(d, dict) else {}
-        except (ValueError, tk.TclError):
+        except ValueError:
             return {}
 
     def _img_store(self, name, val):
@@ -6003,13 +3170,6 @@ class App(tk.Tk):
                 continue  # automatic white balance is on: the temperature is not used
             ctrls.append((name, val))
         return ctrls
-
-    def _apply_image(self):
-        """Send the image settings the user has changed (nothing else is touched)."""
-        saved = self._img_saved()
-        ctrls = self._image_ctrls(saved) if saved else []
-        if ctrls:
-            self._send_hw(ctrls)
 
     def _apply_cam_hw(self, i):
         """Send all camera-side settings (zoom, pan/tilt, flip, focus, image) of camera i."""
@@ -6055,152 +3215,12 @@ class App(tk.Tk):
         if ctrls:
             self._send_hw_to(dev, ctrls)
 
-    def _close_image_dialog(self):
-        w, self.img_win = self.img_win, None
-        if w is not None:
-            try:
-                w.destroy()
-            except tk.TclError:
-                pass
-
-    def open_image_dialog(self):
-        if self.img_win is not None:
-            self.img_win.lift()
-            return
-        dev = self._path_of(self.ctl)
-        ctrls = list_ctrls(dev)  # fresh: gives the camera's current values
-        saved = self._img_saved()
-        win = tk.Toplevel(self)
-        win.title("Image adjustments")
-        win.transient(self)
-        win.resizable(False, False)
-        win.protocol("WM_DELETE_WINDOW", self._close_image_dialog)
-        self.img_win = win
-        fr = ttk.Frame(win, padding=14)
-        fr.pack(fill="both", expand=True)
-        fr.columnconfigure(1, weight=1)
-        rows = {}     # name -> (scale, value label, info)
-        after_ids = {}
-        busy = [False]
-
-        def current(name):
-            c = ctrls[name]
-            return saved.get(name, c["value"])
-
-        def send(name, val):
-            self._img_store(name, val)
-            saved[name] = int(val)
-            self._send_hw([(name, int(val))])
-
-        def make_slider(r, name, label):
-            ttk.Label(fr, text=label).grid(row=r, column=0, sticky="w", pady=4)
-            sc = ttk.Scale(fr, from_=0, to=1, orient="horizontal", length=260)
-            sc.grid(row=r, column=1, sticky="ew", padx=10, pady=4)
-            lv = ttk.Label(fr, text="n/a", width=7, anchor="e")
-            lv.grid(row=r, column=2, pady=4)
-            c = ctrls.get(name)
-            if not c or c["type"] != "int":
-                sc.state(["disabled"])
-                rows[name] = (sc, lv, None)
-                return
-            sc.config(from_=c["min"], to=c["max"])
-            busy[0] = True
-            sc.set(current(name))
-            busy[0] = False
-            lv.config(text=str(int(current(name))))
-
-            def changed(val, name=name, c=c, lv=lv):
-                if busy[0]:
-                    return
-                raw = int(round(float(val) / c["step"])) * c["step"]
-                raw = max(c["min"], min(c["max"], raw))
-                lv.config(text=str(raw))
-                if raw == saved.get(name, c["value"]) and name not in saved:
-                    return
-                if name in after_ids:
-                    win.after_cancel(after_ids[name])
-                after_ids[name] = win.after(80, lambda: send(name, raw))
-            sc.config(command=changed)
-            rows[name] = (sc, lv, c)
-
-        r = 0
-        for name, label in IMAGE_CTRLS:
-            make_slider(r, name, label)
-            r += 1
-        # white balance: automatic switch + temperature
-        wb_auto = next((n for n in WB_AUTO_NAMES if n in ctrls), None)
-        auto_var = tk.BooleanVar(value=bool(current(wb_auto)) if wb_auto else False)
-        chk = ttk.Checkbutton(fr, text="Automatic white balance", variable=auto_var)
-        chk.grid(row=r, column=0, columnspan=3, sticky="w", pady=(10, 0))
-        r += 1
-        make_slider(r, WB_TEMP, "White balance")
-        r += 1
-
-        def sync_wb():
-            sc, lv, c = rows[WB_TEMP]
-            on = c is not None and not (wb_auto and auto_var.get())
-            sc.state(["!disabled"] if on else ["disabled"])
-
-        def on_auto():
-            if wb_auto:
-                self._img_store(wb_auto, int(auto_var.get()))
-                saved[wb_auto] = int(auto_var.get())
-                if auto_var.get():
-                    self._send_hw([(wb_auto, 1)])
-                else:
-                    t = [(wb_auto, 0)]
-                    if WB_TEMP in ctrls:
-                        v = int(rows[WB_TEMP][0].get())
-                        self._img_store(WB_TEMP, v)
-                        saved[WB_TEMP] = v
-                        t.append((WB_TEMP, v))
-                    self._send_hw(t)
-            sync_wb()
-        chk.config(command=on_auto)
-        if not wb_auto:
-            chk.state(["disabled"])
-        sync_wb()
-
-        have = [n for n, *_ in IMAGE_CTRLS if n in ctrls] + ([WB_TEMP] if WB_TEMP in ctrls else []) + ([wb_auto] if wb_auto else [])
-        note = ttk.Label(fr, foreground="#b45309" if not have else "gray", wraplength=380, justify="left",
-                         text=("This camera does not offer any image controls, so they are disabled."
-                               if not have else
-                               "Greyed-out controls are not offered by this camera. Changes apply live, "
-                               "also while recording, and are remembered."))
-        note.grid(row=r, column=0, columnspan=3, sticky="w", pady=(10, 0))
-        r += 1
-
-        def reset_all():
-            busy[0] = True
-            out = []
-            for name, (sc, lv, c) in rows.items():
-                if c:
-                    sc.set(c["default"])
-                    lv.config(text=str(c["default"]))
-                    out.append((name, c["default"]))
-            if wb_auto:
-                auto_var.set(bool(ctrls[wb_auto]["default"]))
-                out.insert(0, (wb_auto, ctrls[wb_auto]["default"]))
-            busy[0] = False
-            saved.clear()
-            self.v["image"].set("{}")
-            sync_wb()
-            if out:
-                self._send_hw(out)
-        bf = ttk.Frame(fr)
-        bf.grid(row=r, column=0, columnspan=3, sticky="e", pady=(12, 0))
-        ttk.Button(bf, text="Reset all", command=reset_all).pack(side="left", padx=(0, 8))
-        ttk.Button(bf, text="Close", command=self._close_image_dialog).pack(side="left")
-        if not have:
-            for w in (chk,):
-                w.state(["disabled"])
-
     _focus_busy = False
 
     def _af_on(self):
         try:
             return bool(self.v["autofocus"].get())
-        except tk.TclError:
+        except ValueError:
             return True
 
     def _apply_focus(self):
@@ -6212,7 +3232,7 @@ class App(tk.Tk):
         if self.hw_focus and not (self.hw_af and self._af_on()):
             try:
                 ctrls.append(("focus_absolute", int(self.v["focus"].get())))
-            except (tk.TclError, ValueError):
+            except ValueError:
                 pass
         if ctrls:
             self._send_hw(ctrls)
@@ -6220,19 +3240,6 @@ class App(tk.Tk):
     def _on_autofocus(self):
         self._apply_focus()
         self._refresh_zoom_state()
-
-    def _on_focus(self, value):
-        if self._focus_busy or not self.hw_focus:
-            return
-        step = self.hw_focus[2]
-        raw = max(self.hw_focus[0], min(self.hw_focus[1], int(round(float(value) / step)) * step))
-        if raw == self.v["focus"].get():
-            return
-        self.v["focus"].set(raw)
-        self.lbl_focus.config(text=str(raw))
-        if self._focus_after:
-            self.after_cancel(self._focus_after)
-        self._focus_after = self.after(80, self._apply_focus)
 
     def _on_flip(self):
         self._apply_flip()
@@ -6242,34 +3249,6 @@ class App(tk.Tk):
 
     HW_PAN_VAR = {"pan_x": "hw_pan", "pan_y": "hw_tilt"}
     HW_PAN_CTRL = {"pan_x": "pan_absolute", "pan_y": "tilt_absolute"}
-
-    def _on_pan(self, key, value):
-        if self._zoom_busy:
-            return
-        if self._hw_mode():
-            rng = self.hw_pan.get(key)
-            if not rng:
-                return
-            step = rng[2]
-            raw = int(round(float(value) / step)) * step
-            raw = max(rng[0], min(rng[1], raw))
-            var = self.v[self.HW_PAN_VAR[key]]
-            if raw == var.get():
-                return
-            var.set(raw)
-            self._show_pan_labels()
-            if self._hw_after:
-                self.after_cancel(self._hw_after)
-            self._hw_after = self.after(80, self._apply_hw_zoom)
-            return
-        x = round(float(value), 2)
-        if abs(x) < 0.04:
-            x = 0.0  # snap to the centre
-        if x == round(float(self.v[key].get()), 2):
-            return
-        self.v[key].set(x)
-        self._show_pan_labels()
-        self._schedule_preview_restart()
 
     def _show_pan_labels(self):
         for key, _lb, _sc, lv in self.pan_widgets:
@@ -6298,7 +3277,7 @@ class App(tk.Tk):
             lo, hi, _st, dflt = self.hw_focus
             try:
                 cur = int(self.v["focus"].get())
-            except (tk.TclError, ValueError):
+            except ValueError:
                 cur = lo - 1
             self.v["focus"].set(cur if lo <= cur <= hi else dflt)
             self._focus_busy = True
@@ -6311,7 +3290,7 @@ class App(tk.Tk):
             var = self.v[self.HW_PAN_VAR[k]]
             try:
                 cur = int(var.get())
-            except (tk.TclError, ValueError):
+            except ValueError:
                 cur = 0
             if rng:
                 var.set(cur if rng[0] <= cur <= rng[1] else rng[3])
@@ -6323,7 +3302,7 @@ class App(tk.Tk):
             lo, hi, _step, dflt = self.hw_zoom
             try:
                 cur = int(self.v["zoom_hw"].get())
-            except (tk.TclError, ValueError):
+            except ValueError:
                 cur = lo - 1
             if not lo <= cur <= hi:
                 self.v["zoom_hw"].set(dflt)
@@ -6394,7 +3373,7 @@ class App(tk.Tk):
         try:
             label = self.v["res"].get() if i == 0 else self.xcam[i - 1]["res"].get()
             wh = res_wh(label)
-        except (tk.TclError, IndexError, KeyError):
+        except (IndexError, KeyError):
             return False
         return bool(wh) and (wh[0] > 1920 or wh[1] > 1080)
 
@@ -6464,38 +3443,12 @@ class App(tk.Tk):
         else:
             self.btn_image.state(["!disabled"])
         shared = self.ctl == 0 and self.src_kind() == "wayland"  # the only case with a chooser
-        if shared:
-            self.row_reselect.grid()
-        else:
-            self.row_reselect.grid_remove()
         can_pick = shared and not (recording or testing or self._feed_job)
         self.btn_reselect.state(["!disabled"] if can_pick else ["disabled"])
         if self._kind_of(self.ctl) != "camera":
             self._screen_controls_off(recording or testing)
         self._refresh_state()  # runs at the same moments (start/stop/test), so the audio
                                # controls lock and unlock together with the zoom
-
-    def _on_zoom(self, value):
-        if self._zoom_busy:
-            return
-        x = float(value)
-        if self._hw_mode():
-            raw = int(round(x))
-            if raw == self.v["zoom_hw"].get():
-                return
-            self.v["zoom_hw"].set(raw)
-            self._show_zoom_label()
-            if self._hw_after:
-                self.after_cancel(self._hw_after)
-            self._hw_after = self.after(80, self._apply_hw_zoom)
-        else:
-            z = round(x, 1)
-            if z == round(float(self.v["zoom_digital"].get()), 1):
-                return
-            self.v["zoom_digital"].set(z)
-            self._show_zoom_label()
-            self._refresh_zoom_state()
-            self._schedule_preview_restart()
 
     def _on_zoom_mode(self):
         new = self.v["zoom_mode"].get()
@@ -6550,7 +3503,7 @@ class App(tk.Tk):
             return
         try:
             val = int(self.v["zoom_hw"].get())
-        except (tk.TclError, ValueError):
+        except ValueError:
             return
         ctrls = [("zoom_absolute", val)]
         if val > self.hw_zoom[0]:  # pan and tilt do nothing at the widest view
@@ -6558,12 +3511,9 @@ class App(tk.Tk):
                 if rng:
                     try:
                         ctrls.append((self.HW_PAN_CTRL[k], int(self.v[self.HW_PAN_VAR[k]].get())))
-                    except (tk.TclError, ValueError):
+                    except ValueError:
                         pass
         self._send_hw(ctrls)
-
-    def _send_hw_zoom(self, val):
-        self._send_hw([("zoom_absolute", val)])
 
     def _send_hw(self, ctrls):
         """Send controls to the camera selected under 'Controls for'."""
@@ -6639,7 +3589,7 @@ class App(tk.Tk):
         lo, hi, _step, _dflt = self.hw_zoom
         try:
             cur = int(self.v["zoom_hw"].get())
-        except (tk.TclError, ValueError):
+        except ValueError:
             cur = lo
         target = cur if cur - lo >= (hi - lo) * 0.25 else lo + (hi - lo) // 2
         dev, res, fps = self._path_of(self.ctl), self.v["res"].get(), self.v["fps"].get()
@@ -6693,41 +3643,6 @@ class App(tk.Tk):
         job.update(level=level, msg=msg, done=True)
 
     # ----------------------------------------------- live preview and test
-    def _pv_label(self):
-        """The label the picture goes to: the one in the detached window, if there is one."""
-        return self._pv_label_d if self._pv_win else self.preview_label
-
-    def _show_placeholder(self, text):
-        self._photo = None
-        self._pv_label().config(image="", text=text)
-        for i, info in self.cam_win.items():
-            self._cam_photos.pop(i, None)
-            info["label"].config(image="", text=text)
-
-    def _set_result(self, level, text):
-        self.lbl_result.config(text=text,
-                               foreground=STATUS_COLORS[bool(self.log_colors[3])][level])
-
-    def _tick_preview(self):
-        r = self.frame_reader
-        if r:
-            frame = r.take()
-            if frame is not None:
-                try:
-                    photo = tk.PhotoImage(
-                        data=b"P6 %d %d 255\n" % (r.w, r.h) + frame, format="PPM")
-                    bw, bh = self._box_size
-                    z, sub = rational_scale(min(bw / r.w, bh / r.h))
-                    if z != 1:
-                        photo = photo.zoom(z)
-                    if sub != 1:
-                        photo = photo.subsample(sub)
-                    self._photo = photo
-                    self._pv_label().config(image=self._photo, text="")
-                except tk.TclError:
-                    pass
-        self._tick_cam_windows()
-        self.after(70, self._tick_preview)
 
     def _collect_stderr(self, proc, sink):
         """Collect ffmpeg's stderr lines into `sink` (last 400) in a background thread."""
@@ -6808,7 +3723,7 @@ class App(tk.Tk):
                 feed["crop"] = crop
                 feed["w"], feed["h"] = fw - crop[0] - crop[2], fh - crop[1] - crop[3]
             elif not feed["w"] or not feed["h"]:  # unknown: use the desktop size
-                feed["w"], feed["h"] = self.winfo_screenwidth(), self.winfo_screenheight()
+                feed["w"], feed["h"] = self.screen_pixels()
             feed["w"] -= feed["w"] % 2
             feed["h"] -= feed["h"] % 2
             job["feed"] = feed
@@ -7153,7 +4068,7 @@ class App(tk.Tk):
         for k, var in self.v.items():
             try:
                 v[k] = var.get()
-            except tk.TclError:  # a spinbox left empty or non-numeric
+            except ValueError:  # a spinbox left empty or non-numeric
                 v[k] = DEFAULTS[k]
         if self._solo is not None:  # one camera on its own: no joining, no background, no stream
             v["layout"] = LAYOUT_SIDE
@@ -7291,11 +4206,11 @@ class App(tk.Tk):
         background layout."""
         try:
             mg = max(0, min(20, int(self.v["bg_margin"].get())))
-        except (tk.TclError, ValueError):
+        except ValueError:
             mg = 4
         try:
             gp = max(0, min(10, int(self.v["bg_gap"].get())))
-        except (tk.TclError, ValueError):
+        except ValueError:
             gp = 1
         return (self.v["bg_arr"].get(), mg, gp, idx)
 
@@ -7304,7 +4219,7 @@ class App(tk.Tk):
         try:
             w, h = (int(x) for x in self.v["bg_size"].get().split("x"))
             return w, h
-        except (ValueError, tk.TclError):
+        except ValueError:
             return 1920, 1080
 
     def _res_label(self):
@@ -7314,19 +4229,6 @@ class App(tk.Tk):
         if self.src_kind() != "camera":
             return "%dx%d" % self.screen_out()
         return self.v["res"].get()
-
-    def _bg_image_changed(self):
-        """A new background picture: use the next larger listed size for the video."""
-        path = self._bg_file()
-        if not path:
-            return
-        wh = image_size(path)
-        if not wh:
-            return
-        size = pick_bg_size(*wh)
-        if self.v["bg_size"].get() != size:
-            self.v["bg_size"].set(size)
-        self._log(f"Background image {wh[0]}x{wh[1]}: video size set to {size}.")
 
     def _bg_file(self):
         """Path of the background picture, or None (black background)."""
@@ -8165,7 +5067,7 @@ class App(tk.Tk):
         self.lift()
         try:
             self.focus_force()
-        except tk.TclError:
+        except ValueError:
             pass
 
     def _tray_stop(self):
@@ -8315,7 +5217,7 @@ class App(tk.Tk):
             self.btn_stop.config(state="disabled")
             try:
                 delay = max(0, min(60, int(self.v["stop_delay"].get())))
-            except (tk.TclError, ValueError):
+            except ValueError:
                 delay = DEFAULTS["stop_delay"]
             extra, self._stop_target = self.plan_stop(delay)
             self._stop_extra = int(math.ceil(extra))
@@ -8375,19 +5277,6 @@ class App(tk.Tk):
                 pass
         subprocess.Popen(["xdg-open", os.path.dirname(self.last_saved)], env=host_env(),
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-    def _open_menu(self):
-        b = self.btn_open_more
-        try:
-            self.open_menu.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
-        finally:
-            self.open_menu.grab_release()
-
-    def _set_open_enabled(self, on):
-        state = "normal" if on else "disabled"
-        self.btn_open.config(state=state)
-        self.btn_open_more.config(state=state)
-
 
     def _force_kill(self):
         if self.proc and self.proc.poll() is None:
@@ -8639,25 +5528,8 @@ class App(tk.Tk):
         ok, msg = fix_sync(job["path"], job["delta"])
         job.update(ok=ok, msg=msg, done=True)
 
-    def _on_close(self):
-        if self.proc and self.proc.poll() is None:
-            if not messagebox.askyesno("Recording in progress",
-                                       "Stop the recording and quit?"):
-                return
-            self.proc.send_signal(signal.SIGINT)
-            try:
-                self.proc.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                self.proc.terminate()
-        self._stop_preview()
-        if self.test_proc and self.test_proc.poll() is None:
-            self.test_proc.kill()
-        self._release(self.test_proc)
-        self._release(self.proc)
-        self._tray_stop()
-        self._save_config()
-        self.destroy()
-
 
 if __name__ == "__main__":
-    App().mainloop()
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "qt"))
+    import ffrec_qt
+    sys.exit(ffrec_qt.main())

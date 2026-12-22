@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ffrec in Qt: all the tabs and the Start/Stop bar, built at run time from the .ui files in ui/.
+"""The window of ffrec: the tabs and the Start/Stop bar, built at run time from the .ui files in ui/.
 
 The window is made by reading the .ui file that Qt Designer saves, so the layout can be changed in
 Designer without touching this code. A few naming rules connect the file to ffrec:
@@ -18,8 +18,8 @@ Designer without touching this code. A few naming rules connect the file to ffre
   txt_log         the log (a QPlainTextEdit; Log tab, required).
 
 Tabs: ui/preview_tab.ui, video_tab.ui, audio_tab.ui, effects_tab.ui, output_tab.ui, log_tab.ui and
-presets_tab.ui; the bar under them: ui/controls_bar.ui; the dialog: ui/image_dialog.ui.
-Recording, preview, tests and tools are the Tk program's own code, run through host.py.
+presets_tab.ui; the bar at the bottom: ui/controls_bar.ui; the dialog: ui/image_dialog.ui.
+Recording, preview, tests and tools are in ../ffrec.py and run through host.py.
 
 The logic is the real ffrec.py (file names, output plan, muxer checks, presets): this file only
 draws and connects. When the .ui file is saved in Designer the window rebuilds itself and keeps the
@@ -28,6 +28,7 @@ values you have typed.
 import argparse
 import json
 import subprocess
+import traceback
 import sys
 
 from qtbase import *            # noqa: F401,F403  (the helpers and Qt classes, also used by the tests)
@@ -37,6 +38,7 @@ from pages_fx import EffectsPage, EffectStackWidget
 from host import Host, normalise
 from navbar import MARGIN, MenuButton, NavBar
 from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import QStyledItemDelegate
 import style
 
 
@@ -82,9 +84,9 @@ class OutputPage(SettingsPage):
     # ---- what the labels and the enabled state show
     def plan(self, v):
         class Plan:   # ffrec's _out_plan() only needs these two helpers of the window class
-            _stream_target = staticmethod(self.core.App._stream_target)
-            _stream_mux = staticmethod(self.core.App._stream_mux)
-            _out_plan = self.core.App._out_plan
+            _stream_target = staticmethod(self.core.Recorder._stream_target)
+            _stream_mux = staticmethod(self.core.Recorder._stream_mux)
+            _out_plan = self.core.Recorder._out_plan
         return Plan()._out_plan(v, False, False, make=False)
 
     def refresh(self):
@@ -275,11 +277,22 @@ class LogPage(UiPage):
 
 
 # ---------------------------------------------------------------- the Presets tab
+class NameDelegate(QStyledItemDelegate):
+    """Rows as tall as a text field; the field to rename a preset fills its row."""
+
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+        return QSize(size.width(), max(size.height(), control_height()))
+
+    def updateEditorGeometry(self, editor, option, index):
+        editor.setGeometry(option.rect)
+
+
 class PresetsPage(UiPage):
-    """The Presets tab: the list of presets with New, Load, Rename, Clone and Delete. The rules are
-    those of the Tk window (names are unique without regard to case, at most PRESET_NAME_MAX
-    characters, the last preset and the one in use cannot be deleted). `host` is the window: it
-    knows the preset in use and is asked to save what is on screen and to switch presets."""
+    """The Presets tab: the list of presets with New, Load, Rename, Clone and Delete. Names are
+    unique without regard to case and have at most PRESET_NAME_MAX characters; the last preset and
+    the one in use cannot be deleted. `host` is the window: it knows the preset in use and is asked
+    to save what is on screen and to switch presets."""
 
     def __init__(self, core, host, ui_path=PRESETS_UI, parent=None):
         super().__init__(core, ui_path, parent)
@@ -290,6 +303,7 @@ class PresetsPage(UiPage):
         self.bind_actions()
         if self.lst is not None:
             lst = self.lst
+            lst.setItemDelegate(NameDelegate(lst))
             lst.setEditTriggers(QAbstractItemView.NoEditTriggers)   # renaming is started by us
             lst.setSelectionMode(QAbstractItemView.SingleSelection)
             lst.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -464,7 +478,7 @@ class PresetsPage(UiPage):
             self.host.preset_renamed(new)
         self.refresh(select=new)
 
-    # ---- load: the other tabs switch to the chosen preset (the Tk program restarts instead)
+    # ---- load: the other tabs switch to the chosen preset
     def on_load(self):
         name = self.selected()
         if name and name != self.host.preset:
@@ -680,6 +694,13 @@ class Window(QMainWindow):
         if self.pages.get("log"):
             self.pages["log"].append(line)
 
+    def internal_error(self, kind, value, trace):
+        """An error nobody caught: it goes to the log, where the person can copy it from."""
+        text = "".join(traceback.format_exception(kind, value, trace))
+        sys.stderr.write(text)
+        if not issubclass(kind, KeyboardInterrupt):
+            self.log("Internal error (please report):\n" + text)
+
     def clear_log(self):
         self.log_lines.clear()
         if self.pages.get("log"):
@@ -702,7 +723,7 @@ class Window(QMainWindow):
             pg.refresh()
         self.apply_busy()
 
-    # what cannot be changed while ffmpeg runs (the same as the Tk program locks)
+    # what cannot be changed while ffmpeg runs
     LOCKED = {"video": None,                     # the whole tab
               "audio": ("mic_gain", "mic_delay", "audio", "monitor", "mon_gain", "audio_delay", "auto_sync",
                         "asource", "abitrate", "acodec", "mic2", "mic3", "mic4"),
@@ -918,6 +939,7 @@ def main(argv=None):
     if icon.is_file():
         app.setWindowIcon(QIcon(str(icon)))
     win = Window(core, args.ui_dir, args.preset, watch=not args.no_watch, dev=args.dev)
+    sys.excepthook = win.internal_error
     win.show_tab(int(args.tab) if args.tab.isdigit() else args.tab)
     win.show()
     if args.screenshot:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build ffrec.qt.v1.NN.P.py: ONE file with the ffrec core, the Qt window and the .ui files inside.
+"""Build ffrec.v1.NN.P.py: ONE file with the ffrec core, the Qt window and the .ui files inside.
 Usage: python3 tools/build_qt_single.py [version] [out_dir]     (the version is APP_VERSION of ffrec.py if not given)"""
 import base64, hashlib, io, re, sys, zipfile
 from pathlib import Path
@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 num = (sys.argv[1] if len(sys.argv) > 1 else
        re.search(r'^APP_VERSION = "(.*?)"', (ROOT / "ffrec.py").read_text(), re.M)[1]).lstrip("v")
-out = Path(sys.argv[2] if len(sys.argv) > 2 else ROOT) / f"ffrec.qt.v{num}.py"
+out = Path(sys.argv[2] if len(sys.argv) > 2 else ROOT) / f"ffrec.v{num}.py"
 
 buf = io.BytesIO()
 with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
@@ -22,10 +22,10 @@ b64 = base64.b64encode(blob).decode()
 lines = "\n".join(b64[i:i + 100] for i in range(0, len(b64), 100))
 
 STUB = '''#!/usr/bin/env python3
-"""ffrec Qt (v@NUM@): the ffrec recorder with the Qt window, in ONE file.
+"""ffrec v@NUM@, the whole program in ONE file.
 
 Needs:  python3, ffmpeg, PySide6   (pip install PySide6-Essentials)
-Run:    python3 ffrec.qt.v@NUM@.py
+Run:    python3 ffrec.v@NUM@.py
 
 The window layout lives in .ui files (open them in Qt Designer). They are copied once to
     ~/.config/ffrec-qt/ui
@@ -33,7 +33,6 @@ and the program reloads them when you save them, so edit those. Options:
     --reset-ui     put the original .ui files back (your edited ones are saved as *.bak)
     --extract DIR  unpack the whole source tree (ffrec.py, qt/*.py, qt/ui/*.ui) to DIR
     --help         the other options (--presets FILE, --preset NAME, --tab NAME, ...)
-The presets are shared with the Tk program.
 """
 import base64, io, os, shutil, sys, zipfile
 from pathlib import Path

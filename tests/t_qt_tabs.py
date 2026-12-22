@@ -1,4 +1,4 @@
-"""Checks of the Video, Preview and Effects tabs and the Start/Stop bar of the Qt proof of concept
+"""Checks of the Video, Preview and Effects tabs and the Start/Stop bar of the window
 (offscreen; the cameras, the screens and the sound are replaced by fakes)."""
 import json
 import os

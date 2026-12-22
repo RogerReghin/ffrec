@@ -809,9 +809,9 @@
           <item row="1" column="2">
            <widget class="QDoubleSpinBox" name="cfg_round1">
             <property name="decimals"><number>2</number></property>
-            <property name="minimum"><number>0.01</number></property>
-            <property name="maximum"><number>50.0</number></property>
-            <property name="singleStep"><number>0.5</number></property>
+            <property name="minimum"><double>0.01</double></property>
+            <property name="maximum"><double>50.0</double></property>
+            <property name="singleStep"><double>0.5</double></property>
            </widget>
           </item>
           <item row="1" column="3">
@@ -844,9 +844,9 @@
           <item row="2" column="2">
            <widget class="QDoubleSpinBox" name="cfg_round2">
             <property name="decimals"><number>2</number></property>
-            <property name="minimum"><number>0.01</number></property>
-            <property name="maximum"><number>50.0</number></property>
-            <property name="singleStep"><number>0.5</number></property>
+            <property name="minimum"><double>0.01</double></property>
+            <property name="maximum"><double>50.0</double></property>
+            <property name="singleStep"><double>0.5</double></property>
            </widget>
           </item>
           <item row="2" column="3">
@@ -879,9 +879,9 @@
           <item row="3" column="2">
            <widget class="QDoubleSpinBox" name="cfg_round3">
             <property name="decimals"><number>2</number></property>
-            <property name="minimum"><number>0.01</number></property>
-            <property name="maximum"><number>50.0</number></property>
-            <property name="singleStep"><number>0.5</number></property>
+            <property name="minimum"><double>0.01</double></property>
+            <property name="maximum"><double>50.0</double></property>
+            <property name="singleStep"><double>0.5</double></property>
            </widget>
           </item>
           <item row="3" column="3">
@@ -914,9 +914,9 @@
           <item row="4" column="2">
            <widget class="QDoubleSpinBox" name="cfg_round4">
             <property name="decimals"><number>2</number></property>
-            <property name="minimum"><number>0.01</number></property>
-            <property name="maximum"><number>50.0</number></property>
-            <property name="singleStep"><number>0.5</number></property>
+            <property name="minimum"><double>0.01</double></property>
+            <property name="maximum"><double>50.0</double></property>
+            <property name="singleStep"><double>0.5</double></property>
            </widget>
           </item>
           <item row="4" column="3">

@@ -103,7 +103,7 @@ class VideoPage(EnginePage):
         core = self.core
         eng = self.engine()
         session = eng.session if eng is not None else core.session_type()
-        size = (eng.winfo_screenwidth(), eng.winfo_screenheight()) if eng is not None else (1920, 1080)
+        size = eng.screen_pixels() if eng is not None else (1920, 1080)
         core.HIDDEN_CAMS.clear()                     # a virtual camera we feed is not a camera to record
         try:
             if self.cfg.get("vcam_on") and eng is not None and eng._vcam_node():
@@ -164,7 +164,7 @@ class VideoPage(EnginePage):
         self.rescan()
 
     def on_addnet(self):
-        """Add a network camera or a video file (Tk: a dialog asking for the address)."""
+        """Add a network camera or a video file."""
         url = self.ask_text("Add a camera", "Address (rtsp://user:pass@host/stream, http://…, srt://… "
                                             "or the path of a video file):")
         url = (url or "").strip()
@@ -192,7 +192,7 @@ class VideoPage(EnginePage):
             return 1920, 1080
         if eng.feed and eng.feed.get("w"):
             return eng.feed["w"], eng.feed["h"]
-        return tuple(eng.last_screen or (eng.winfo_screenwidth(), eng.winfo_screenheight()))
+        return tuple(eng.last_screen or eng.screen_pixels())
 
     def is_screen(self, path):
         return str(path).startswith("screen:")
@@ -348,11 +348,35 @@ class VideoPage(EnginePage):
         finally:
             self._resolving = False
 
+    def box_touched(self, key):
+        """The style, colour or size of a border was chosen by hand: it is drawn from now on, also around a camera
+        that is alone in the picture (ffrec's _deco_on), and auto_box leaves it alone."""
+        for keys in (self.core.BOXS_KEYS, self.core.BOX_KEYS, self.core.BSIZE_KEYS):
+            if key in keys:
+                touched = set(str(self.cfg.get("box_touched", "")).split(",")) | {str(keys.index(key))}
+                self.cfg["box_touched"] = ",".join(sorted(x for x in touched if x))
+
+    def _changed(self, key):                     # a change by the person, not by the program
+        self.box_touched(key)
+        super()._changed(key)
+
+    def auto_box(self):
+        """A shared desktop gets no border unless one was asked for; cameras have the "Solid" one."""
+        want = "None" if self.is_screen(self.path_of(self.cfg.get("device", ""))) else "Solid"
+        if "0" not in str(self.cfg.get("box_touched", "")).split(",") and self.cfg.get("box_s1") in ("Solid", "None"):
+            self.put_setting("box_s1", want)
+            if "box_s1" in self.bound:
+                widget_set(self.bound["box_s1"], want)
+
+    def changes(self):
+        return {**super().changes(), "box_touched": self.cfg.get("box_touched", "")}
+
     def after_change(self, key):
         eng = self.engine()
         if key == "device":
+            self.auto_box()
             self.fill_modes()
-            if eng is not None:                      # the same as the Tk program does for a new Camera 1
+            if eng is not None:                      # what a new Camera 1 needs
                 eng._modes_cache.pop(eng.cam_path(), None)
                 if eng.ctl == 0:
                     eng._detect_zoom()
@@ -493,6 +517,15 @@ class VideoPage(EnginePage):
                                                "Pictures (*.png *.jpg *.jpeg *.bmp *.webp);;All files (*)")
         if path and "bg_image" in self.bound:
             self.bound["bg_image"].setText(path)
+            self.fit_to_background(path)
+
+    def fit_to_background(self, path):
+        """A new background picture: record in the next larger size of the list."""
+        wh = self.core.image_size(path)
+        if wh and "bg_size" in self.bound:
+            size = self.core.pick_bg_size(*wh)
+            self.set_value("bg_size", size)
+            self.log(f"Background image {wh[0]}x{wh[1]}: video size set to {size}.")
 
     def on_bg_clear(self):
         if "bg_image" in self.bound:
@@ -661,7 +694,7 @@ class VideoPage(EnginePage):
 class PreviewPage(EnginePage):
     """The Preview tab: the picture area and the camera controls (zoom, pan, flip, focus) of the camera
     chosen under "Controls for". Each camera has its own values: Camera 1 in the settings themselves,
-    cameras 2 to 4 inside "camcfg". The live picture itself is not part of the proof of concept yet."""
+    cameras 2 to 4 inside "camcfg"."""
 
     def __init__(self, core, cfg, preset, ui_path=PREVIEW_UI, host=None, parent=None):
         self.host = host
@@ -852,7 +885,7 @@ class PreviewPage(EnginePage):
     def on_test(self):
         self.run("test_camera", "The camera test")
 
-    # ---- what the person does on this tab (the recording code does the rest, as in the Tk program)
+    # ---- what the person does on this tab (the recording code does the rest)
     SKIP_VAL = ("zoom_digital", "zoom_hw", "pan_x", "pan_y", "hw_pan", "hw_tilt", "focus")
     HW_AFTER = {"zoom_hw", "hw_pan", "hw_tilt"}
 

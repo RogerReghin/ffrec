@@ -8,21 +8,15 @@
       "problemMatcher": []
     },
     {
-      "label": "Run Qt (scratch presets)",
+      "label": "Run (scratch presets)",
       "type": "shell",
       "command": ".venv/bin/python qt/ffrec_qt.py --presets /tmp/try.json",
       "problemMatcher": []
     },
     {
-      "label": "Run Qt (real presets)",
+      "label": "Run (real presets)",
       "type": "shell",
       "command": ".venv/bin/python qt/ffrec_qt.py",
-      "problemMatcher": []
-    },
-    {
-      "label": "Run Tk",
-      "type": "shell",
-      "command": "/usr/bin/python3 ffrec.py",
       "problemMatcher": []
     },
     {
@@ -32,24 +26,10 @@
       "problemMatcher": []
     },
     {
-      "label": "Test all (Tk, then Qt)",
-      "type": "shell",
-      "command": "tests/run_all.sh; tk=$?; tests/run_qt.sh && [ $tk -eq 0 ]",
-      "group": { "kind": "test", "isDefault": true },
-      "problemMatcher": []
-    },
-    {
-      "label": "Test Tk",
-      "type": "shell",
-      "command": "tests/run_all.sh",
-      "group": "test",
-      "problemMatcher": []
-    },
-    {
-      "label": "Test Qt",
+      "label": "Test",
       "type": "shell",
       "command": "tests/run_qt.sh",
-      "group": "test",
+      "group": { "kind": "test", "isDefault": true },
       "problemMatcher": []
     }
   ],

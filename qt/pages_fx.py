@@ -10,7 +10,7 @@ from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QMenu, QPushButton, QSizePolicy, QSlider,
                                QToolButton, QVBoxLayout, QWidget)
-from qtbase import EFFECTS_UI, SettingsPage, even_out, guard_wheel, widget_set
+from qtbase import EFFECTS_UI, SettingsPage, even_out, guard_wheel, regional, widget_set
 
 
 class EffectStackWidget(QWidget):
@@ -183,7 +183,7 @@ class EffectStackWidget(QWidget):
                 sc.setObjectName("fx_" + key)
                 sc.setRange(0, n)
                 sc.setValue(int(round((float(val) - lo) / step)))
-                lbl = QLabel(self.core._n(val, 2))
+                lbl = QLabel(regional(self.core._n(val, 2)))
                 lbl.setMinimumWidth(48)
                 lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 sc.valueChanged.connect(lambda x, k=key, lo=lo, st=step, lb=lbl, sc=sc, ii=i:
@@ -238,7 +238,7 @@ class EffectStackWidget(QWidget):
             return
         v = round(lo + sc.value() * step, 4)
         self.stack[i]["p"][key] = v
-        lbl.setText(self.core._n(v, 2))
+        lbl.setText(regional(self.core._n(v, 2)))
         if not sc.isSliderDown():                  # a key press or a programmatic change
             self._changed()
 

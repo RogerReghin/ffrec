@@ -81,16 +81,13 @@ shutil.copy2(q, f"{BIN}/gdk-pixbuf-query-loaders")
 elfs.append(f"{BIN}/gdk-pixbuf-query-loaders")
 
 # ---- Python (stdlib without tests/demos) and the GObject bindings
-skip = shutil.ignore_patterns("test", "tests", "idlelib", "turtledemo", "lib2to3", "ensurepip", "__pycache__", "*.pyc", "config-3.12-x86_64-linux-gnu")
+skip = shutil.ignore_patterns("test", "tests", "idlelib", "turtledemo", "lib2to3", "ensurepip", "__pycache__", "*.pyc", "config-3.12-x86_64-linux-gnu",
+                              "tkinter", "_tkinter*")
 copy_tree("/usr/lib/python3.12", f"{AD}/usr/lib/python3.12", ignore=skip)
 os.makedirs(f"{AD}/usr/lib/python3/dist-packages", exist_ok=True)
 copy_tree("/usr/lib/python3/dist-packages/gi", f"{AD}/usr/lib/python3/dist-packages/gi", ignore=shutil.ignore_patterns("__pycache__"))
 for p in glob.glob(f"{AD}/usr/lib/python3.12/lib-dynload/*.so") + glob.glob(f"{AD}/usr/lib/python3/dist-packages/gi/*.so"):
     elfs.append(p)
-# Tcl/Tk scripts
-os.makedirs(f"{AD}/usr/share/tcltk", exist_ok=True)
-for d in ("tcl8.6", "tk8.6"):
-    copy_tree(f"/usr/share/tcltk/{d}", f"{AD}/usr/share/tcltk/{d}")
 
 # ---- GObject typelibs, GTK/AppIndicator libraries, schemas
 copy_tree(f"/usr/lib/{ARCH}/girepository-1.0", f"{LIB}/girepository-1.0")
@@ -186,7 +183,7 @@ StartupWMClass=ffrec
 X-AppImage-Version={VERSION}
 """)
 open(f"{AD}/AppRun", "w").write(r'''#!/bin/sh
-# ffrec AppImage launcher: everything (Python, Tk, GTK, ffmpeg, GStreamer, tools) comes from this image.
+# ffrec AppImage launcher: everything (Python, Qt, GTK, ffmpeg, GStreamer, tools) comes from this image.
 HERE="$(dirname "$(readlink -f "$0")")"
 export APPDIR="${APPDIR:-$HERE}"
 export FFREC_BUNDLE="$APPDIR"
@@ -200,8 +197,6 @@ fi
 export PYTHONHOME="$APPDIR/usr"
 export PYTHONPATH="$APPDIR/usr/lib/python3/dist-packages"
 export PYTHONDONTWRITEBYTECODE=1
-export TCL_LIBRARY="$APPDIR/usr/share/tcltk/tcl8.6"
-export TK_LIBRARY="$APPDIR/usr/share/tcltk/tk8.6"
 export XLOCALEDIR="$APPDIR/usr/share/X11/locale"
 export GI_TYPELIB_PATH="$L/girepository-1.0"
 export GSETTINGS_SCHEMA_DIR="$APPDIR/usr/share/glib-2.0/schemas"

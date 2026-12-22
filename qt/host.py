@@ -1,21 +1,15 @@
-"""The recording engine of the Qt window.
+"""Joins the window and the recording code.
 
-ffrec.py keeps everything that records (building the ffmpeg command, Start and Stop with the extra
-seconds, the log reader, the live preview, the camera test, the zoom check, Wayland screen sharing,
-the tray, two-pass and sync fixing, hardware zoom...) inside the Tk class `App`. Writing that a second
-time would let the two programs drift apart, so the Qt window runs the very same methods: `Host`
-looks like an `App` to them.
+The class Recorder of ffrec.py has everything that records: building the ffmpeg command, Start and Stop with the extra
+seconds, the log reader, the live preview, the camera test, the zoom check, Wayland screen sharing, the tray, two-pass
+and sync fixing, hardware zoom... `Host` runs its methods and gives them what they need from the window:
 
- * `Host.v` holds objects with get() and set() that read and write the settings of the Qt tabs
-   (`cfg`), so the methods see what the tabs show, and what they set shows on the tabs.
- * Every method of `App` that does not draw a Tk widget is borrowed on first use (`__getattr__`).
-   The few that did draw Tk widgets are replaced here by what the Qt tabs do (`_log`, `_show_placeholder`,
-   `_tick_preview`, `_refresh_state`...).
- * The Tk widgets the borrowed methods touch (Start, Stop, the status label...) are small adapters
-   over the Qt widgets of the same name, or silent stand-ins when the .ui file has no such widget.
- * `after()` is a QTimer, message boxes are Qt message boxes.
-
-`tests/t_qt_parity.py` compares the commands made here with the ones of the real Tk program."""
+ * `Host.v` holds objects with get() and set() that read and write the settings of the tabs (`cfg`), so the methods
+   see what the tabs show, and what they set shows on the tabs.
+ * A method of `Recorder` is taken over on first use (`__getattr__`); what is defined here comes first.
+ * The buttons and labels that the methods change (Start, Stop, the status line...) are small adapters over the
+   widgets of the same name (`Wrap`). A widget that is not in the .ui file is ignored.
+ * `after()` is a QTimer, and the message boxes are Qt message boxes (`Messages`)."""
 import inspect
 import json
 import queue
@@ -29,15 +23,15 @@ from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QComboBox, QLabel, QMessageBox, QSlider,
                                QWidget)
 
-from qtbase import IMAGE_UI, widget_set
+from qtbase import IMAGE_UI, regional, widget_set
 from windows import ImageDialog, LabelAdapter, PictureWindow
 
-# Keys of ffrec's settings that the Tk program does not keep in `App.v`.
+# Settings that are not in `Host.v`: they are lists, see `xcam`, `xmic` and `cams`.
 NOT_VARS = ("xmics", "xcams", "camcfg")
 
 
 def normalise(core, cfg):
-    """The same clean-up of a preset that the Tk program does when it starts: a setting that holds
+    """Clean up a preset when it is loaded: a setting that holds
     something the program does not know goes back to a value it does."""
     d = core.DEFAULTS
 
@@ -75,6 +69,9 @@ def normalise(core, cfg):
         cfg[k] = old if old in core.AUDIO_CHOICES else d[k]
     for k in core.SHAPE_KEYS:
         pick(k, core.SHAPES, "Rectangle")
+    for k in core.ROUND_KEYS:                    # 0 was saved by mistake up to v1.63.0 (the field allowed nothing else)
+        if cfg.get(k) == 0:
+            cfg[k] = d[k]
     clamp(core.ROUND_KEYS, core.ROUND_MIN, core.ROUND_MAX, float, 2)
     for k in core.BSIZE_KEYS:
         cfg[k] = str(cfg.get(k)) if str(cfg.get(k)) in core.BSIZES else "Auto"
@@ -88,7 +85,7 @@ def normalise(core, cfg):
 
 # ---------------------------------------------------------------------------- stand-ins
 class Dummy:
-    """Stands in for a Tk widget the .ui file does not have: every call does nothing."""
+    """Stands in for a widget the .ui file does not have: every call does nothing."""
 
     def __init__(self, text=""):
         self._text = text
@@ -96,8 +93,6 @@ class Dummy:
     def __getattr__(self, name):
         if name.startswith("__"):
             raise AttributeError(name)
-        if name.startswith("winfo_"):
-            return lambda *a, **k: 0
         return lambda *a, **k: self
 
     def __call__(self, *a, **k):
@@ -129,7 +124,7 @@ class Dummy:
 
 
 class Wrap(Dummy):
-    """A Tk widget API over a Qt widget (state, config(text=...), cget)."""
+    """What the recording code expects of a button, label or list (state, config(text=...), cget), over a Qt widget."""
 
     def __init__(self, getter):
         super().__init__()
@@ -217,8 +212,19 @@ class Wrap(Dummy):
         return self.cget(key)
 
 
+class NumberWrap(Wrap):
+    """A label with a decimal number, shown with the decimal sign of the regional settings."""
+
+    def config(self, **kw):
+        if "text" in kw:
+            kw["text"] = regional(kw["text"])
+        super().config(**kw)
+
+    configure = config
+
+
 def coerce(raw, default):
-    """What a Tk variable of the type of `default` would return for `raw`."""
+    """`raw` as a value of the type of `default`, or `default` when that is not possible."""
     try:
         if isinstance(default, bool):
             if isinstance(raw, str):
@@ -234,7 +240,7 @@ def coerce(raw, default):
 
 
 class Var:
-    """What `App.v[key]` is in the Tk program: get() and set() over the settings of the Qt tabs."""
+    """One setting: get() and set() over the settings of the tabs."""
 
     def __init__(self, host, key):
         self.host, self.key = host, key
@@ -244,9 +250,6 @@ class Var:
 
     def set(self, value):
         self.host.write(self.key, value)
-
-    def trace_add(self, *a, **k):
-        pass
 
 
 class RowVar:
@@ -263,12 +266,9 @@ class RowVar:
     def set(self, value):
         self.host.write(f"{self.kind}{self.n + 2}_{self.field}", value)
 
-    def trace_add(self, *a, **k):
-        pass
-
 
 class Messages:
-    """tkinter.messagebox over Qt message boxes. `calls` records what was asked (the tests read it and
+    """The message boxes of the recording code, made with Qt. `calls` records what was asked (the tests read it and
     set `answers` so that nothing opens)."""
 
     def __init__(self, parent=None):
@@ -305,9 +305,9 @@ class Messages:
 
 # ---------------------------------------------------------------------------- the host
 class Host(QObject):
-    """The object the borrowed `App` methods run on. `window` is the Qt window (it has the tabs)."""
+    """The object the methods of `Recorder` run on. `window` is the Qt window (it has the tabs)."""
 
-    # Tk widget names -> (page, object name) of the Qt widget they stand for
+    # names in the recording code -> (page, object name) of the widget
     WIDGETS = {
         "btn_start": ("controls", "btn_start"), "btn_stop": ("controls", "btn_stop"),
         "btn_open": ("controls", "btn_open"), "btn_open_more": ("controls", "btn_open_more"),
@@ -325,19 +325,6 @@ class Host(QObject):
         "chk_flip_h": ("preview", "cfg_flip_h"), "chk_flip_v": ("preview", "cfg_flip_v"),
         "chk_af": ("preview", "cfg_autofocus"), "cb_ctl": ("preview", "cb_ctl"),
     }
-    # methods of App that draw Tk widgets or keep Tk-only state: the Qt tabs do these themselves
-    OWN = {"__init__", "_build_ui", "_build_presets_tab", "_callback_error", "_on_close", "_restart",
-           "_save_config", "_refresh_state", "_refresh_encoding", "_extras_changed",
-           "_refresh_sound_lists", "_refresh_ctl_list", "_detect_modes", "_update_fps_list",
-           "_fill_cam_modes", "_log", "clear_log", "_show_placeholder", "_set_result", "_tick_preview", "toggle_detach", "_attach_preview", "toggle_cam_window", "_close_cam_window", "_tick_cam_windows", "open_image_dialog", "_close_image_dialog",
-           "_store_ctl", "_scan_devices", "_pv_label", "_open_menu", "_set_open_enabled",
-           "_vcam_node", "_lock_widgets", "_on_box_resize", "_show_layout_groups", "_pip_grid_changed",
-           "_build_pos_grids", "_fix_positions", "_set_pos", "_refresh_pos_buttons", "_resolve_duplicates",
-           "_auto_box", "_box_touch", "_make_swatch", "_pick_color", "_browse", "_browse_bg", "_pick_dir",
-           "_refresh_vcams", "_refresh_outputs", "_maybe_post_encode_ui", "_on_move", "_move_reset",
-           "_on_gain", "_on_xgain", "_refresh_mics", "_on_camera_change", "_cam_device_changed",
-           "_rescan", "_add_network_input", "_aud_picked", "_bg_image_changed", "_detach_menu"}
-
     def __init__(self, core, window):
         super().__init__(window)
         self.core, self.window = core, window
@@ -418,7 +405,6 @@ class Host(QObject):
         self._solo_rate = self._solo_size = None
         self._stop_extra = self._stop_waited = 0
         self._focus_busy = False
-        self.log_colors = (core.FIELD, core.TEXT, core.BORDER, False)
 
     # ------------------------------------------------------------------ the pages
     @property
@@ -471,7 +457,7 @@ class Host(QObject):
         else:
             self.cfg[key] = value
 
-    # per-camera settings, the way App keeps them
+    # per-camera settings, the way the recording code reads them
     @property
     def ctl(self):
         pv = self.page("preview")
@@ -524,7 +510,7 @@ class Host(QObject):
         val = str(self.v["vcam_dev"].get()).strip()
         return self.vcam_map.get(val, val)
 
-    # ------------------------------------------------------------------ the Tk API the methods use
+    # ------------------------------------------------------------------ timers and the window
     def after(self, ms, fn=None, *args):
         if fn is None:
             return None
@@ -561,7 +547,7 @@ class Host(QObject):
 
     update_idletasks = update
 
-    def _screen_pixels(self):
+    def screen_pixels(self):
         """(w, h) of the largest screen in real pixels (Qt gives sizes after the desktop's scaling)."""
         seen = tuple((s.name(), s.size().width(), s.size().height(), s.devicePixelRatio()) for s in QApplication.screens())
         if self._screens_seen != seen:                       # asked again only when a screen has changed
@@ -569,12 +555,6 @@ class Host(QObject):
             sizes = [self.core.real_size(*one, desktop) for one in seen]
             self._screens_seen, self._screens_size = seen, max(sizes, key=lambda wh: wh[0] * wh[1], default=(1920, 1080))
         return self._screens_size
-
-    def winfo_screenwidth(self):
-        return self._screen_pixels()[0]
-
-    def winfo_screenheight(self):
-        return self._screen_pixels()[1]
 
     def withdraw(self):
         self.window.hide()
@@ -595,20 +575,12 @@ class Host(QObject):
     def __getattr__(self, name):
         if name.startswith("__"):
             raise AttributeError(name)
-        cls = self.core.App
         if name in self.WIDGETS:
             if name not in self._wraps:
                 page, obj = self.WIDGETS[name]
                 self._wraps[name] = Wrap(lambda p=page, o=obj: self._qt_widget(p, o))
             return self._wraps[name]
-        if name in self.OWN:                 # done by the Qt tabs, not borrowed from the Tk program
-            return lambda *a, **k: None
-        raw = inspect.getattr_static(cls, name, None)
-        if raw is None:
-            if name in self.tk_widgets():
-                self._wraps.setdefault(name, Dummy())     # a Tk widget this window has no use for
-                return self._wraps[name]
-            raise AttributeError(name)
+        raw = inspect.getattr_static(self.core.Recorder, name)     # (AttributeError when there is no such name)
         if isinstance(raw, staticmethod):
             return raw.__func__
         if inspect.isfunction(raw):
@@ -616,15 +588,6 @@ class Host(QObject):
             setattr(self, name, bound)
             return bound
         return raw
-
-    def tk_widgets(self):
-        """Names of what the Tk program builds in _build_ui (widgets and variables of the Tk screen)."""
-        if "_tk_names" not in self.__dict__:
-            names = set()
-            for fn in (self.core.App._build_ui, self.core.App._build_presets_tab):
-                names.update(re.findall(r"\bself\.(\w+)\s*(?:\[[^\]]*\]\s*)?=[^=]", inspect.getsource(fn)))
-            self._tk_names = names
-        return self._tk_names
 
     # the zoom slider and the pan sliders: the digital ones or the camera's own, whichever is in use
     def _zoom_names(self):
@@ -637,7 +600,7 @@ class Host(QObject):
 
     @property
     def lbl_zoom(self):
-        return Wrap(lambda: self._qt_widget("preview", self._zoom_names()[1]))
+        return NumberWrap(lambda: self._qt_widget("preview", self._zoom_names()[1]))
 
     @property
     def pan_widgets(self):
@@ -656,11 +619,7 @@ class Host(QObject):
         w = p.w.get(obj) if hasattr(p, "w") else None
         return w
 
-    # a dummy for any Tk widget name that was never set up (an attribute the .ui file does not have)
-    def widget(self, name):
-        return self.__getattr__(name) if name in self.WIDGETS else Dummy()
-
-    # ------------------------------------------------------------------ what the Qt tabs do instead
+    # ------------------------------------------------------------------ what the tabs do for the recording code
     def _log(self, text):
         self.window.log(str(text))
 
@@ -713,7 +672,7 @@ class Host(QObject):
         self._detect_modes()
 
     def _after_widgets(self):
-        """After the tabs exist: what the Tk program does at the end of __init__."""
+        """After the tabs are built."""
         self._detect_zoom()
         if self._pv_win is not None:             # the tab was rebuilt while the preview is detached
             self.btn_detach.config(text="⧈ Attach preview")
@@ -723,6 +682,12 @@ class Host(QObject):
         v = self.page("video")
         if v is not None:
             v.fill_extra_modes(i + 2, fps_only)
+
+    def _cam_device_changed(self, i):
+        """Another device for additional camera i: its zoom and focus are read again when they are on screen."""
+        if self.ctl == i + 1:
+            self._detect_zoom()
+        self._refresh_ctl_list()
 
     def _set_open_enabled(self, on):
         for n in ("btn_open", "btn_open_more"):
@@ -734,7 +699,7 @@ class Host(QObject):
     def _lock_widgets(self, busy):
         self.window.set_busy(bool(busy))
 
-    # the running preview follows the settings (the Tk program does this with variable traces)
+    # the running preview follows the settings
     def preview_state(self):
         """Every setting that changes the picture of the live preview."""
         c = self.core
@@ -746,13 +711,18 @@ class Host(QObject):
                 [[cam["cfg"][k] for k in view] for cam in self.cams])
 
     def settings_changed(self):
-        """A setting changed on any tab: a running preview restarts when its picture depends on it."""
+        """A setting changed on any tab: a running preview restarts when its picture depends on it, and the window
+        of a camera that is no longer in use is closed."""
+        ids = self._ctl_ids()
+        for i in list(self.cam_win):
+            if i not in ids or len(ids) < 2:
+                self._close_cam_window(i, restart=False)
         if (self.preview_proc and not self.proc and not self.test_proc
                 and self.preview_state() != self._pv_state):
             self._schedule_preview_restart()
 
     def _start_preview_go(self):
-        self.core.App._start_preview_go(self)
+        self.core.Recorder._start_preview_go(self)
         self._pv_state = self.preview_state()
 
     # the preview picture (in the tab, or in its own window)
@@ -908,7 +878,7 @@ class Host(QObject):
         self._box_after = self.after(600, self._box_settled)
 
     def start_loops(self):
-        """The timers the Tk program starts in __init__."""
+        """The timers that run as long as the window is open."""
         self.after(200, self._poll)
         self.after(100, self._tick_preview)
         self.after(500, self._zoom_guard)

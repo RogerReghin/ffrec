@@ -1,8 +1,8 @@
 #!/bin/bash
-# Checks of the Qt window (qt/). Needs PySide6 (pip install -r qt/requirements.txt) and ffmpeg.
-# Usage: tests/run_qt.sh [name...]     (e.g. tests/run_qt.sh tabs screen_tray)
+# All the tests of ffrec. Needs PySide6 (pip install -r qt/requirements.txt) and ffmpeg.
+# Usage: tests/run_qt.sh [name...]     (e.g. tests/run_qt.sh tabs screen_tray engine_v54)
 # Uses .venv in the project folder when there is one, activated or not; PYTHON=... picks another interpreter.
-# With xvfb-run installed it also compares the commands with the Tk program and records the desktop.
+# With xvfb-run installed it also records the desktop.
 ROOT=$(cd "$(dirname "$0")" && pwd)
 . "$ROOT/env.sh"
 need_tools ffmpeg ffprobe
@@ -23,29 +23,40 @@ isolate "$WORK/iso"
 export QT_QPA_PLATFORM=offscreen
 XV=""
 if command -v xvfb-run >/dev/null; then XV="xvfb-run -a -s '-screen 0 1600x1100x24'"; fi
-pass=0; fail=0; skip=0
-run() {  # name timeout command...
+skip=0; RES="$WORK/res"; mkdir -p "$RES"
+CPUS=$(nproc); JOBS=${JOBS:-$(( CPUS > 7 ? 4 : CPUS > 3 ? CPUS / 2 : 1 ))}      # how many tests run at the same time
+one() {  # name timeout command... ; prints the result and keeps it for the last line
   name=$1; to=$2; shift 2
-  if [ "$ONLY" != "  " ] && [[ "$ONLY" != *" $name "* ]]; then return; fi
   # no keyboard: `timeout` makes a background job, and Linux freezes one that touches the terminal
   out=$(eval "$ISO timeout $to $*" 2>&1 </dev/null); rc=$?
   echo "$out" > "$LOGS/$name.log"
   n=$(echo "$out" | grep -c '^ok')
-  if echo "$out" | grep -q "^SKIP"; then skip=$((skip+1)); echo "$(echo "$out" | grep -m1 "^SKIP")   ($name)"
-  elif [ $n -eq 0 ] && [ $rc -eq 0 ]; then fail=$((fail+1)); echo "FAIL  $name   (it ran no checks)"
-  elif [ $rc -eq 0 ] && ! echo "$out" | grep -q "^FAIL\|Traceback"; then pass=$((pass+1)); echo "PASS  $name   ($n checks)"
-  else fail=$((fail+1)); echo "FAIL  $name   (exit code $rc)"; echo "$out" | grep "^FAIL\|Traceback\|Error" | head -8; fi
+  if echo "$out" | grep -q "^SKIP"; then r=skip; echo "$(echo "$out" | grep -m1 "^SKIP")   ($name)"
+  elif [ $n -eq 0 ] && [ $rc -eq 0 ]; then r=fail; echo "FAIL  $name   (it ran no checks)"
+  elif [ $rc -eq 0 ] && ! echo "$out" | grep -q "^FAIL\|Traceback"; then r=pass; echo "PASS  $name   ($n checks)"
+  else r=fail; echo "FAIL  $name   (exit code $rc)
+$(echo "$out" | grep "^FAIL\|Traceback\|Error" | head -8)"; fi
+  echo $r > "$RES/$name"
 }
+run() {  # name timeout command... ; starts it when there is room
+  if [ "$ONLY" != "  " ] && [[ "$ONLY" != *" $1 "* ]]; then return; fi
+  while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n; done
+  one "$@" &
+}
+run recording 900 "$PY $ROOT/t_qt_record.py"
 run output    300 "$PY $ROOT/t_qt_output.py"
 run tabs      300 "$PY $ROOT/t_qt_tabs.py"
-run recording 900 "$PY $ROOT/t_qt_record.py"
 run preview   300 "$PY $ROOT/t_qt_preview.py"
 run sizes     120 "$PY $ROOT/t_qt_sizes.py"
 run navbar    120 "$PY $ROOT/t_qt_navbar.py"
+run window    120 "$PY $ROOT/t_qt_window.py"
+run commands  200 "$PY $ROOT/t_qt_commands.py"
+for t in "$ROOT"/engine/t_*.py; do n=${t##*/t_}; run engine_${n%.py} 300 "$PY $t"; done
 run terminal   60 "$PY $ROOT/t_qt_terminal.py"
 run bundle    300 "$PY $ROOT/t_qt_bundle.py"
+wait
+JOBS=1                                           # the screen cases one by one: they watch the clock
 if [ -n "$XV" ]; then
-  run parity 400 "$XV $PY $ROOT/t_qt_parity.py"
   for c in manual feeder stall reselect x11kill; do run screen_$c 200 "$XV $PY $ROOT/t_qt_screen.py $c"; done
   # the tray case brings its own tray, so it needs a session bus where the desktop's tray is not running
   if command -v dbus-run-session >/dev/null && "$PY" -c "
@@ -57,7 +68,10 @@ except ValueError: gi.require_version('AppIndicator3', '0.1')" 2>/dev/null; then
     skip=$((skip+1)); echo "SKIP  screen_tray (sudo apt install dbus gir1.2-ayatanaappindicator3-0.1, and a .venv made with --system-site-packages)"
   fi
 else
-  skip=$((skip+7)); echo "SKIP  parity and the six screen cases (no xvfb-run: sudo apt install xvfb)"
+  skip=$((skip+6)); echo "SKIP  the six screen cases (no xvfb-run: sudo apt install xvfb)"
 fi
+wait
+pass=$(grep -lx pass "$RES"/* 2>/dev/null | wc -l); fail=$(grep -lx fail "$RES"/* 2>/dev/null | wc -l)
+skip=$((skip + $(grep -lx skip "$RES"/* 2>/dev/null | wc -l)))
 echo "=== $pass passed, $fail failed, $skip skipped   (logs: $LOGS)"
 [ $fail -eq 0 ] && [ $pass -gt 0 ]
