@@ -1,7 +1,14 @@
 #!/bin/bash
-# Full regression run of ../ffrec.py. Usage: tests/run_all.sh
+# Full regression run of ../ffrec.py. Usage: tests/run_all.sh [name...]     (e.g. tests/run_all.sh v41 fuzz1)
+# The full output of every test is kept in the log folder named on the last line.
 # The tests are staged into a temporary folder so they can keep their fixed layout.
 ROOT=$(cd "$(dirname "$0")" && pwd)
+. "$ROOT/env.sh"
+need_tools xvfb-run Xvfb /usr/bin/python3.12 ffmpeg ffprobe import convert xrandr
+for m in tkinter gi; do
+  /usr/bin/python3.12 -c "import $m" 2>/dev/null || { echo "Cannot run the tests: /usr/bin/python3.12 has no module $m"; echo "Install with:  $APT_LINE"; exit 2; }
+done
+ONLY=" $* "
 V=$(grep -m1 '^APP_VERSION' "$ROOT/../ffrec.py" | sed 's/.*"\(v[0-9]*\)".*/\1/')
 WORK=$(mktemp -d)
 cp -r "$ROOT"/. "$WORK"/
@@ -14,12 +21,16 @@ for f in t_v24.py t_v24b.py t_v24c.py t_v27.py t_v26.py t_v29.py t_v30.py t_v31.
   sed -i "s#appimage/ffrec\.v[0-9]*\.py#appimage/ffrec.$V.py#" $f 2>/dev/null
 done
 cp $APP v24mod/ffrec.py
-PY="env HOME=\$(mktemp -d) xvfb-run -a -s '-screen 0 1600x1100x24' /usr/bin/python3.12"
+LOGS="$WORK/logs"; mkdir -p "$LOGS"
+isolate "$WORK/iso"
+PY="$ISO xvfb-run -a -s '-screen 0 1600x1100x24' /usr/bin/python3.12"
 pass=0; fail=0
 run() { # name command...
   name=$1; shift
+  if [ "$ONLY" != "  " ] && [[ "$ONLY" != *" $name "* ]]; then return; fi
   rm -rf /tmp/nonexistent_profiles.json /tmp/ffrec_prest_*
   out=$(eval "$PY $*" 2>&1); rc=$?
+  echo "$out" > "$LOGS/$name.log"
   tb=$(echo "$out" | grep -c "Traceback")
   extra=""
   case $name in
@@ -45,7 +56,9 @@ sys.exit(1 if bad or n<3 else 0)" || extra="preview did not follow the window si
     v42) echo "$out" | grep -q "ALL V42 PASSED" || extra="v42 checks failed";;
     v39) echo "$out" | grep -q "all kept: True" || extra="positions changed";;
   esac
-  if [ "$tb" = 0 ] && [ -z "$extra" ]; then pass=$((pass+1)); echo "PASS  $name"; else fail=$((fail+1)); echo "FAIL  $name ($tb tracebacks) $extra"; echo "$out" | grep -A6 Traceback | head -10; fi
+  # a test that never started, crashed or printed nothing has not passed
+  if [ $rc -ne 0 ]; then extra="exit code $rc${extra:+, $extra}"; elif [ -z "$out" ]; then extra="no output"; fi
+  if [ "$tb" = 0 ] && [ -z "$extra" ]; then pass=$((pass+1)); echo "PASS  $name"; else fail=$((fail+1)); echo "FAIL  $name ($tb tracebacks) $extra"; echo "$out" | grep -A6 Traceback | head -10; [ "$tb" = 0 ] && echo "$out" | tail -4 | sed 's/^/      /'; fi
 }
 run v24 t_v24.py; run v24b t_v24b.py; run v24c t_v24c.py; run v27 t_v27.py; run v26 t_v26.py; run v29 t_v29.py; run v30 t_v30.py; run v31 t_v31.py; run v33 t_v33.py
 run v35 t_v35.py; run v36 t_v36.py; run v36b t_v36b.py; run v37 t_v37.py; run v39 t_v39.py
@@ -53,4 +66,5 @@ run reopen t_v40a.py; run v41 t_v41.py; run v42 t_v42.py; run v44 t_v44.py; run 
 for s in 1 2 3 4 5; do run fuzz$s t_fuzz.py $s; done
 for t in flip aud af img pan hwpan h resel; do run reg_$t reg/t_$t.py; done
 for m in feeder stall manual x11kill tray; do run lost_$m reg/t_lost.py $m; done
-echo "=== $pass passed, $fail failed"
+echo "=== $pass passed, $fail failed   (logs: $LOGS)"
+[ $fail -eq 0 ] && [ $pass -gt 0 ]

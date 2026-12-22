@@ -12,7 +12,11 @@ presets file.
 ## Run it
 
 ```
-pip install -r qt/requirements.txt        # PySide6 (Qt for Python)
+sudo apt install python3-venv                    # once
+python3 -m venv --system-site-packages .venv     # once, in the project folder
+.venv/bin/pip install -r qt/requirements.txt     # once: PySide6 (Qt for Python)
+source .venv/bin/activate                        # in every new terminal
+
 python3 qt/ffrec_qt.py                    # your real presets (~/.config/ffrec/presets.json)
 python3 qt/ffrec_qt.py --presets /tmp/try.json   # or a copy, to play safely
 python3 qt/ffrec_qt.py --tab video        # start on a tab: preview video audio effects output log presets
@@ -97,8 +101,11 @@ then stops it properly.
 ## Tests
 
 ```
-tests/run_qt.sh
+tests/run_qt.sh                 # everything
+tests/run_qt.sh tabs recording  # only these
 ```
+
+It uses `.venv` by itself, activated or not. The tray case also needs `gir1.2-ayatanaappindicator3-0.1`.
 
 runs, one after the other (needs PySide6 and ffmpeg; with `xvfb-run` it also does the last two lines):
 
