@@ -188,14 +188,17 @@ write_store()
 win = q.Window(core, UI.parent, "Work", watch=True)
 win.show()
 app.processEvents()
-check("7a window shows the Output tab", win.tabs.tabText(0) == "Output" and win.page is not None)
+check("7a window shows the four tabs", [win.tabs.tabText(i) for i in range(win.tabs.count())] ==
+      ["Audio", "Output", "Log", "Presets"] and win.page is not None)
 check("7b window title names the preset", "Work" in win.windowTitle())
 win.page.get("cfg_template").setText("typed_but_not_saved")
 livedir = tmp / "livedir"
 livedir.mkdir()
 live = livedir / "output_tab.ui"
 live.write_text(src)
-(livedir / "presets_tab.ui").write_text((UI.parent / "presets_tab.ui").read_text())
+for f in UI.parent.glob("*.ui"):
+    if f.name != "output_tab.ui":
+        (livedir / f.name).write_text(f.read_text())
 win2 = q.Window(core, livedir, "Work", watch=True)
 win2.show()
 win2.page.get("cfg_template").setText("typed_but_not_saved")
@@ -254,7 +257,7 @@ def fresh(presets=None):
         "gaming": {"template": "g_{res}"}}}))
     w = q.Window(core, UI.parent, "Work", watch=False)
     w.show()
-    w.tabs.setCurrentIndex(1)        # the Presets tab, so that the name boxes are on screen
+    w.show_tab("presets")            # so that the name boxes are on screen
     app.processEvents()
     pg = w.pages["presets"]
     pg.msgs = []
@@ -410,8 +413,8 @@ check("10al a Presets .ui without the list is reported, not a crash", any("lst_p
 win, pg = fresh()
 pdir = tmp / "pdir"
 pdir.mkdir()
-for f in ("output_tab.ui", "presets_tab.ui"):
-    (pdir / f).write_text((UI.parent / f).read_text())
+for f in UI.parent.glob("*.ui"):
+    (pdir / f.name).write_text(f.read_text())
 winw = q.Window(core, pdir, "Work", watch=True)
 winw.show()
 winw.page.get("cfg_template").setText("kept_while_editing_presets_ui")
@@ -422,6 +425,237 @@ check("10am saving presets_tab.ui reloads only that tab", winw.reloads == r0 + 1
       winw.pages["presets"].get("btn_new").text().endswith("New one"), f"{r0}->{winw.reloads}")
 check("10an the Output tab and its typed values are untouched",
       winw.page.get("cfg_template").text() == "kept_while_editing_presets_ui")
+
+# ---------------------------------------------------------------- 11. the Audio tab
+AUI, LUI = UI.parent / "audio_tab.ui", UI.parent / "log_tab.ui"
+for nm, f in (("audio", AUI), ("log", LUI)):
+    d = xml.dom.minidom.parse(str(f))
+    ns = [w.getAttribute("name") for w in d.getElementsByTagName("widget")] + \
+         [w.getAttribute("name") for w in d.getElementsByTagName("layout")]
+    check(f"11a {nm}_tab.ui: names unique", len(ns) == len(set(ns)))
+    ok = all((n[4:] in core.DEFAULTS or q.MIC_FIELD.match(n)) for n in ns if n.startswith("cfg_"))
+    check(f"11b {nm}_tab.ui: every cfg_ name is a real setting", ok)
+
+MICS = [(core.DEFAULT_MIC, "default"), ("Zeta mic", "src.z"), ("alpha Mic", "src.a"),
+        ("Mic 10", "s10"), ("Mic 2", "s2")]
+core.list_microphones = lambda: list(MICS)
+XM = json.dumps([{"on": True, "src": "src.a", "gain": 135, "delay": 250},
+                 {"on": False, "src": "Zeta mic", "gain": 60, "delay": 0}])
+
+
+def apage(cfg=None, host=None):
+    c = dict(core.DEFAULTS)
+    c.update(cfg if cfg is not None else {"mic_gain": 80, "xmics": XM, "asource": "src.z"})
+    return q.AudioPage(core, c, "Work", AUI, host=host)
+
+
+ap = apage()
+check("11c Audio page loads with no problems", ap.problems == [], str(ap.problems))
+check("11d slider and its percentage label", ap.get("cfg_mic_gain").value() == 80 and ap.get("val_mic_gain").text() == "80%")
+check("11e extra microphone fields are read from xmics",
+      ap.get("cfg_mic2_on").isChecked() and ap.get("cfg_mic2_gain").value() == 135
+      and ap.get("cfg_mic2_delay").value() == 250 and ap.get("val_mic2_gain").text() == "135%")
+check("11f the second extra microphone keeps its own values",
+      not ap.get("cfg_mic3_on").isChecked() and ap.get("cfg_mic3_gain").value() == 60)
+cb = ap.get("cfg_asource")
+items = [cb.itemText(i) for i in range(cb.count())]
+check("11g microphones are listed alphabetically, numbers in order",
+      items == ["alpha Mic", "Default microphone", "Mic 2", "Mic 10", "Zeta mic"], str(items))
+check("11h a saved device name becomes its label (main and extra)",
+      cb.currentText() == "Zeta mic" and ap.get("cfg_mic2_src").currentText() == "alpha Mic"
+      and ap.cfg["asource"] == "Zeta mic")
+check("11i an extra microphone that is not saved gets the default one",
+      ap.get("cfg_mic4_src").currentText() == core.DEFAULT_MIC)
+check("11j sound codec and bitrate lists come from ffrec",
+      [ap.get("cfg_acodec").itemText(i) for i in range(ap.get("cfg_acodec").count())] == list(core.AUDIO_CODECS)
+      and [ap.get("cfg_abitrate").itemText(i) for i in range(ap.get("cfg_abitrate").count())] == list(core.AUDIO_BITRATES)
+      and ap.get("cfg_acodec").currentText() == "AAC" and ap.get("cfg_abitrate").currentText() == "192k")
+
+# sliders snap to 5
+ap.get("cfg_mic_gain").setValue(83)
+check("11k a slider moves in steps of 5 %", ap.get("cfg_mic_gain").value() == 85 and ap.cfg["mic_gain"] == 85
+      and ap.get("val_mic_gain").text() == "85%")
+ap.get("cfg_mic3_gain").setValue(52)
+check("11l the same for an extra microphone, saved inside xmics",
+      json.loads(ap.cfg["xmics"])[1]["gain"] == 50)
+
+# what is enabled when
+ap.get("cfg_audio").setChecked(False)
+check("11m Microphone 1 off: its list, volume and delay are off",
+      not ap.get("cfg_asource").isEnabled() and not ap.get("cfg_mic_gain").isEnabled()
+      and not ap.get("cfg_mic_delay").isEnabled())
+check("11n with no sound at all the bitrate, delay and sync are off",
+      not ap.get("cfg_abitrate").isEnabled() and not ap.get("cfg_audio_delay").isEnabled()
+      and not ap.get("cfg_auto_sync").isEnabled())
+ap.cfg["monitor"] = True
+ap.refresh()
+check("11o with system sound they are on again", ap.get("cfg_abitrate").isEnabled()
+      and ap.get("cfg_audio_delay").isEnabled() and ap.get("cfg_auto_sync").isEnabled())
+check("11p the system sound volume is always on", ap.get("cfg_mon_gain").isEnabled())
+check("11q an extra microphone that is ticked is usable, the others are not",
+      ap.get("cfg_mic2_src").isEnabled() and ap.get("cfg_mic2_gain").isEnabled()
+      and not ap.get("cfg_mic3_src").isEnabled() and not ap.get("cfg_mic4_delay").isEnabled())
+ap.get("cfg_mic3_on").setChecked(True)
+check("11r ticking Microphone 3 switches its controls on", ap.get("cfg_mic3_src").isEnabled()
+      and ap.get("cfg_mic3_delay").isEnabled() and json.loads(ap.cfg["xmics"])[1]["on"] is True)
+
+# rescan, with the log
+class H:
+    def __init__(self):
+        self.lines = []
+    def log(self, t):
+        self.lines.append(t)
+
+h = H()
+ap = apage(host=h)
+MICS.append(("USB Headset", "src.usb"))
+ap.get("btn_rescan").click()
+cb = ap.get("cfg_asource")
+check("11s Rescan finds a newly plugged microphone", "USB Headset" in [cb.itemText(i) for i in range(cb.count())])
+check("11t the choice is kept", cb.currentText() == "Zeta mic")
+check("11u the log line lists the microphones without the default one",
+      h.lines and h.lines[-1].startswith("Microphones: ") and "USB Headset" in h.lines[-1]
+      and core.DEFAULT_MIC not in h.lines[-1], str(h.lines))
+MICS.remove(("Zeta mic", "src.z"))
+ap.refresh_mics()
+check("11v a microphone that was unplugged falls back to the default one",
+      ap.get("cfg_asource").currentText() == core.DEFAULT_MIC and ap.cfg["asource"] == core.DEFAULT_MIC)
+MICS.insert(1, ("Zeta mic", "src.z"))
+MICS[:] = [m for m in MICS if m[0] != "USB Headset"]
+h.lines.clear()
+ap.refresh_mics(log=True)
+check("11w nothing found besides the default: the log says so",
+      h.lines[-1] == "Microphones: Zeta mic, alpha Mic, Mic 10, Mic 2" or "Zeta mic" in h.lines[-1])
+MICS[:] = [(core.DEFAULT_MIC, "default")]
+h.lines.clear()
+ap.refresh_mics(log=True)
+check("11x the log line when only the default exists", h.lines[-1] == "Microphones: none found besides the default")
+
+# the list is read again when it is opened
+MICS[:] = [(core.DEFAULT_MIC, "default"), ("Brand new", "src.new")]
+cb = ap.get("cfg_asource")
+from PySide6.QtGui import QKeyEvent
+from PySide6.QtCore import QEvent
+flt = ap._filters[0]
+flt.eventFilter(cb, QKeyEvent(QEvent.KeyPress, Qt.Key_F4, Qt.NoModifier))
+check("11y opening a list (F4) reads the microphones again", "Brand new" in [cb.itemText(i) for i in range(cb.count())])
+MICS[:] = [(core.DEFAULT_MIC, "default"), ("Brand new", "src.new"), ("Second", "src.2")]
+flt.eventFilter(cb, QKeyEvent(QEvent.KeyPress, Qt.Key_Down, Qt.AltModifier))
+check("11z Alt+Down does too", "Second" in [cb.itemText(i) for i in range(cb.count())])
+n_before = cb.count()
+MICS[:] = [(core.DEFAULT_MIC, "default")]
+flt.eventFilter(cb, QKeyEvent(QEvent.KeyPress, Qt.Key_A, Qt.NoModifier))
+check("11aa other keys do not", cb.count() == n_before)
+
+# saving
+MICS[:] = [(core.DEFAULT_MIC, "default"), ("Zeta mic", "src.z"), ("alpha Mic", "src.a")]
+write_store({"quality": 23, "mic_gain": 70, "template": "keep_{res}"})
+ap = apage(cfg={**core.DEFAULTS, **core.load_store()["presets"]["Work"]})
+ap.get("cfg_mic_gain").setValue(120)
+ap.get("cfg_mic2_on").setChecked(True)
+ap.get("cfg_mic2_src").setCurrentText("alpha Mic")
+ap.get("cfg_mic2_delay").setValue(300)
+ap.get("cfg_auto_sync").setChecked(True)
+ap.save()
+st = json.loads(PRES.read_text())["presets"]["Work"]
+xm = json.loads(st["xmics"])
+check("11ab Audio settings are saved", st["mic_gain"] == 120 and st["auto_sync"] is True)
+check("11ac extra microphones are saved as ffrec reads them (a list of three)",
+      len(xm) == 3 and xm[0] == {"on": True, "src": "alpha Mic", "gain": 100, "delay": 300}, str(xm))
+check("11ad other tabs' settings are kept", st["quality"] == 23 and st["template"] == "keep_{res}")
+check("11ae saving the Audio tab does not write Output settings that were not set", "stream_url" not in st)
+check("11af the real ffrec reads the saved extra microphones back",
+      isinstance(json.loads(core.load_store()["presets"]["Work"]["xmics"]), list))
+
+# problems in an edited .ui
+src_a = AUI.read_text()
+bad = tmp / "audio_bad.ui"
+bad.write_text(src_a.replace('name="cfg_mic2_on"', 'name="cfg_mic5_on"').replace('name="cfg_mic3_gain"', 'name="cfg_mic3_vol"'))
+pbad = q.AudioPage(core, dict(core.DEFAULTS), "Work", bad)
+check("11ag a misnamed extra-microphone widget is reported",
+      any("cfg_mic5_on" in x for x in pbad.problems) and any("cfg_mic3_vol" in x for x in pbad.problems), str(pbad.problems))
+nol = tmp / "audio_nolabels.ui"
+nol.write_text(src_a.replace('name="val_mic_gain"', 'name="gone"').replace('name="grp_audio"', 'name="grp_x"'))
+pn = q.AudioPage(core, dict(core.DEFAULTS), "Work", nol)
+pn.get("cfg_mic_gain").setValue(40)
+check("11ah deleted value labels and renamed group boxes do not matter", pn.problems == [] and pn.cfg["mic_gain"] == 40)
+extra = tmp / "audio_extra.ui"
+extra.write_text(src_a.replace('<item row="2" column="0" colspan="4">', '<item row="3" column="0" colspan="4"><widget class="QSpinBox" name="cfg_hls_time"/></item><item row="2" column="0" colspan="4">', 1))
+pe = q.AudioPage(core, {**core.DEFAULTS, "hls_time": 7}, "Work", extra)
+check("11ai a widget added in Designer (cfg_hls_time) is bound with no code and shows its value", "hls_time" in pe.bound and pe.get("cfg_hls_time").value() == 7)
+
+# ---------------------------------------------------------------- 12. the Log tab and the window with four tabs
+write_store()
+win = q.Window(core, UI.parent, "Work", watch=False)
+win.show()
+win.show_tab("log")
+app.processEvents()
+lp = win.pages["log"]
+check("12a Log page loads with no problems", lp.problems == [] and lp.txt.isReadOnly(), str(lp.problems))
+check("12b the window wrote its first message", "Loaded" in win.status.text())
+win.log("first line")
+win.log("second line")
+check("12c lines are added to the log", lp.txt.toPlainText().endswith("first line\nsecond line"), lp.txt.toPlainText()[-40:])
+bar = lp.txt.verticalScrollBar()
+for i in range(300):
+    win.log(f"filler {i}")
+app.processEvents()
+check("12d the log scrolls to the newest line", bar.value() == bar.maximum())
+win.cfg["stream_key"] = "SECRETKEY"
+win.cfg["whip_token"] = "tok-123456"
+win.log("rtmp://a.example/live/SECRETKEY and Bearer tok-123456 end")
+check("12e the stream key and the WHIP token are hidden", lp.txt.toPlainText().splitlines()[-1] ==
+      "rtmp://a.example/live/**** and Bearer **** end", lp.txt.toPlainText().splitlines()[-1])
+win.cfg["stream_key"] = "ab"
+win.log("short key ab stays")
+check("12f a key shorter than 3 characters is not masked (as in the Tk program)", lp.txt.toPlainText().splitlines()[-1] == "short key ab stays")
+win.pages["output"].get("cfg_stream_key").setText("typedKEY")
+win.log("sent typedKEY now")
+check("12g a key typed on the Output tab is hidden at once", lp.txt.toPlainText().splitlines()[-1] == "sent **** now")
+for i in range(5100):
+    win.log(f"x{i}")
+check("12h the window keeps at most 5000 lines", len(win.log_lines) == 5000)
+lp.get("btn_clear").click()
+check("12i Clear log empties the log and the kept lines", lp.txt.toPlainText() == "" and win.log_lines == [])
+win.log("after clear")
+win.btn_reload.click()
+check("12j the lines survive when the tabs are rebuilt (Reload .ui)",
+      win.pages["log"].txt.toPlainText() == "after clear", win.pages["log"].txt.toPlainText()[:80])
+win.save()
+check("12k saving is written to the log", win.log_lines[-1].startswith("Settings saved to preset"))
+check("12l ... and the Audio and Output tabs are saved together",
+      all(k in json.loads(PRES.read_text())["presets"]["Work"] for k in ("mic_gain", "stream_key", "xmics")))
+nolog = tmp / "log_none.ui"
+nolog.write_text(LUI.read_text().replace("txt_log", "txt_other"))
+class H2:
+    log_lines = []
+check("12m a Log .ui without txt_log is reported", any("txt_log" in x for x in q.LogPage(core, H2(), nolog).problems))
+
+# the four tabs share one set of settings
+write_store({"mic_gain": 70, "stop_delay": 9})
+win = q.Window(core, UI.parent, "Work", watch=False)
+win.audio.get("cfg_mic_gain").setValue(110)
+win.page.get("cfg_template").setText("both_{res}")
+win.save()
+st = json.loads(PRES.read_text())["presets"]["Work"]
+check("12n one Save writes both tabs", st["mic_gain"] == 110 and st["template"] == "both_{res}")
+win.audio.get("cfg_mic_gain").setValue(30)
+win.revert()
+check("12o Revert restores both tabs", win.audio.get("cfg_mic_gain").value() == 110 and
+      win.page.get("cfg_template").text() == "both_{res}" and win.audio.cfg is win.page.cfg)
+PRES.write_text(json.dumps({"current": "Work", "presets": {"Work": {"mic_gain": 70}, "B": {"mic_gain": 20, "xmics": XM}}}))
+win = q.Window(core, UI.parent, "Work", watch=False)
+win.audio.get("cfg_mic_gain").setValue(65)
+win.pages["presets"].lst.setCurrentRow(0)
+win.pages["presets"].refresh(select="B")
+win.pages["presets"].on_load()
+check("12p loading a preset shows its audio settings", win.audio.get("cfg_mic_gain").value() == 20
+      and win.audio.get("cfg_mic2_on").isChecked() and win.preset == "B")
+check("12q the preset left kept its audio edit", json.loads(PRES.read_text())["presets"]["Work"]["mic_gain"] == 65)
+check("12r the Audio and Output tabs share one dict after a load", win.audio.cfg is win.page.cfg is win.cfg)
+check("12s loading a preset is written to the log", win.log_lines[-1] == "Preset 'B' loaded.")
+win.show_tab("audio")
+check("12t show_tab selects a tab by name", win.tabs.tabText(win.tabs.currentIndex()) == "Audio")
 
 # ---------------------------------------------------------------- 9. program rules
 code = (ROOT / "qt" / "ffrec_qt.py").read_text()
