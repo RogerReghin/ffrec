@@ -47,6 +47,10 @@ core.detect_caps = lambda dev, screen=False: {"hw_zoom": None, "hw_pan": {"pan_x
                                               "hw_af": None, "hw_focus": None}
 core.source_info = lambda src: {"name": src, "mute": False, "volume": 100}
 COLS = ["red", "green", "blue", "yellow"]
+MJPEG = tmp / "cam.mjpeg"
+subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=640x480:rate=30", "-t", "20",
+                "-c:v", "mjpeg", "-q:v", "5", "-f", "mjpeg", str(MJPEG)], check=True)
+RAW_CAMERA = [False]          # a raw recording copies the camera's own MJPEG pictures
 
 
 def fake_inputs(cmd):
@@ -59,6 +63,11 @@ def fake_inputs(cmd):
                 j += 1
             size = cmd[cmd.index("-video_size", i) + 1]
             rate = cmd[cmd.index("-framerate", i) + 1]
+            if RAW_CAMERA[0]:
+                out += ["-re", "-stream_loop", "-1", "-f", "mjpeg", "-framerate", rate, "-i", str(MJPEG)]
+                k += 1
+                i = j + 2
+                continue
             out += ["-re", "-f", "lavfi", "-i", f"color=c={COLS[k % 4]}:size={size}:rate={rate},drawbox=x=40:y=40:w=100:h=60:color=white:t=fill"]
             k += 1
             i = j + 2
@@ -393,6 +402,98 @@ pv.get("btn_preview").click()
 pump(1)
 e.toggle_cam_window(1)
 check("12i it closes", 1 not in e.cam_win)
+w.close()
+
+# ------------------------------------------------------------------ 13. raw recording, encoded afterwards
+RAW_CAMERA[0] = True
+w = make({"capture": core.CAPTURE_MODES[2], "template": "later", "audio": True})
+e, c = w.engine, w.controls
+record(w, 2)
+check("13a the raw file is the one being written", e.out_path and e.out_path.endswith(".raw.mkv"), str(e.out_path))
+stop_and_wait(w)
+check("13b the encoding afterwards starts", pump(10, lambda: e.postjob is not None or (tmp / "videos" / "later.mp4").exists()))
+check("13c Start is off while it encodes", not c.get("btn_start").isEnabled() or e.postjob is None)
+check("13d the final file appears", pump(60, lambda: (tmp / "videos" / "later.mp4").exists() and e.postjob is None), str(list((tmp / "videos").glob("later*"))))
+pump(0.5)
+info = probe(tmp / "videos" / "later.mp4")
+check("13e it is a normal video with sound", len(info.get("v", [])) == 1 and len(info.get("a", [])) == 1)
+check("13f the bar names the final file", "later.mp4" in c.get("lbl_saved").text(), c.get("lbl_saved").text())
+check("13g Start is back", c.get("btn_start").isEnabled())
+w.close()
+RAW_CAMERA[0] = False
+
+# ------------------------------------------------------------------ 14. two passes afterwards
+w = make({"rc": core.RATE_MODES[1], "two_pass": True, "vkbps": 800, "template": "tp"})
+e, c = w.engine, w.controls
+record(w, 2)
+stop_and_wait(w)
+check("14a the two-pass job starts", pump(10, lambda: e.twopass is not None or any("two" in l.lower() for l in w.log_lines)))
+check("14b it ends and says so", pump(90, lambda: e.twopass is None), str(w.log_lines[-3:]))
+check("14c the file with two passes exists", any((tmp / "videos").glob("tp_2pass.mp4")), str(list((tmp / "videos").glob("tp*"))))
+check("14d Start is back", c.get("btn_start").isEnabled())
+w.close()
+
+# ------------------------------------------------------------------ 15. the sound and the sync are checked
+core.fix_sync = lambda path, delta: (True, f"Audio shifted by {delta * 1000:+.0f} ms.")
+w = make({"audio": True, "auto_sync": True, "template": "sync"})
+e, c = w.engine, w.controls
+record(w, 2)
+check("15a the start of each input is read from ffmpeg's log", pump(3, lambda: 0 in e._starts and 1 in e._starts), str(e._starts))
+e._starts = {0: 0.0, 1: 0.2}
+stop_and_wait(w)
+check("15b the sync check is in the log", any(l.startswith("Sync check:") for l in w.log_lines), str(w.log_lines[-6:]))
+check("15c a shift is corrected", pump(10, lambda: e.fixing is None and any("shifted" in l for l in w.log_lines)), str(w.log_lines[-4:]))
+check("15d the bar shows the shift", "sync" in c.get("lbl_saved").text(), c.get("lbl_saved").text())
+w.close()
+core.silence_level = lambda path, seconds=900: -90
+w = make({"audio": True, "template": "quiet"})
+record(w, 1.5)
+stop_and_wait(w)
+check("15e a silent recording is reported", pump(5, lambda: any("NO SOUND" in l for l in w.log_lines)), str(w.log_lines[-4:]))
+w.close()
+
+# ------------------------------------------------------------------ 16. the web server for HLS
+import urllib.request
+hls = tmp / "hls_out"
+w = make({"hls_on": True, "hls_dir": str(hls), "hls_time": 1, "serve_on": True, "serve_port": 0, "audio": True, "template": "live"})
+e = w.engine
+record(w, 3.5)
+served = [l for l in w.log_lines if l.startswith("Serving hls")]
+check("16a the log says where the stream is served", bool(served), str(w.log_lines[-8:]))
+if served:
+    url = served[0].split(": ", 1)[1]
+    try:
+        body = urllib.request.urlopen(url, timeout=3).read().decode()
+    except Exception as ex:
+        body = repr(ex)
+    check("16b the playlist can be fetched", "#EXTM3U" in body, body[:100])
+stop_and_wait(w)
+check("16c the HLS files were written", any(hls.glob("*.ts")) or any(hls.glob("*.m4s")), str(list(hls.glob("*"))))
+check("16d the server stops with the recording", e.live_server is None)
+w.close()
+
+# ------------------------------------------------------------------ 17. closing the window while recording
+w = make({"template": "closing"})
+e = w.engine
+record(w, 1.5)
+e.messagebox.answers = False
+w.close()
+check("17a closing asks first, and No keeps recording", e.proc is not None and e.proc.poll() is None)
+e.messagebox.answers = True
+w.close()
+check("17b Yes stops the recording and closes", pump(5, lambda: e.proc is None or e.proc.poll() is not None))
+check("17c the file was finished properly", (tmp / "videos" / "closing.mp4").exists() and probe(tmp / "videos" / "closing.mp4").get("dur", 0) > 0.5)
+
+# ------------------------------------------------------------------ 18. presets cannot be switched during a recording
+w = make({"template": "busy"})
+e = w.engine
+PRES.write_text(json.dumps({"current": "P", "presets": {"P": json.loads(PRES.read_text())["presets"]["P"], "Q": {"quality": 30}}}))
+record(w, 1.5)
+w.load_preset("Q")
+check("18a loading a preset is refused while recording", w.preset == "P" and any("Load preset" in t for _k, t, _x in e.messagebox.calls))
+stop_and_wait(w)
+w.load_preset("Q")
+check("18b it works once recording has stopped", w.preset == "Q" and w.cfg["quality"] == 30)
 w.close()
 
 print("\n" + ("ALL QT RECORDING PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))

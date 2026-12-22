@@ -36,6 +36,9 @@ UIDIR = q.DEFAULT_UI.parent
 core.list_cameras = lambda: [("/dev/video0", "Cam A"), ("/dev/video2", "Cam B"), ("/dev/video4", "Cam C")]
 core.list_screens = lambda *a, **k: []
 core.detect_modes = lambda dev: {"1920x1080": [30, 15], "1280x720": [60, 30]}
+core.detect_caps = lambda dev, screen=False: {"hw_zoom": None, "hw_pan": {"pan_x": None, "pan_y": None},
+                                              "hw_flip": {"flip_h": False, "flip_v": False},
+                                              "hw_af": "focus_automatic_continuous", "hw_focus": (0, 255, 1, 0)}
 XC = json.dumps([{"on": True, "dev": "", "res": "Auto", "fps": "Auto"}] * 3)
 
 
@@ -128,9 +131,17 @@ cc = json.loads(win.cfg.get("camcfg", "{}")) if win.cfg.get("camcfg") else {}
 check("5h another camera keeps its own zoom in camcfg", n >= 2 and bool(cc) and abs(win.cfg["zoom_digital"] - 1.0) < 1e-6, str(cc))
 pv.get("cb_ctl").setCurrentIndex(0)
 check("5i going back shows camera 1's value", pv.get("cfg_zoom_digital").value() == 100)
-pv.on_test()
-check("5j unfinished buttons say so", "not available" in pv.get("lbl_result").text())
-check("5k ... and write it to the log", "not available" in win.log_lines[-1])
+called = []
+for name in ("test_camera", "toggle_preview", "toggle_detach", "check_zoom", "open_image_dialog", "reselect_screen"):
+    setattr(win.engine, name, lambda n=name: called.append(n))
+for btn in ("btn_test", "btn_preview", "btn_detach", "btn_image"):
+    pv.get(btn).click()
+pv.on_zcheck()          # (disabled for this camera: it has no hardware zoom)
+pv.on_reselect()        # (hidden: the source is not a Wayland screen)
+check("5j every button of the tab calls the recording code", called == ["test_camera", "toggle_preview", "toggle_detach", "open_image_dialog", "check_zoom", "reselect_screen"], str(called))
+check("5j2 Check zoom is off and Choose is hidden for this camera", not pv.get("btn_zcheck").isEnabled() and pv.get("btn_reselect").isHidden())
+win.effects.get("btn_fx_prev").click()
+check("5k the Effects tab's preview button starts the same preview", called[-1] == "toggle_preview" and len(called) == 7, str(called))
 
 # ------------------------------------------------ Effects
 win.cfg["vfx"] = "{}"
@@ -180,8 +191,10 @@ check("6o the sound test buttons exist", all(fx.get(n) for n in ("btn_atest", "b
 # ------------------------------------------------ the whole window
 win.show_tab("effects")
 check("7a show_tab finds the new tabs", win.tabs.tabText(win.tabs.currentIndex()) == "Effects")
-win.controls.on_start()
-check("7b Start says recording is not available", "not available" in win.controls.get("lbl_state").text())
+started = []
+win.engine.start = lambda: started.append(1)
+win.controls.get("btn_start").click()
+check("7b the Start button starts the recording code", started == [1])
 check("7c Stop and Open are off", not win.controls.get("btn_stop").isEnabled() and not win.controls.get("btn_open").isEnabled())
 win.save_current()
 saved = json.loads(PRES.read_text())["presets"]["Work"]
