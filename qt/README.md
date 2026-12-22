@@ -1,8 +1,9 @@
 # ffrec, Qt proof of concept (branch `qt-poc`)
 
-The **Audio**, **Output**, **Log** and **Presets** tabs of ffrec drawn with Qt, built at run time from
-`.ui` files that you can edit in **Qt Designer** (`ui/audio_tab.ui`, `ui/output_tab.ui`,
-`ui/log_tab.ui`, `ui/presets_tab.ui`). The Tk program (`../ffrec.py`) is not changed and keeps working; this is a
+**All the tabs** of ffrec (Preview, Video, Audio, Effects, Output, Log, Presets) and the Start/Stop bar,
+drawn with Qt and built at run time from `.ui` files that you can edit in **Qt Designer**
+(`ui/preview_tab.ui`, `video_tab.ui`, `audio_tab.ui`, `effects_tab.ui`, `output_tab.ui`, `log_tab.ui`,
+`presets_tab.ui`, `controls_bar.ui`). **Recording is not part of it yet** (see the end). The Tk program (`../ffrec.py`) is not changed and keeps working; this is a
 separate window that uses the real ffrec code for the logic (file names, the output plan, muxer
 checks, presets) and reads and writes the same presets file.
 
@@ -12,10 +13,12 @@ checks, presets) and reads and writes the same presets file.
 pip install -r qt/requirements.txt        # PySide6 (Qt for Python)
 python3 qt/ffrec_qt.py                    # your real presets (~/.config/ffrec/presets.json)
 python3 qt/ffrec_qt.py --presets /tmp/try.json   # or a copy, to play safely
+python3 qt/ffrec_qt.py --tab video        # start on a tab: preview video audio effects output log presets
+python3 qt/ffrec_qt.py --ui-dir ~/my_ui   # use a copy of the ui folder (the one you edit)
 ```
 
-Nothing is written until you press **Save to preset**; it then updates only the settings that are on
-the Audio and Output tabs, in the current preset, in one write. **Revert** goes back to the saved values.
+Nothing is written until you press **Save to preset**; it then writes the settings of every tab
+into the current preset, in one write. **Revert** goes back to the saved values.
 
 ## Edit the layout yourself
 
@@ -39,6 +42,12 @@ Move, resize, rename the text of, add or delete widgets freely. Only the **objec
 | `txt_log` | **Log tab.** The log (a `QPlainTextEdit`, required). `btn_clear` empties it. Stream keys and WHIP tokens are replaced by `****`, as in the Tk program. |
 | `lst_presets` | **Presets tab.** The list of presets (a `QListWidget`; the tab cannot work without it). |
 | `btn_new`, `btn_load`, `btn_rename`, `btn_clone`, `btn_delete` | **Presets tab.** Create, load, rename (in the list, also F2), clone and delete the selected preset. Load and Delete switch off by themselves when they are not allowed. |
+| `cfg_cam2_on`, `cfg_cam2_dev`, `cfg_cam2_res`, `cfg_cam2_fps` (also 3 and 4) | **Video tab.** The extra cameras (kept as the JSON list `xcams`). |
+| Colour buttons `cfg_box_c1`… | A `QPushButton` named after a colour setting opens the colour dialog and shows the colour. |
+| Slider properties `divisor`, `format` | Add them as dynamic properties in Designer: a slider with `divisor` 100 shows value/100, `format` is a Python format for its `val_<setting>` label (`×{:.1f}`, `{:+.2f}`). |
+| `host_pos1`…`host_pos4`, `host_fx_video`, `host_fx_sound` | Empty `QWidget`s that the program fills with the picture-in-picture place grids and the two effect lists. Move and resize them, keep the names. |
+| `cb_ctl`, `cb_fxcam`, `cb_atest_src` | The "Controls for", "Apply to" and "Sound to test" lists, filled by the program. |
+| `btn_start`, `btn_stop`, `btn_open` | **Controls bar.** Shown, but recording is not wired in yet: Start says so. |
 | `lbl_preview`, `lbl_one_note`, `lbl_serve`, `lbl_whip`, `lbl_vcam` | Labels the program fills in (empty ones are hidden). Delete any you do not want. |
 
 On the Presets tab the same rules as in the Tk version apply: names are unique without regard to case,
@@ -54,14 +63,18 @@ detected virtual cameras) are filled by the program.
 ## Tests
 
 ```
-tests/run_qt.sh        # 156 checks, no screen needed (Qt "offscreen")
+tests/run_qt.sh        # about 210 checks in two files, no screen needed (Qt "offscreen")
 ```
 
 ## What this proves, and what it leaves open
 
 - The tab layout can live in a `.ui` file and be changed without code.
 - The existing logic is reused unchanged, so the Tk and Qt versions cannot drift apart on it.
-- Not done yet: the other tabs (Video, Effects, Preview), the recording buttons, the preview, a window that shares one
-  process with the recording code. Qt and Tk cannot share one window, so going further means moving
-  the program tab by tab (and splitting the logic out of the Tk window class first).
+- Every tab is there and editable as a `.ui`; a change on one tab shows on the others (sound lists on Video,
+  camera lists on Preview and Effects, the file name on Output).
+- Not done yet, and shown as "not available yet" in the window: **recording** (Start/Stop), the live
+  **preview**, the camera test, the image adjustments dialog, hardware zoom/pan/tilt, choosing a screen area
+  through the Wayland portal. A window that shares one process with the recording code is also open: Qt and Tk
+  cannot share one window, so going further means splitting the logic out of the Tk window class first.
+- Tested only without a screen and without cameras (the camera lists are faked in the tests).
 - The look is Qt's "Fusion" style, not the flat ttk look of the Tk version.
