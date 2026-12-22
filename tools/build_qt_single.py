@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Build ffrec.qt.vNN.py: ONE file with the ffrec core, the Qt window and the .ui files inside.
-Usage: python3 tools/build_qt_single.py 63 [out_dir]"""
-import base64, hashlib, io, sys, zipfile
+"""Build ffrec.qt.v1.NN.P.py: ONE file with the ffrec core, the Qt window and the .ui files inside.
+Usage: python3 tools/build_qt_single.py [version] [out_dir]     (the version is APP_VERSION of ffrec.py if not given)"""
+import base64, hashlib, io, re, sys, zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-num = sys.argv[1].lstrip("v")
+num = (sys.argv[1] if len(sys.argv) > 1 else
+       re.search(r'^APP_VERSION = "(.*?)"', (ROOT / "ffrec.py").read_text(), re.M)[1]).lstrip("v")
 out = Path(sys.argv[2] if len(sys.argv) > 2 else ROOT) / f"ffrec.qt.v{num}.py"
 
 buf = io.BytesIO()
@@ -32,7 +33,7 @@ and the program reloads them when you save them, so edit those. Options:
     --reset-ui     put the original .ui files back (your edited ones are saved as *.bak)
     --extract DIR  unpack the whole source tree (ffrec.py, qt/*.py, qt/ui/*.ui) to DIR
     --help         the other options (--presets FILE, --preset NAME, --tab NAME, ...)
-Recording uses the same code as ffrec v62 (presets are shared with the Tk program).
+The presets are shared with the Tk program.
 """
 import base64, io, os, shutil, sys, zipfile
 from pathlib import Path

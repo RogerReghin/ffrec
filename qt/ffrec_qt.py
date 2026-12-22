@@ -26,6 +26,8 @@ draws and connects. When the .ui file is saved in Designer the window rebuilds i
 values you have typed.
 """
 import argparse
+import json
+import subprocess
 import sys
 
 from qtbase import *            # noqa: F401,F403  (the helpers and Qt classes, also used by the tests)
@@ -33,6 +35,8 @@ from qtbase import SettingsPage, UiPage
 from pages_video import PreviewPage, VideoPage
 from pages_fx import EffectsPage, EffectStackWidget
 from host import Host, normalise
+from navbar import MARGIN, MenuButton, NavBar
+from PySide6.QtGui import QIcon
 import style
 
 
@@ -468,7 +472,7 @@ class PresetsPage(UiPage):
 
 
 class ControlsPage(UiPage):
-    """The bar under the tabs: Start, Stop, Open video and Open folder. They call the recording code
+    """The bar at the bottom: Start, Stop, Open video and Open folder. They call the recording code
     (host.py); the status line and the name of the last file are shown here."""
 
     def __init__(self, core, host, ui_path=CONTROLS_UI, parent=None):
@@ -492,10 +496,11 @@ class ControlsPage(UiPage):
 class Window(QMainWindow):
     TABS = (("preview", "Preview", "preview_tab.ui"), ("video", "Video", "video_tab.ui"),
             ("audio", "Audio", "audio_tab.ui"), ("effects", "Effects", "effects_tab.ui"),
-            ("output", "Output", "output_tab.ui"), ("log", "Log", "log_tab.ui"),
-            ("presets", "Presets", "presets_tab.ui"))
+            ("output", "Output", "output_tab.ui"), ("presets", "Presets", "presets_tab.ui"),
+            ("log", "Log", "log_tab.ui"))        # the last one is at the bottom of the bar on the left
     SETTINGS_TABS = ("preview", "video", "audio", "effects", "output")   # the tabs that show settings
     CONTROLS = "controls_bar.ui"
+    REPOSITORY = "https://github.com/RogerReghin/ffrec"
 
     def __init__(self, core, ui_dir=DEFAULT_UI_DIR, preset=None, watch=True, dev=False):
         super().__init__()
@@ -519,17 +524,35 @@ class Window(QMainWindow):
         top = QFrame()                           # the preset in use, always visible at the top
         top.setObjectName("preset_bar")
         row = QHBoxLayout(top)
-        row.setContentsMargins(14, 7, 14, 7)
+        row.setContentsMargins(MARGIN, 4, 14, 4)
+        self.nav = NavBar([(k, t) for k, t, _f in self.TABS], core.APP_VERSION, self.REPOSITORY)
+        self.nav.version.clicked.connect(self.open_repository)
+        self.btn_menu = MenuButton(self.nav)     # above the icons of the bar on the left
+        self.btn_menu.clicked.connect(lambda: self.set_icons_only(not self.nav.icons_only))
+        row.addWidget(self.btn_menu)
+        row.addSpacing(6)
         self.lbl_preset = QLabel("")
         self.lbl_preset.setObjectName("lbl_preset")
         self.lbl_preset.setTextFormat(Qt.PlainText)
-        row.addWidget(self.lbl_preset)
+        row.addWidget(self.lbl_preset, 1)
         col.addWidget(top)
-        self.tabs = QTabWidget()
-        body = QVBoxLayout()
-        body.setContentsMargins(10, 6, 10, 0)
-        body.addWidget(self.tabs)
+        self.tabs = QTabWidget()                 # holds the tabs; the bar on the left selects them
+        self.tabs.setObjectName("main_tabs")
+        self.tabs.tabBar().hide()
+        self.nav.chosen.connect(self.show_tab)
+        self.tabs.currentChanged.connect(lambda _i: self._show_selected())
+        body = QHBoxLayout()                     # the bar on the left goes down to the bottom of the window
+        body.setSpacing(0)
+        body.addWidget(self.nav)
+        right = QVBoxLayout()
+        right.setSpacing(0)
+        page_area = QVBoxLayout()
+        page_area.setContentsMargins(10, 6, 10, 0)
+        page_area.addWidget(self.tabs)
+        right.addLayout(page_area, 1)
+        body.addLayout(right, 1)
         col.addLayout(body, 1)
+        self.set_icons_only(self._look().get("icons_only"), save=False)
         self.dev_bar = QWidget()                 # only with --dev: what happened to the .ui files
         row = QHBoxLayout(self.dev_bar)
         row.setContentsMargins(14, 6, 14, 0)
@@ -540,12 +563,13 @@ class Window(QMainWindow):
         self.btn_reload.clicked.connect(lambda: self.reload_ui())
         row.addWidget(self.btn_reload)
         self.dev_bar.setVisible(dev)
-        col.addWidget(self.dev_bar)
+        right.addWidget(self.dev_bar)
         self.controls_slot = QVBoxLayout()
-        col.addLayout(self.controls_slot)
+        right.addLayout(self.controls_slot)
         self.setCentralWidget(central)
         even_out(central)
         self._show_title()
+        self.nav.setFocus()                      # so that no button is marked when the window opens
 
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
@@ -567,7 +591,7 @@ class Window(QMainWindow):
         return normalise(self.core, cfg)
 
     def _show_title(self):
-        self.setWindowTitle(f"ffrec {self.core.APP_VERSION} — Qt proof of concept — preset: {self.preset}")
+        self.setWindowTitle("ffrec")
         self.lbl_preset.setText("Current preset: " + self.core.shorten(self.preset, 90))
 
     @property
@@ -596,8 +620,47 @@ class Window(QMainWindow):
 
     def show_tab(self, which):
         keys = [k for k, _t, _f in self.TABS]
-        self.tabs.setCurrentIndex(keys.index(which) if isinstance(which, str) else
-                                  max(0, min(int(which), len(keys) - 1)))
+        key = which if isinstance(which, str) else keys[max(0, min(int(which), len(keys) - 1))]
+        if key in self.pages:                    # (not there when its .ui file could not be loaded)
+            self.tabs.setCurrentWidget(self.pages[key].widget)
+        self._show_selected()
+
+    # ---- the bar on the left
+    def _show_selected(self):
+        for key, page in self.pages.items():
+            if page.widget is self.tabs.currentWidget():
+                self.nav.select(key)
+
+    def open_repository(self):
+        """The version number was clicked: show the project in the browser of the desktop. (Not with Qt's
+        openUrl: the browser must not get the libraries of the AppImage.)"""
+        try:
+            subprocess.Popen(["xdg-open", self.REPOSITORY], env=self.core.host_env(),
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as e:
+            self.log(f"Could not open {self.REPOSITORY}: {e}")
+
+    def _look_file(self):
+        """The look of the window is kept next to the presets (presets.window.json), not in them: it is not a
+        setting of a recording."""
+        return Path(self.core.PRESETS_FILE).with_suffix(".window.json")
+
+    def _look(self):
+        try:
+            look = json.loads(self._look_file().read_text())
+            return look if isinstance(look, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def set_icons_only(self, on, save=True):
+        self.nav.set_icons_only(bool(on))
+        self.btn_menu.tell()
+        if save:
+            try:
+                self._look_file().parent.mkdir(parents=True, exist_ok=True)
+                self._look_file().write_text(json.dumps({**self._look(), "icons_only": bool(on)}))
+            except OSError as e:
+                self.log(f"Could not save the look of the window: {e}")
 
     # ---- the log
     def secrets(self):
@@ -755,7 +818,7 @@ class Window(QMainWindow):
             idx = [k for k, _t, _f in self.TABS].index(key)
             self.tabs.blockSignals(True)
             if old:
-                self.tabs.removeTab(idx)
+                self.tabs.removeTab(self.tabs.indexOf(old.widget))
                 old.widget.deleteLater()
                 old.deleteLater()
             self.tabs.insertTab(idx, page.widget, title)
@@ -765,6 +828,7 @@ class Window(QMainWindow):
                 page.changed.connect(lambda p=page: self.cross_refresh(p))
             self.reloads += 1
         self.tabs.setCurrentIndex(max(cur, 0))
+        self._show_selected()
         if any(k in self.SETTINGS_TABS for k in keys):
             self.engine._caps_cache.clear()
             self.engine._modes_cache.clear()
@@ -831,7 +895,7 @@ class Window(QMainWindow):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="ffrec with the Qt window (same recording code as ffrec v62)")
+    ap = argparse.ArgumentParser(description="ffrec: record cameras, the screen and sound")
     ap.add_argument("--ui-dir", default=str(DEFAULT_UI_DIR),
                     help="folder with the .ui files (default: qt/ui)")
     ap.add_argument("--presets", help="use this presets file instead of ~/.config/ffrec/presets.json")
@@ -840,7 +904,7 @@ def main(argv=None):
     ap.add_argument("--dev", action="store_true", help="show the line about the .ui files, with Reload")
     ap.add_argument("--screenshot", metavar="PNG",
                     help="save a picture of the window and quit (of the tab chosen with --tab)")
-    ap.add_argument("--tab", default="preview", help="tab to show first: preview, video, audio, effects, output, log or presets")
+    ap.add_argument("--tab", default="preview", help="tab to show first: preview, video, audio, effects, output, presets or log")
     args = ap.parse_args(argv)
     if args.screenshot:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -848,6 +912,11 @@ def main(argv=None):
     if args.presets:
         use_presets_file(core, args.presets)
     app = QApplication(sys.argv[:1])
+    app.setApplicationName("ffrec")
+    app.setDesktopFileName("ffrec")              # the desktop finds the icon with it
+    icon = Path(os.environ.get("APPDIR", "/none")) / "ffrec.png"
+    if icon.is_file():
+        app.setWindowIcon(QIcon(str(icon)))
     win = Window(core, args.ui_dir, args.preset, watch=not args.no_watch, dev=args.dev)
     win.show_tab(int(args.tab) if args.tab.isdigit() else args.tab)
     win.show()

@@ -4,20 +4,18 @@ Last updated 2026-12-22. Update this file when something here changes.
 
 ## Versions
 
-- **Tk: v62**, on `main`. `ffrec.py` on `qt-poc` has one fix more: `-nostdin` for the ffmpeg
-  helpers (see the changelog). `main` does not have it yet.
-- **Qt: v63**, on `qt-poc`. All tabs are `.ui` files and it records, using the v62 recording code.
-  `ffrec.qt.v63.py` was built from this branch with `tools/build_qt_single.py`. Its window title still says v62,
-  because it shows the version of `ffrec.py`.
-- Qt stays at v63 while the problems of the Qt proof of concept are fixed: rebuild with
-  `tools/build_qt_single.py 63`, and go up to v64 only when told to.
-- Fixed in v63 since its first build: the preview not following the settings and presets, the program staying open while
-  the preview was detached, uneven sizes of buttons and lists, and screen sharing limited to 1920x1080.
+- **v1.63.0** (was v63), on `qt-poc`: the Tk program and the Qt window have one version, `APP_VERSION` in `ffrec.py`.
+  `main` still has v62.
+- Next: the Qt version becomes the main one and the Tk window is removed. The recording code is still inside the Tk
+  class `App` of `ffrec.py`, so it has to be moved out of it first; the AppImage carries Tk only for that reason.
+- `ffrec.qt.v1.63.0.py` and `ffrec.v1.63.0.appimage` were built from this branch.
 
 ## Tested
 
-- Tk suite: 47 of 47 pass on Zorin OS 18, with the current code.
-- Qt suite: 14 of 14 pass on Zorin OS 18, with the current v63 (`preview`, `sizes` and `terminal` are new).
+- Tk suite: 47 of 47 pass on Zorin OS 18, before the version number and `host_env` were changed.
+- Qt suite: 14 of 14 passed on Zorin OS 18 before the bar on the left; 15 tests now (`navbar` is new), run it again.
+- The AppImage: starts on Wayland and X11 with the desktop's font; `output`, `tabs`, `preview` and `recording` pass with
+  its own Python, Qt and ffmpeg (inside the VSCodium Flatpak).
 - Both suites use simulated cameras, microphones, Wayland portal and tray.
 
 ## To check on the real machine, with the Qt version
@@ -36,8 +34,7 @@ Last updated 2026-12-22. Update this file when something here changes.
 
 - Run `tests/run_qt.sh` on Zorin, from a normal terminal: the VSCodium Flatpak has its own Python 3.14 and no
   tkinter or xvfb, so the suites cannot run fully there.
-- UI changes to the Qt version were on hold until it recorded fully. It does now, so they are next.
-- The v62 AppImage is built but not published as a GitHub release.
+- The v1.63.0 AppImage is built, not published yet (v62 is the published one).
 - The test script fixes are on `qt-poc` only. `main` still has the old `tests/run_all.sh`, which reports false
   results when `xvfb` is missing.
 - No licence chosen.

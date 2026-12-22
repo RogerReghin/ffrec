@@ -9,7 +9,7 @@ for m in tkinter gi; do
   /usr/bin/python3.12 -c "import $m" 2>/dev/null || { echo "Cannot run the tests: /usr/bin/python3.12 has no module $m"; echo "Install with:  $APT_LINE"; exit 2; }
 done
 ONLY=" $* "
-V=$(grep -m1 '^APP_VERSION' "$ROOT/../ffrec.py" | sed 's/.*"\(v[0-9]*\)".*/\1/')
+V=$(grep -m1 '^APP_VERSION' "$ROOT/../ffrec.py" | sed 's/.*"\(v[0-9.]*\)".*/\1/')
 WORK=$(mktemp -d)
 cp -r "$ROOT"/. "$WORK"/
 mkdir -p "$WORK/appimage" "$WORK/v24mod" "$WORK/out_aud" "$WORK/out_lost" "$WORK/out_scr" "$WORK/out_tray"
@@ -18,7 +18,7 @@ find "$WORK" \( -name '*.py' -o -name '*.sh' \) -exec sed -i "s#/home/claude/wor
 APP=$WORK/appimage/ffrec.$V.py
 cd "$WORK"
 for f in t_v24.py t_v24b.py t_v24c.py t_v27.py t_v26.py t_v29.py t_v30.py t_v31.py t_v33.py t_v35.py t_v36.py t_v36b.py t_v37.py t_v38.py t_v39.py t_v40a.py t_v41.py t_v42.py t_v44.py t_v45.py t_v46.py t_v47.py t_v48.py t_v49.py t_v51.py t_v52.py t_v53.py t_v54.py t_probe.py t_persist.py t_fuzz.py reg/*.py; do
-  sed -i "s#appimage/ffrec\.v[0-9]*\.py#appimage/ffrec.$V.py#" $f 2>/dev/null
+  sed -i "s#appimage/ffrec\.v[0-9.]*\.py#appimage/ffrec.$V.py#" $f 2>/dev/null
 done
 cp $APP v24mod/ffrec.py
 LOGS="$WORK/logs"; mkdir -p "$LOGS"

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPalette, QPen, QPolygonF
+from PySide6.QtWidgets import QApplication
 
 LIGHT = {"bg": "#f4f5f7", "field": "#ffffff", "border": "#d5d9e0", "text": "#1f2328", "muted": "#6b7280",
          "bar": "#e9ebef", "btn": "#e6e8ec", "hover": "#d9dce2", "pressed": "#cbd0d8",
@@ -26,9 +27,9 @@ SHEET = """
 QMainWindow, QDialog { background: @bg@; }
 QToolTip { background: @field@; color: @text@; border: 1px solid @border@; padding: 3px; }
 
-QFrame#preset_bar, QFrame#status_bar { background: @bar@; border: none; }
+QFrame#preset_bar, QFrame#status_bar, QFrame#nav_bar { background: @bar@; border: none; }
 QLabel#lbl_preset { font-weight: bold; }
-QLabel#lbl_saved { color: @muted@; }
+QLabel#lbl_saved, QLabel#lbl_version { color: @muted@; }
 
 QPushButton, QToolButton { background: @btn@; color: @text@; border: none; border-radius: 4px; padding: 5px 12px; }
 QToolButton { padding: 5px 6px; }
@@ -88,6 +89,7 @@ QSlider::sub-page:horizontal:disabled { background: @thumb@; }
 QSlider::handle:horizontal:disabled { background: @thumb_hover@; }
 
 QTabWidget::pane { border: none; border-top: 1px solid @border@; }
+QTabWidget#main_tabs::pane { border: none; }
 QTabBar { background: transparent; }
 QTabBar::tab { background: transparent; color: @muted@; border: none; border-bottom: 2px solid transparent; padding: 7px 14px; }
 QTabBar::tab:hover { color: @text@; background: @btn@; }
@@ -179,6 +181,11 @@ def palette(dark):
 
 def is_dark(app):
     return app.styleHints().colorScheme() == Qt.ColorScheme.Dark
+
+
+def colours():
+    """The colours in use, for the widgets that paint themselves."""
+    return DARK if QApplication.instance().property("ffrec_dark") else LIGHT
 
 
 def apply(app):

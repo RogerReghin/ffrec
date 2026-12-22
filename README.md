@@ -39,7 +39,8 @@ PipeWire or PulseAudio for sound, VAAPI drivers if you want hardware encoding, a
 ## Run
 
 ```
-python3 ffrec.py
+python3 ffrec.py                  # the Tk window
+.venv/bin/python qt/ffrec_qt.py   # the Qt window, see qt/README.md
 ```
 
 ## Tests
@@ -56,8 +57,8 @@ quietly break something that worked.
 
 ## AppImage
 
-`packaging/build_appimage.sh` builds a self-contained `ffrec.vNN.appimage` (Python, Tk, GTK, ffmpeg,
-GStreamer and the helper tools inside). See the comments in the script for what it needs.
+`packaging/build_appimage.sh` builds a self-contained `ffrec.vX.Y.Z.appimage` with the Qt window (Python, Qt, GTK,
+ffmpeg, GStreamer and the helper tools inside). See the comments in the script for what it needs.
 
 ## Versions
 

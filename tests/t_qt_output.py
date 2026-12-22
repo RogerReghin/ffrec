@@ -189,8 +189,8 @@ win = q.Window(core, UI.parent, "Work", watch=True)
 win.show()
 app.processEvents()
 check("7a window shows the seven tabs", [win.tabs.tabText(i) for i in range(win.tabs.count())] ==
-      ["Preview", "Video", "Audio", "Effects", "Output", "Log", "Presets"] and win.page is not None)
-check("7b window title names the preset", "Work" in win.windowTitle())
+      ["Preview", "Video", "Audio", "Effects", "Output", "Presets", "Log"] and win.page is not None)
+check("7b the window title is only ffrec; the bar names the preset", win.windowTitle() == "ffrec" and "Work" in win.lbl_preset.text())
 win.page.get("cfg_template").setText("typed_but_not_saved")
 livedir = tmp / "livedir"
 livedir.mkdir()
@@ -384,7 +384,7 @@ check("10aa the preset that was left kept what was on screen", cur["presets"]["W
 check("10ab the Output tab now shows the loaded preset", win.page.get("cfg_stop_delay").value() == 3
       and win.page.preset == "Interview")
 check("10ac the list marks the new preset in use", "Interview   (in use)" in labels(win.pages["presets"]))
-check("10ad the window title names it", "Interview" in win.windowTitle())
+check("10ad the bar at the top names it", "Interview" in win.lbl_preset.text() and win.windowTitle() == "ffrec")
 check("10ae the Presets page is rebuilt for the same window (still working)",
       win.pages["presets"].host is win)
 
@@ -399,7 +399,7 @@ check("10af renaming the preset in use renames it and keeps it current",
 check("10ag on-screen settings go under the new name", cur["presets"]["Show"]["template"] == "{preset}_clip")
 check("10ah the {preset} token in the preview follows", win.page.get("lbl_preview").text().startswith("→ Show_clip"),
       win.page.get("lbl_preview").text())
-check("10ai the title and the top bar follow", "Show" in win.windowTitle() and "Show" in win.lbl_preset.text())
+check("10ai the title and the top bar follow", "Show" in win.lbl_preset.text() and win.windowTitle() == "ffrec")
 
 # menu, missing list, live reload
 m = pg.build_menu()

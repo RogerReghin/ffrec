@@ -11,9 +11,9 @@ A Linux camera, screen and audio recorder built on ffmpeg. `HANDOFF.md` says whe
 ## Rules
 
 - Always answer and write everything in plain US English, even when the request is in Portuguese.
-- Deliver only the Python file: `ffrec.vNN.py`, or `ffrec.qt.vNN.py` for Qt. Go up one version per delivery,
-  unless told to stay on the current one.
-- Build the AppImage (`ffrec.vNN.appimage`) only when asked.
+- Deliver only the Python file: `ffrec.qt.v1.NN.P.py` (`APP_VERSION` in `ffrec.py` is the version). Go up one version per
+  delivery, unless told to stay on the current one.
+- Build the AppImage (`ffrec.v1.NN.P.appimage`) only when asked.
 - Before each delivery, run the full regression suite and add tests for what changed. Do not break what worked.
 - Say what was tested only with simulated devices, so it can be checked on the real machine.
 - Interface: flat look, system default font, no sv-ttk. Never set the main window's position. Keep camera and
@@ -38,14 +38,15 @@ python3 ffrec.py                                          # Tk
 .venv/bin/python qt/ffrec_qt.py --presets /tmp/try.json   # Qt with scratch presets
 .venv/bin/python qt/ffrec_qt.py                           # Qt with the real presets
 .venv/bin/pyside6-designer qt/ui/output_tab.ui            # edit a layout
-python3 tools/build_qt_single.py NN                       # writes ffrec.qt.vNN.py
+python3 tools/build_qt_single.py                          # writes ffrec.qt.v1.NN.P.py
+packaging/build_appimage.sh [OLD.appimage]                # writes ffrec.v1.NN.P.appimage
 ```
 
 ## Test
 
 ```
 tests/run_all.sh              # Tk, 47 tests, several minutes
-tests/run_qt.sh               # Qt, 14 tests
+tests/run_qt.sh               # Qt, 15 tests
 tests/run_all.sh v41 persist  # only these; run_qt.sh takes names too
 ```
 

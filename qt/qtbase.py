@@ -1,4 +1,4 @@
-"""Shared parts of the ffrec Qt proof of concept: loading the ffrec core, widget <-> value
+"""Shared parts of the Qt window of ffrec: loading the ffrec core, widget <-> value
 helpers, UiPage (a .ui file, loaded) and SettingsPage (a tab that shows settings)."""
 import importlib.util
 import json

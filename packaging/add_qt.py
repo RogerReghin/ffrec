@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Second step of the AppImage: put Qt (PySide6) and the program into the AppDir that build_appdir.py made, or
+into the content of an older ffrec AppImage. Run: add_qt.py <version> <AppDir> <PySide6 folder> [folder with libraries]
+Only the parts of Qt that ffrec uses are taken. Libraries that Qt expects from the system are taken from the last
+argument, or from this system."""
+import glob
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+VERSION, AD, PYSIDE = sys.argv[1], os.path.abspath(sys.argv[2]), os.path.abspath(sys.argv[3])
+FROM = sys.argv[4:5] + ["/usr/lib/x86_64-linux-gnu"]
+PROJECT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LIB = f"{AD}/usr/lib/x86_64-linux-gnu"
+SITE = f"{AD}/usr/lib/python3/dist-packages"
+MODULES = ("QtCore", "QtGui", "QtWidgets", "QtUiTools", "QtSvg", "QtTest")
+PLUGINS = ("platforms/libqwayland*", "platforms/libqxcb*", "platforms/libqoffscreen*", "iconengines/libqsvgicon*",
+           "imageformats/libqsvg*", "imageformats/libqjpeg*", "imageformats/libqgif*", "imageformats/libqwebp*",
+           "imageformats/libqico*", "platforminputcontexts/libibus*", "platforminputcontexts/libcompose*",
+           "platformthemes/*", "wayland-decoration-client/*", "wayland-shell-integration/libxdg-shell*")
+# from the computer it runs on: the C library, and what belongs to the graphics driver
+SYSTEM = re.compile(r"^(ld-linux.*|lib(c|m|dl|pthread|rt|util|resolv|stdc\+\+|gcc_s|udev|crypt|GL|GLX|EGL|OpenGL|GLESv2|"
+                    r"GLdispatch|gbm|drm)\.so.*)$")
+
+
+def patchelf(*args):
+    r = subprocess.run([os.environ.get("PATCHELF", "patchelf"), *args], capture_output=True, text=True)
+    if r.returncode:
+        sys.exit(f"patchelf {' '.join(args)}: {r.stderr}")
+    return r.stdout.split()
+
+
+# ---- Qt: the modules, the plugins and every library they need
+for name in ("PySide6", "shiboken6"):
+    shutil.rmtree(f"{SITE}/{name}", ignore_errors=True)
+SHIBOKEN = os.path.join(os.path.dirname(PYSIDE), "shiboken6")
+queue = [f"{PYSIDE}/{m}.abi3.so" for m in MODULES] + glob.glob(f"{SHIBOKEN}/*.so*")
+for pattern in PLUGINS:
+    found = glob.glob(f"{PYSIDE}/Qt/plugins/{pattern}")
+    if not found:
+        sys.exit(f"This PySide6 has no plugin {pattern}")
+    queue += found
+taken, missing = {}, set()
+while queue:
+    src = queue.pop()
+    if src in taken:
+        continue
+    base = os.path.dirname(PYSIDE)
+    dst = os.path.join(SITE, os.path.relpath(src, base)) if src.startswith(base) else os.path.join(LIB, os.path.basename(src))
+    taken[src] = dst
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    shutil.copy2(os.path.realpath(src), dst)
+    for need in patchelf("--print-needed", src):
+        if SYSTEM.match(need) or (os.path.exists(f"{LIB}/{need}") and not need.startswith("libQt6")):
+            continue
+        where = next((f"{d}/{need}" for d in (f"{PYSIDE}/Qt/lib", PYSIDE, SHIBOKEN, *FROM) if os.path.exists(f"{d}/{need}")), None)
+        if where:
+            queue.append(where)
+        else:
+            missing.add(need)
+if missing:
+    sys.exit("Missing libraries (apt install the packages that have them): " + ", ".join(sorted(missing)))
+for folder in (PYSIDE, SHIBOKEN):                          # the Python part; the .pyi files are only for editors
+    for p in glob.glob(f"{folder}/*.py"):
+        shutil.copy2(p, os.path.join(SITE, os.path.basename(folder)))
+for p in taken.values():
+    here = os.path.dirname(p)
+    places = [LIB] if here == LIB else [f"{SITE}/PySide6/Qt/lib", f"{SITE}/PySide6", f"{SITE}/shiboken6", LIB]
+    patchelf("--force-rpath", "--set-rpath", ":".join("$ORIGIN/" + os.path.relpath(d, here) for d in places), p)
+
+# ---- the program
+prog = f"{AD}/usr/share/ffrec"
+shutil.rmtree(prog, ignore_errors=True)
+os.makedirs(f"{prog}/qt/ui")
+shutil.copy2(f"{PROJECT}/ffrec.py", prog)
+for p in glob.glob(f"{PROJECT}/qt/*.py"):
+    shutil.copy2(p, f"{prog}/qt")
+for p in glob.glob(f"{PROJECT}/qt/ui/*.ui"):
+    shutil.copy2(p, f"{prog}/qt/ui")
+
+# ---- the launcher and the desktop file
+s = open(f"{AD}/AppRun").read()
+s = re.sub(r'\nexport GTK_USE_PORTAL.*|\n# the font and .*', "", s)
+s, n = re.subn(r'\nexec .*\n', '''
+# the font and the light or dark look, asked from the desktop: the GTK in this image cannot read them by itself
+export GTK_USE_PORTAL=1
+exec "$APPDIR/usr/bin/python3.12" "$APPDIR/usr/share/ffrec/qt/ffrec_qt.py" "$@"
+''', s)
+assert n == 1
+open(f"{AD}/AppRun", "w").write(s.replace("(Python, Tk, GTK,", "(Python, Qt, GTK,"))
+d = open(f"{AD}/ffrec.desktop").read()
+d = re.sub(r"\(v[0-9.]*\)", f"({VERSION})", d)
+d = re.sub(r"X-AppImage-Version=.*", f"X-AppImage-Version={VERSION}", d)
+open(f"{AD}/ffrec.desktop", "w").write(d)
+size = sum(os.path.getsize(p) for p in taken.values())
+print(f"Qt added: {len(taken)} files, {size / 1e6:.0f} MB; libraries from outside PySide6: "
+      + ", ".join(sorted(os.path.basename(p) for p in taken.values() if p.startswith(LIB))))

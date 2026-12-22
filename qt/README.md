@@ -3,7 +3,7 @@
 **All the tabs** of ffrec (Preview, Video, Audio, Effects, Output, Log, Presets) and the Start/Stop bar,
 drawn with Qt and built at run time from `.ui` files that you can edit in **Qt Designer**
 (`ui/preview_tab.ui`, `video_tab.ui`, `audio_tab.ui`, `effects_tab.ui`, `output_tab.ui`, `log_tab.ui`,
-`presets_tab.ui`, `controls_bar.ui`). **It records**, like the Tk program (`../ffrec.py`, not changed, v62): Start and Stop with the extra
+`presets_tab.ui`, `controls_bar.ui`). **It records**, like the Tk program (`../ffrec.py`): Start and Stop with the extra
 seconds, the live preview, the camera test, hardware and digital zoom, image adjustments, detached
 previews, desktop capture on X11 and Wayland, the tray, two-pass, raw-then-encode, sync fixing, HLS/DASH
 serving. It is a separate window that runs the real ffrec code for all of it and reads and writes the same
@@ -19,13 +19,17 @@ source .venv/bin/activate                        # in every new terminal
 
 python3 qt/ffrec_qt.py                    # your real presets (~/.config/ffrec/presets.json)
 python3 qt/ffrec_qt.py --presets /tmp/try.json   # or a copy, to play safely
-python3 qt/ffrec_qt.py --tab video        # start on a tab: preview video audio effects output log presets
+python3 qt/ffrec_qt.py --tab video        # start on a tab: preview video audio effects output presets log
 python3 qt/ffrec_qt.py --ui-dir ~/my_ui   # use a copy of the ui folder (the one you edit)
 ```
 
 The settings of every tab are written into the current preset when a recording starts, when another preset is
 loaded and when the window is closed, as in the Tk program. The bar at the top names the preset in use; the bar at
 the bottom shows the status and the last file.
+
+The bar on the left selects a tab (`navbar.py`, it also holds the icons). The button with three lines shows or hides
+the names; the choice is kept in `presets.window.json`, next to the presets file. The tabs inside a tab are in the
+`.ui` files, as before.
 
 The flat look is one style sheet in `style.py` (light and dark, it follows the desktop).
 
@@ -119,6 +123,7 @@ runs, one after the other (needs PySide6 and ffmpeg; with `xvfb-run` it also doe
 | `t_qt_record.py` | **Real recordings** from the window with synthetic cameras and microphones (lavfi): one camera, extra seconds after Stop, picture-in-picture, separate files, mkv tracks, errors, live preview, camera test, hardware zoom and pan, zoom check, image dialog, detached windows, raw then encode, two passes, sync fix, silence warning, HLS web server, closing during a recording. |
 | `t_qt_preview.py` | The running preview follows effects, settings and presets; closing the program closes the detached windows. |
 | `t_qt_sizes.py` | Controls of one group have the same height and width, with a normal and a bigger font; the flat style, light and dark. |
+| `t_qt_navbar.py` | The bar on the left: every entry shows its tab, icons only or with names, remembered, keyboard, low window. |
 | `t_qt_terminal.py` | The ffmpeg helpers do not touch the terminal (a background job that does is frozen). |
 | `t_qt_parity.py` | Same commands as the Tk program for 20 presets. |
 | `t_qt_screen.py CASE` | Desktop capture: manual stop, the share ending by itself, a silent share, a killed ffmpeg (X11), the tray icon, choosing again what to share (Wayland, with a stand-in for the portal). |
@@ -130,5 +135,4 @@ runs, one after the other (needs PySide6 and ffmpeg; with `xvfb-run` it also doe
 - Tested with synthetic sources, an X server (xvfb) and stand-ins for the Wayland portal and the tray
   watcher, the same way the Tk program is tested. **Not tested here:** a real camera, a real microphone,
   VAAPI hardware encoding and a real GNOME Wayland session (they depend on your machine).
-- The look is Qt's "Fusion" style, not the flat ttk look of the Tk version.
-- Version stays v62 (the window title says so); `ffrec.py` is not changed by this branch.
+- The version is `APP_VERSION` in `../ffrec.py`; the bar on the left shows it, with a link to the project page.

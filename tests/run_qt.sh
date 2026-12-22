@@ -41,6 +41,7 @@ run tabs      300 "$PY $ROOT/t_qt_tabs.py"
 run recording 900 "$PY $ROOT/t_qt_record.py"
 run preview   300 "$PY $ROOT/t_qt_preview.py"
 run sizes     120 "$PY $ROOT/t_qt_sizes.py"
+run navbar    120 "$PY $ROOT/t_qt_navbar.py"
 run terminal   60 "$PY $ROOT/t_qt_terminal.py"
 run bundle    300 "$PY $ROOT/t_qt_bundle.py"
 if [ -n "$XV" ]; then

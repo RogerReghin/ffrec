@@ -7,7 +7,7 @@ Optional: python3-gi gir1.2-ayatanaappindicator3-0.1 gstreamer1.0-tools gstreame
 (Wayland screen capture and the system-tray stop button). The AppImage has all of this inside.
 """
 
-APP_VERSION = "v62"
+APP_VERSION = "v1.63.0"
 
 import glob
 import json
@@ -1098,7 +1098,8 @@ def host_env():
     for k in ("PYTHONHOME", "PYTHONPATH", "GI_TYPELIB_PATH", "GST_PLUGIN_SYSTEM_PATH_1_0",
               "GST_PLUGIN_SCANNER", "GST_REGISTRY_1_0", "GST_PLUGIN_PATH_1_0", "TCL_LIBRARY",
               "TK_LIBRARY", "SPA_PLUGIN_DIR", "PIPEWIRE_MODULE_DIR", "GSETTINGS_SCHEMA_DIR",
-              "GDK_PIXBUF_MODULE_FILE", "GDK_PIXBUF_MODULEDIR", "LD_LIBRARY_PATH", "XDG_DATA_DIRS"):
+              "GDK_PIXBUF_MODULE_FILE", "GDK_PIXBUF_MODULEDIR", "LD_LIBRARY_PATH", "XDG_DATA_DIRS",
+              "GIO_MODULE_DIR", "XLOCALEDIR", "GTK_USE_PORTAL"):
         env.pop(k, None)
     env["PATH"] = ":".join(p for p in env.get("PATH", "").split(":") if not p.startswith(bundle))
     if os.environ.get("FFREC_ORIG_XDG_DATA_DIRS"):

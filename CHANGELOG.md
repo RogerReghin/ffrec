@@ -3,7 +3,11 @@
 Every version is one commit; `git diff vA..vB` (by commit) shows the exact changes.
 Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 
-## v63 (Qt only, `ffrec.qt.v63.py`)
+## v1.63.0 (was v63; the first release with the Qt window)
+- Version numbers have three parts now. The Tk program and the Qt window show the same one.
+- The window title is only "ffrec". The version is under Log in the bar on the left; a click on it opens the project
+  page in the browser.
+- The AppImage has the Qt window. It can be built from the libraries of an older ffrec AppImage.
 - A running live preview restarts by itself when a setting that changes its picture is changed (picture
   effects, cameras, frame rate, layout, shapes, places), and goes on after another preset is loaded.
 - Closing the main window also closes the detached preview and the camera windows, so the program ends.
@@ -15,6 +19,8 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
   Revert buttons are gone (settings are saved by themselves); Reload .ui is only shown with `--dev`.
 - When the window is too low for a tab, the tab scrolls; its rows no longer overlap. The mouse wheel changes a list,
   number or slider only after it was clicked.
+- The tabs at the top are now a bar on the left, with an icon and a name for each one, Log at the bottom. The button with three lines
+  shows or hides the names; the choice is remembered in `presets.window.json`, next to the presets.
 - Flat look, light and dark, with the colours of the Tk program.
 - `ffrec.py`: the ffmpeg helpers (silence check, sync fix, two passes, sound test) no longer read the keyboard. Started
   as a background job of a terminal, the program froze after a recording.
