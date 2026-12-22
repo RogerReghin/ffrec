@@ -1,0 +1,898 @@
+"""The recording engine of the Qt window.
+
+ffrec.py keeps everything that records (building the ffmpeg command, Start and Stop with the extra
+seconds, the log reader, the live preview, the camera test, the zoom check, Wayland screen sharing,
+the tray, two-pass and sync fixing, hardware zoom...) inside the Tk class `App`. Writing that a second
+time would let the two programs drift apart, so the Qt window runs the very same methods: `Host`
+looks like an `App` to them.
+
+ * `Host.v` holds objects with get() and set() that read and write the settings of the Qt tabs
+   (`cfg`), so the methods see what the tabs show, and what they set shows on the tabs.
+ * Every method of `App` that does not draw a Tk widget is borrowed on first use (`__getattr__`).
+   The few that did draw Tk widgets are replaced here by what the Qt tabs do (`_log`, `_show_placeholder`,
+   `_tick_preview`, `_refresh_state`...).
+ * The Tk widgets the borrowed methods touch (Start, Stop, the status label...) are small adapters
+   over the Qt widgets of the same name, or silent stand-ins when the .ui file has no such widget.
+ * `after()` is a QTimer, message boxes are Qt message boxes.
+
+`tests/t_qt_parity.py` compares the commands made here with the ones of the real Tk program."""
+import inspect
+import json
+import queue
+import re
+import threading
+import time
+import types
+
+from PySide6.QtCore import QObject, QTimer, Qt
+from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QComboBox, QLabel, QMessageBox, QSlider,
+                               QWidget)
+
+from qtbase import IMAGE_UI, widget_set
+from windows import ImageDialog, LabelAdapter, PictureWindow
+
+# Keys of ffrec's settings that the Tk program does not keep in `App.v`.
+NOT_VARS = ("xmics", "xcams", "camcfg")
+
+
+def normalise(core, cfg):
+    """The same clean-up of a preset that the Tk program does when it starts: a setting that holds
+    something the program does not know goes back to a value it does."""
+    d = core.DEFAULTS
+
+    def pick(key, allowed, default=None):
+        if cfg.get(key) not in allowed:
+            cfg[key] = d[key] if default is None else default
+
+    def clamp(keys, lo, hi, kind=int, nd=None):
+        for k in keys:
+            try:
+                val = kind(float(cfg[k]))
+            except (TypeError, ValueError, KeyError):
+                val = d[k]
+            val = max(lo, min(hi, val))
+            cfg[k] = round(val, nd) if nd is not None else val
+
+    pick("codec", core.VIDEO_CODECS, "H.264")
+    pick("hwapi", core.HW_APIS, "VAAPI")
+    pick("rc", core.RATE_MODES, core.RATE_MODES[0])
+    pick("preset", core.ENC_PRESETS, "veryfast")
+    pick("acodec", core.AUDIO_CODECS, "AAC")
+    pick("bg_arr", core.BG_ARRANGEMENTS)
+    pick("bg_size", core.BG_SIZES)
+    pick("stream_res", core.STREAM_RES)
+    pick("layout", core.LAYOUTS, core.LAYOUTS[0])
+    pick("pip_grid", core.PIP_GRIDS, "3x3")
+    for k in core.BOX_KEYS:
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", str(cfg.get(k, ""))):
+            cfg[k] = "#ffffff"
+    for k in core.BOXS_KEYS:
+        pick(k, core.BOX_STYLES, "Solid")
+    clamp(core.VDELAY_KEYS, 0, 5000)
+    for k in core.AUD_KEYS:
+        old = core.AUDIO_OLD_NAMES.get(cfg.get(k), cfg.get(k))
+        cfg[k] = old if old in core.AUDIO_CHOICES else d[k]
+    for k in core.SHAPE_KEYS:
+        pick(k, core.SHAPES, "Rectangle")
+    clamp(core.ROUND_KEYS, core.ROUND_MIN, core.ROUND_MAX, float, 2)
+    for k in core.BSIZE_KEYS:
+        cfg[k] = str(cfg.get(k)) if str(cfg.get(k)) in core.BSIZES else "Auto"
+    clamp(core.MX_KEYS + core.MY_KEYS, -100, 100)
+    n = int(cfg["pip_grid"][0])
+    for k in core.POS_KEYS:
+        cfg[k] = core.pip_code(cfg.get(k), n) or core.pip_code(d[k], n)
+    cfg["fps"] = str(cfg.get("fps"))
+    return cfg
+
+
+# ---------------------------------------------------------------------------- stand-ins
+class Dummy:
+    """Stands in for a Tk widget the .ui file does not have: every call does nothing."""
+
+    def __init__(self, text=""):
+        self._text = text
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        if name.startswith("winfo_"):
+            return lambda *a, **k: 0
+        return lambda *a, **k: self
+
+    def __call__(self, *a, **k):
+        return self
+
+    def __bool__(self):
+        return True
+
+    def __getitem__(self, key):
+        return ""
+
+    def __setitem__(self, key, value):
+        pass
+
+    def get(self, *a):
+        return self._text
+
+    def cget(self, key):
+        return self._text if key == "text" else ""
+
+    def state(self, spec=None):
+        return ()
+
+    def config(self, **kw):
+        if "text" in kw:
+            self._text = kw["text"]
+
+    configure = config
+
+
+class Wrap(Dummy):
+    """A Tk widget API over a Qt widget (state, config(text=...), cget)."""
+
+    def __init__(self, getter):
+        super().__init__()
+        self._getter = getter
+
+    @property
+    def w(self):
+        return self._getter()
+
+    def state(self, spec=None):
+        w = self.w
+        if w is None:
+            return ()
+        if spec is None:
+            return ("disabled",) if not w.isEnabled() else ()
+        for s in spec:
+            if s == "disabled":
+                w.setEnabled(False)
+            elif s == "!disabled":
+                w.setEnabled(True)
+        return ()
+
+    def config(self, **kw):
+        w = self.w
+        if "text" in kw:
+            self._text = kw["text"]
+            if isinstance(w, (QLabel, QAbstractButton)):
+                w.setText(str(kw["text"]))
+        if ("from_" in kw or "to" in kw) and isinstance(w, QSlider) and not w.property("divisor"):
+            w.blockSignals(True)
+            w.setRange(int(kw.get("from_", w.minimum())), int(kw.get("to", w.maximum())))
+            w.blockSignals(False)
+        if "state" in kw and w is not None:
+            w.setEnabled(kw["state"] not in ("disabled",))
+        if "foreground" in kw and isinstance(w, QLabel):
+            w.setStyleSheet(f"color: {kw['foreground']};")
+        if "image" in kw and kw["image"] == "" and isinstance(w, QLabel):
+            w.clear()
+
+    configure = config
+
+    def cget(self, key):
+        w = self.w
+        if key == "text" and isinstance(w, (QLabel, QAbstractButton)):
+            return w.text()
+        if key == "state" and w is not None:
+            return "normal" if w.isEnabled() else "disabled"
+        return ""
+
+    def get(self, *a):
+        w = self.w
+        if isinstance(w, QComboBox):
+            return w.currentText()
+        return self.cget("text")
+
+    def set(self, value):
+        w = self.w
+        if w is not None:
+            widget_set(w, value)
+
+    def grid(self, *a, **k):
+        if self.w is not None:
+            self.w.setVisible(True)
+
+    def grid_remove(self, *a, **k):
+        if self.w is not None:
+            self.w.setVisible(False)
+
+    def __setitem__(self, key, value):
+        w = self.w
+        if key == "values" and isinstance(w, QComboBox):
+            cur = w.currentText()
+            w.blockSignals(True)
+            w.clear()
+            w.addItems([str(x) for x in value])
+            i = w.findText(cur)
+            w.setCurrentIndex(max(0, i))
+            w.blockSignals(False)
+        elif key == "state" and w is not None:
+            w.setEnabled(value != "disabled")
+        elif key == "text":
+            self.config(text=value)
+
+    def __getitem__(self, key):
+        return self.cget(key)
+
+
+def coerce(raw, default):
+    """What a Tk variable of the type of `default` would return for `raw`."""
+    try:
+        if isinstance(default, bool):
+            if isinstance(raw, str):
+                return raw.strip().lower() in ("1", "true", "yes", "on")
+            return bool(raw)
+        if isinstance(default, int):
+            return int(float(raw))
+        if isinstance(default, float):
+            return float(raw)
+        return str(raw)
+    except (TypeError, ValueError):
+        return default
+
+
+class Var:
+    """What `App.v[key]` is in the Tk program: get() and set() over the settings of the Qt tabs."""
+
+    def __init__(self, host, key):
+        self.host, self.key = host, key
+
+    def get(self):
+        return coerce(self.host.read(self.key), self.host.core.DEFAULTS[self.key])
+
+    def set(self, value):
+        self.host.write(self.key, value)
+
+    def trace_add(self, *a, **k):
+        pass
+
+
+class RowVar:
+    """One field (on, dev, res, fps, src, gain, delay) of an additional camera or microphone."""
+
+    def __init__(self, host, kind, n, field):
+        self.host, self.kind, self.n, self.field = host, kind, n, field
+
+    def get(self):
+        row = self.host.extras(self.kind)[self.n]
+        default = self.host.settings_page().extra_defaults(self.kind)[self.field]
+        return coerce(row.get(self.field, default), default)
+
+    def set(self, value):
+        self.host.write(f"{self.kind}{self.n + 2}_{self.field}", value)
+
+    def trace_add(self, *a, **k):
+        pass
+
+
+class Messages:
+    """tkinter.messagebox over Qt message boxes. `calls` records what was asked (the tests read it and
+    set `answers` so that nothing opens)."""
+
+    def __init__(self, parent=None):
+        self.parent = parent
+        self.calls = []
+        self.answers = None          # None: really ask; otherwise the answer given to questions
+        self.silent = False
+
+    def _show(self, kind, title, text, icon, buttons=QMessageBox.Ok):
+        self.calls.append((kind, title, text))
+        if self.silent:
+            return True if self.answers is None else self.answers
+        box = QMessageBox(icon, title, text, buttons, self.parent)
+        r = box.exec()
+        return r in (QMessageBox.Yes, QMessageBox.Ok)
+
+    def showerror(self, title, text, **kw):
+        return self._show("error", title, text, QMessageBox.Critical)
+
+    def showwarning(self, title, text, **kw):
+        return self._show("warning", title, text, QMessageBox.Warning)
+
+    def showinfo(self, title, text, **kw):
+        return self._show("info", title, text, QMessageBox.Information)
+
+    def askyesno(self, title, text, **kw):
+        return bool(self._show("yesno", title, text, QMessageBox.Question,
+                               QMessageBox.Yes | QMessageBox.No))
+
+    def askokcancel(self, title, text, **kw):
+        return bool(self._show("okcancel", title, text, QMessageBox.Question,
+                               QMessageBox.Ok | QMessageBox.Cancel))
+
+
+# ---------------------------------------------------------------------------- the host
+class Host(QObject):
+    """The object the borrowed `App` methods run on. `window` is the Qt window (it has the tabs)."""
+
+    # Tk widget names -> (page, object name) of the Qt widget they stand for
+    WIDGETS = {
+        "btn_start": ("controls", "btn_start"), "btn_stop": ("controls", "btn_stop"),
+        "btn_open": ("controls", "btn_open"), "btn_open_more": ("controls", "btn_open_more"),
+        "lbl_status": ("controls", "lbl_state"), "lbl_saved": ("controls", "lbl_saved"),
+        "btn_preview": ("preview", "btn_preview"), "btn_detach": ("preview", "btn_detach"), "btn_test": ("preview", "btn_test"),
+        "btn_reselect": ("preview", "btn_reselect"), "lbl_result": ("preview", "lbl_result"),
+        "preview_label": ("preview", "lbl_picture"),
+        "btn_rescan": ("video", "btn_rescan"), "cb_device": ("video", "cfg_device"),
+        "cb_res": ("video", "cfg_res"), "cb_fps": ("video", "cfg_fps"),
+        "focus_scale": ("preview", "cfg_focus"), "lbl_focus": ("preview", "val_focus"),
+        "cb_zoom_mode": ("preview", "cfg_zoom_mode"), "lbl_focus_note": ("preview", "lbl_focus_note"),
+        "lbl_pan_note": ("preview", "lbl_pan_note"), "lbl_flip_note": ("preview", "lbl_flip_note"),
+        "lbl_zoom_hint": ("preview", "lbl_zoom_hint"), "btn_zreset": ("preview", "btn_zreset"),
+        "btn_zcheck": ("preview", "btn_zcheck"), "btn_image": ("preview", "btn_image"),
+        "chk_flip_h": ("preview", "cfg_flip_h"), "chk_flip_v": ("preview", "cfg_flip_v"),
+        "chk_af": ("preview", "cfg_autofocus"), "cb_ctl": ("preview", "cb_ctl"),
+    }
+    # methods of App that draw Tk widgets or keep Tk-only state: the Qt tabs do these themselves
+    OWN = {"__init__", "_build_ui", "_build_presets_tab", "_callback_error", "_on_close", "_restart",
+           "_save_config", "_refresh_state", "_refresh_encoding", "_extras_changed",
+           "_refresh_sound_lists", "_refresh_ctl_list", "_detect_modes", "_update_fps_list",
+           "_fill_cam_modes", "_log", "clear_log", "_show_placeholder", "_set_result", "_tick_preview", "toggle_detach", "_attach_preview", "toggle_cam_window", "_close_cam_window", "_tick_cam_windows", "open_image_dialog", "_close_image_dialog",
+           "_store_ctl", "_scan_devices", "_pv_label", "_open_menu", "_set_open_enabled",
+           "_vcam_node", "_lock_widgets", "_on_box_resize", "_show_layout_groups", "_pip_grid_changed",
+           "_build_pos_grids", "_fix_positions", "_set_pos", "_refresh_pos_buttons", "_resolve_duplicates",
+           "_auto_box", "_box_touch", "_make_swatch", "_pick_color", "_browse", "_browse_bg", "_pick_dir",
+           "_refresh_vcams", "_refresh_outputs", "_maybe_post_encode_ui", "_on_move", "_move_reset",
+           "_on_gain", "_on_xgain", "_refresh_mics", "_on_camera_change", "_cam_device_changed",
+           "_rescan", "_add_network_input", "_aud_picked", "_bg_image_changed", "_detach_menu"}
+
+    def __init__(self, core, window):
+        super().__init__(window)
+        self.core, self.window = core, window
+        self.messagebox = Messages(window)
+        core.messagebox = self.messagebox
+        self._timers = {}
+        self._timer_id = 0
+        self._wraps = {}
+        self.v = {k: Var(self, k) for k in core.DEFAULTS if k not in NOT_VARS}
+        self.xcam = [{f: RowVar(self, "cam", i, f) for f in ("on", "dev", "res", "fps")} for i in range(3)]
+        self.xmic = [{f: RowVar(self, "mic", i, f) for f in ("on", "src", "gain", "delay")} for i in range(3)]
+        self._init_state()
+
+    # ------------------------------------------------------------------ state
+    def _init_state(self):
+        core = self.core
+        self._box_size = core.PREVIEW_MAX
+        self._main_box = core.PREVIEW_MAX
+        self._pv_win = self._pv_label_d = None
+        self.cam_win, self._cam_taps, self._cam_readers, self._cam_sizes = {}, {}, {}, {}
+        self._enc_hist, self._rec_t0, self._lag_min, self._stop_target = [], 0.0, None, None
+        self._cam_photos, self._box_after, self._modes_cache, self._out_extras = {}, None, {}, []
+        self.proc = self.out_path = self.last_saved = None
+        self.start_time = 0.0
+        self.stopping = False
+        self.lines = queue.Queue()
+        self.session = core.session_type()
+        self._feed_size = None
+        self.rec_screen = False
+        self.share_lost = None
+        self._prog = (None, 0.0)
+        self.tray = None
+        self.tray_ready = self.tray_hidden = False
+        self.tray_events = queue.Queue()
+        self._tray_t0 = self._tray_label_t = 0.0
+        self._keepalive = False
+        self._token_backup = None
+        self.feed = None
+        self.last_screen = None
+        self._feed_job = self._feed_go = None
+        self._feed_fps = 30
+        self.img_win = None
+        self.hw_af = self.hw_focus = self.hw_zoom = None
+        self._focus_after = self._hw_after = self._restart_after = None
+        self.hw_flip = {"flip_h": False, "flip_v": False}
+        self.hw_pan = {"pan_x": None, "pan_y": None}
+        self._zoom_busy = self._guard_running = False
+        self._busy_since = None
+        self._last_zoom_apply = 0.0
+        self._zoom_sched = 0
+        self.zcheck = self.fixing = self.twopass = self.post_final = self.postjob = None
+        self.live_server = None
+        self._starts, self._cur_in = {}, None
+        self._noise_seen = self._noise_noted = False
+        self.frame_reader = None
+        self._photo = None
+        self.preview_proc = None
+        self.preview_err = []
+        self.preview_err_thread = None
+        self.test_proc = None
+        self._solo = None
+        self._test_idx = 0
+        self._test_info = {}
+        self.test_err = []
+        self.test_err_thread = None
+        self.test_t0 = 0.0
+        self._caps_cache = {}
+        self._zoom_pref = self.core.DEFAULTS["zoom_mode"]
+        self.locked_widgets = []
+        self.stopped_by_user = False
+        self._fx_after = None
+        self._fx_cam_idx = 0
+        self._plan_cams = []
+        self._pv_box_d = None
+        self._raw_copy = False
+        self._solo_rate = self._solo_size = None
+        self._stop_extra = self._stop_waited = 0
+        self._focus_busy = False
+        self.log_colors = (core.FIELD, core.TEXT, core.BORDER, False)
+
+    # ------------------------------------------------------------------ the pages
+    @property
+    def cfg(self):
+        return self.window.cfg
+
+    @property
+    def preset(self):
+        return self.window.preset
+
+    @property
+    def store(self):
+        return self.core.load_store()
+
+    def page(self, name):
+        if name == "controls":
+            return self.window.controls
+        return self.window.pages.get(name)
+
+    def settings_page(self):
+        for p in self.window.pages.values():
+            if hasattr(p, "extra_defaults"):
+                return p
+        raise RuntimeError("no settings page")
+
+    def extras(self, kind):
+        return self.settings_page().extras(kind)
+
+    def read(self, key):
+        pv = self.page("preview")
+        if pv is not None and key in self.core.PER_CAM_KEYS:
+            return pv.get_setting(key)
+        return self.cfg.get(key, self.core.DEFAULTS[key])
+
+    def write(self, key, value):
+        """A setting changed by the program: the cfg and the widget, then the same follow-up as when
+        the person changes it."""
+        pv = self.page("preview")
+        owner = None
+        for p in self.window.pages.values():
+            if key in getattr(p, "bound", {}):
+                owner = p
+                if key in self.core.PER_CAM_KEYS and p is not pv:
+                    continue
+                break
+        if owner is not None:
+            owner.set_value(key, value)
+        elif pv is not None and key in self.core.PER_CAM_KEYS:
+            pv.put_setting(key, value)
+        else:
+            self.cfg[key] = value
+
+    # per-camera settings, the way App keeps them
+    @property
+    def ctl(self):
+        pv = self.page("preview")
+        return getattr(pv, "ctl", 0) if pv is not None else 0
+
+    @ctl.setter
+    def ctl(self, value):
+        pv = self.page("preview")
+        if pv is not None:
+            pv.ctl = value
+
+    @property
+    def cams(self):
+        pv = self.page("preview")
+        out = []
+        for i in range(4):
+            out.append({"cfg": {k: (pv.cam_value(i, k) if pv is not None else self.core.DEFAULTS[k])
+                                for k in self.core.PER_CAM_KEYS}})
+        return out
+
+    @property
+    def cam_map(self):
+        v = self.page("video")
+        return v.cam_map if v is not None else {}
+
+    @property
+    def cam_labels(self):
+        return list(self.cam_map)
+
+    @property
+    def mic_map(self):
+        a = self.page("audio")
+        return a.mic_map if a is not None else {}
+
+    @property
+    def mic_labels(self):
+        return list(self.mic_map)
+
+    @property
+    def vcam_map(self):
+        o = self.page("output")
+        return getattr(o, "vcam_map", {}) if o is not None else {}
+
+    @property
+    def modes(self):
+        v = self.page("video")
+        return v.main_modes()[0] if v is not None else dict(self.core.DEFAULT_MODES)
+
+    def _vcam_node(self):
+        val = str(self.v["vcam_dev"].get()).strip()
+        return self.vcam_map.get(val, val)
+
+    # ------------------------------------------------------------------ the Tk API the methods use
+    def after(self, ms, fn=None, *args):
+        if fn is None:
+            return None
+        self._timer_id += 1
+        tid = f"after#{self._timer_id}"
+        t = QTimer(self)
+        t.setSingleShot(True)
+        self._timers[tid] = t
+
+        def fire():
+            self._timers.pop(tid, None)
+            t.deleteLater()
+            try:
+                fn(*args)
+            except Exception as e:                          # a failing timer must not stop the others
+                self._log(f"Internal error in {getattr(fn, '__name__', fn)}: {e!r}")
+                import traceback
+                traceback.print_exc()
+        t.timeout.connect(fire)
+        t.start(max(0, int(ms)))
+        return tid
+
+    def after_idle(self, fn, *args):
+        return self.after(0, fn, *args)
+
+    def after_cancel(self, tid):
+        t = self._timers.pop(tid, None)
+        if t is not None:
+            t.stop()
+            t.deleteLater()
+
+    def update(self):
+        QApplication.processEvents()
+
+    update_idletasks = update
+
+    def winfo_screenwidth(self):
+        s = QApplication.primaryScreen()
+        return s.size().width() if s else 1920
+
+    def winfo_screenheight(self):
+        s = QApplication.primaryScreen()
+        return s.size().height() if s else 1080
+
+    def withdraw(self):
+        self.window.hide()
+
+    def deiconify(self):
+        self.window.show()
+
+    def lift(self):
+        self.window.raise_()
+
+    def focus_force(self):
+        self.window.activateWindow()
+
+    def bell(self):
+        QApplication.beep()
+
+    # ------------------------------------------------------------------ widgets
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        cls = self.core.App
+        if name in self.WIDGETS:
+            if name not in self._wraps:
+                page, obj = self.WIDGETS[name]
+                self._wraps[name] = Wrap(lambda p=page, o=obj: self._qt_widget(p, o))
+            return self._wraps[name]
+        if name in self.OWN:                 # done by the Qt tabs, not borrowed from the Tk program
+            return lambda *a, **k: None
+        raw = inspect.getattr_static(cls, name, None)
+        if raw is None:
+            if name in self.tk_widgets():
+                self._wraps.setdefault(name, Dummy())     # a Tk widget this window has no use for
+                return self._wraps[name]
+            raise AttributeError(name)
+        if isinstance(raw, staticmethod):
+            return raw.__func__
+        if inspect.isfunction(raw):
+            bound = types.MethodType(raw, self)
+            setattr(self, name, bound)
+            return bound
+        return raw
+
+    def tk_widgets(self):
+        """Names of what the Tk program builds in _build_ui (widgets and variables of the Tk screen)."""
+        if "_tk_names" not in self.__dict__:
+            names = set()
+            for fn in (self.core.App._build_ui, self.core.App._build_presets_tab):
+                names.update(re.findall(r"\bself\.(\w+)\s*(?:\[[^\]]*\]\s*)?=[^=]", inspect.getsource(fn)))
+            self._tk_names = names
+        return self._tk_names
+
+    # the zoom slider and the pan sliders: the digital ones or the camera's own, whichever is in use
+    def _zoom_names(self):
+        hw = self._hw_mode()
+        return ("cfg_zoom_hw", "val_zoom_hw") if hw else ("cfg_zoom_digital", "val_zoom_digital")
+
+    @property
+    def zoom_scale(self):
+        return Wrap(lambda: self._qt_widget("preview", self._zoom_names()[0]))
+
+    @property
+    def lbl_zoom(self):
+        return Wrap(lambda: self._qt_widget("preview", self._zoom_names()[1]))
+
+    @property
+    def pan_widgets(self):
+        hw = self._hw_mode()
+        out = []
+        for key, hwkey in (("pan_x", "hw_pan"), ("pan_y", "hw_tilt")):
+            k = hwkey if hw else key
+            out.append((key, None, Wrap(lambda k=k: self._qt_widget("preview", "cfg_" + k)),
+                        Wrap(lambda k=k: self._qt_widget("preview", "val_" + k))))
+        return out
+
+    def _qt_widget(self, page, obj):
+        p = self.page(page)
+        if p is None:
+            return None
+        w = p.w.get(obj) if hasattr(p, "w") else None
+        return w
+
+    # a dummy for any Tk widget name that was never set up (an attribute the .ui file does not have)
+    def widget(self, name):
+        return self.__getattr__(name) if name in self.WIDGETS else Dummy()
+
+    # ------------------------------------------------------------------ what the Qt tabs do instead
+    def _log(self, text):
+        self.window.log(str(text))
+
+    def clear_log(self):
+        lg = self.window.pages.get("log")
+        if lg is not None:
+            lg.on_clear()
+        self.window.log_lines.clear()
+
+    def _save_config(self):
+        self.window.save_current(quiet=True)
+
+    def _store_ctl(self):
+        pass
+
+    def _scan_devices(self):
+        v = self.page("video")
+        if v is not None:
+            v.scan_cameras()
+
+    def _refresh_state(self, *a):
+        self.window.refresh_all()
+
+    def _refresh_encoding(self, *a):
+        v = self.page("video")
+        if v is not None:
+            v.refresh()
+
+    def _extras_changed(self, *a):
+        v = self.page("video")
+        if v is not None:
+            v.settle()
+
+    def _refresh_sound_lists(self, *a):
+        v = self.page("video")
+        if v is not None:
+            v.fill_sound()
+
+    def _refresh_ctl_list(self, *a):
+        pv = self.page("preview")
+        if pv is not None:
+            pv.refresh_ctl_list()
+
+    def _detect_modes(self):
+        v = self.page("video")
+        if v is not None:
+            v.fill_modes()
+
+    def _update_fps_list(self):
+        self._detect_modes()
+
+    def _after_widgets(self):
+        """After the tabs exist: what the Tk program does at the end of __init__."""
+        self._detect_zoom()
+
+    def _fill_cam_modes(self, i, fps_only=False):
+        v = self.page("video")
+        if v is not None:
+            v.fill_extra_modes(i + 2, fps_only)
+
+    def _set_open_enabled(self, on):
+        for n in ("btn_open", "btn_open_more"):
+            self.__getattr__(n).config(state="normal" if on else "disabled")
+
+    def _open_menu(self):
+        pass
+
+    def _lock_widgets(self, busy):
+        self.window.set_busy(bool(busy))
+
+    # the preview picture (in the tab, or in its own window)
+    def _pv_label(self):
+        return self.preview_label
+
+    def _show_placeholder(self, text):
+        self._photo = None
+        if self._pv_win is not None:
+            self._pv_win.show_text(text)
+        pv = self.page("preview")
+        if pv is not None:
+            pv.show_text(text if self._pv_win is None else "The preview is in its own window.")
+        for i, info in list(self.cam_win.items()):
+            self._cam_photos.pop(i, None)
+            info["win"].show_text(text)
+
+    def _set_result(self, level, text):
+        pv = self.page("preview")
+        if pv is not None:
+            pv.show_result(level, text)
+
+    def _tick_preview(self):
+        r = self.frame_reader
+        if r:
+            frame = r.take()
+            if frame is not None:
+                img = QImage(frame, r.w, r.h, r.w * 3, QImage.Format_RGB888).copy()
+                self._photo = img
+                if self._pv_win is not None:
+                    self._pv_win.show_frame(img)
+                else:
+                    pv = self.page("preview")
+                    if pv is not None:
+                        pv.show_frame(img)
+        self._tick_cam_windows()
+        self.after(70, self._tick_preview)
+
+    def _tick_cam_windows(self):
+        for i, rd in list(self._cam_readers.items()):
+            info = self.cam_win.get(i)
+            if not info:
+                continue
+            frame = rd.take()
+            if frame is None:
+                continue
+            img = QImage(frame, rd.w, rd.h, rd.w * 3, QImage.Format_RGB888).copy()
+            self._cam_photos[i] = img
+            info["win"].show_frame(img)
+
+    # detached preview and one window per camera
+    def toggle_detach(self):
+        """Move the live picture into its own resizable window, or back into the tab."""
+        if self._pv_win is not None:
+            self._attach_preview()
+            return
+        win = PictureWindow("ffrec preview", (640, 400), self._attach_preview, self._pv_resized)
+        self._pv_win = win
+        self._pv_label_d = LabelAdapter(win)
+        self.btn_detach.config(text="⧈ Attach preview")
+        self._box_size = (640, 400)
+        self._photo = None
+        win.show_text("Preview off" if not self.preview_proc else "Starting camera…")
+        pv = self.page("preview")
+        if pv is not None:
+            pv.show_text("The preview is in its own window.")
+        win.show()
+        if self.preview_proc or self.proc or self.test_proc:
+            self._box_after = self.after(600, self._box_settled)
+
+    def _pv_resized(self, w, h):
+        self._box_size = (max(1, w), max(1, h))
+        if self._box_after:
+            self.after_cancel(self._box_after)
+        self._box_after = self.after(600, self._box_settled)
+
+    def _attach_preview(self):
+        win, self._pv_win, self._pv_label_d = self._pv_win, None, None
+        if win is not None:
+            win.closed_by_user = False
+            win.close()
+            win.deleteLater()
+        self.btn_detach.config(text="⧉ Detach preview")
+        self._box_size = self._main_box
+        self._photo = None
+        busy = self.preview_proc or self.proc or self.test_proc
+        pv = self.page("preview")
+        if pv is not None:
+            pv.show_text("Starting camera…" if busy else "Preview off")
+        if busy:
+            self._box_after = self.after(600, self._box_settled)
+
+    def toggle_cam_window(self, i):
+        if i in self.cam_win:
+            self._close_cam_window(i)
+            return
+        win = PictureWindow(f"ffrec – camera {i + 1}", (480, 300), lambda i=i: self._close_cam_window(i),
+                            lambda w, h, i=i: self._cam_resized(i, w, h))
+        info = {"win": win, "label": LabelAdapter(win), "box": None, "size": (480, 300), "after": None}
+        self.cam_win[i] = info
+        if self.proc or self.test_proc:
+            win.show_text("Shown from the next preview or recording")
+        win.show()
+        self._cam_windows_changed()
+
+    def _cam_resized(self, i, w, h):
+        info = self.cam_win.get(i)
+        if not info:
+            return
+        info["size"] = (max(1, w), max(1, h))
+        if info.get("after"):
+            self.after_cancel(info["after"])
+        info["after"] = self.after(600, lambda: self._cam_box_settled(i))
+
+    def _close_cam_window(self, i, restart=True):
+        info = self.cam_win.pop(i, None)
+        if info:
+            if info.get("after"):
+                self.after_cancel(info["after"])
+            info["win"].closed_by_user = False
+            info["win"].close()
+            info["win"].deleteLater()
+        self._cam_photos.pop(i, None)
+        if restart:
+            self._cam_windows_changed()
+
+    # the image adjustments
+    def open_image_dialog(self):
+        if self.img_win is not None:
+            self.img_win.raise_()
+            self.img_win.activateWindow()
+            return
+        dlg = ImageDialog(self.core, self, self.window.ui_dir / IMAGE_UI.name, self.window)
+        for msg in dlg.problems:
+            self._log("image_dialog.ui: " + msg)
+        self.img_win = dlg.widget
+        self._image_page = dlg
+        dlg.widget.setParent(self.window, Qt.Dialog)
+        dlg.widget.show()
+
+    def _close_image_dialog(self):
+        w, self.img_win = self.img_win, None
+        if w is not None:
+            w.close()
+            w.deleteLater()
+
+    def box_resized(self, w, h):
+        """The picture area changed size: after it settles, a running preview is restarted so that
+        ffmpeg delivers pictures of the new size."""
+        self._box_size = (max(1, w), max(1, h))
+        if self._box_after:
+            self.after_cancel(self._box_after)
+        self._box_after = self.after(600, self._box_settled)
+
+    def start_loops(self):
+        """The timers the Tk program starts in __init__."""
+        self.after(200, self._poll)
+        self.after(100, self._tick_preview)
+        self.after(500, self._zoom_guard)
+
+    # closing
+    def shutdown(self):
+        """Stop what runs (recording finishes properly) before the window closes. True when closed."""
+        if self.proc and self.proc.poll() is None:
+            if not self.messagebox.askyesno("Recording in progress", "Stop the recording and quit?"):
+                return False
+            import signal
+            self.proc.send_signal(signal.SIGINT)
+            try:
+                self.proc.wait(timeout=15)
+            except Exception:
+                self.proc.kill()
+        self._stop_preview()
+        self._tray_stop()
+        self._stop_live_server()
+        return True

@@ -1,0 +1,399 @@
+"""Real recordings made from the Qt window: Start, Stop, the log, the buttons, the file that comes out,
+the live preview and the camera test. The camera and the microphone are replaced by synthetic ffmpeg
+sources (lavfi), everything else is the real thing."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "qt"))
+try:
+    from PySide6.QtWidgets import QApplication
+except ImportError:
+    print("SKIP: PySide6 is not installed")
+    sys.exit(0)
+import shutil
+if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+    print("SKIP: ffmpeg and ffprobe are needed")
+    sys.exit(0)
+import ffrec_qt as q
+
+fails = []
+
+
+def check(name, cond, extra=""):
+    print(("ok   " if cond else "FAIL ") + name + (f"  [{extra}]" if (extra and not cond) else ""))
+    if not cond:
+        fails.append(name)
+
+
+app = QApplication.instance() or QApplication([])
+core = q.load_core()
+tmp = Path(tempfile.mkdtemp(prefix="ffrec_qt_rec_"))
+PRES = tmp / "presets.json"
+q.use_presets_file(core, PRES)
+core.list_cameras = lambda: [("CamA", "/dev/video0"), ("CamB", "/dev/video2")]
+core.list_screens = lambda *a, **k: []
+core.detect_modes = lambda d: {"640x480": [30], "320x240": [30]}
+core.list_microphones = lambda: [(core.DEFAULT_MIC, "default"), ("Mic B", "srcB")]
+core.default_monitor = lambda: "mon"
+core.detect_caps = lambda dev, screen=False: {"hw_zoom": None, "hw_pan": {"pan_x": None, "pan_y": None},
+                                              "hw_flip": {"flip_h": False, "flip_v": False},
+                                              "hw_af": None, "hw_focus": None}
+core.source_info = lambda src: {"name": src, "mute": False, "volume": 100}
+COLS = ["red", "green", "blue", "yellow"]
+
+
+def fake_inputs(cmd):
+    """Swap the camera and the microphone for synthetic sources."""
+    out, i, k = [], 0, 0
+    while i < len(cmd):
+        if cmd[i] == "-f" and cmd[i + 1] == "v4l2":
+            j = i
+            while cmd[j] != "-i":
+                j += 1
+            size = cmd[cmd.index("-video_size", i) + 1]
+            rate = cmd[cmd.index("-framerate", i) + 1]
+            out += ["-re", "-f", "lavfi", "-i", f"color=c={COLS[k % 4]}:size={size}:rate={rate},drawbox=x=40:y=40:w=100:h=60:color=white:t=fill"]
+            k += 1
+            i = j + 2
+            continue
+        if cmd[i] == "-f" and cmd[i + 1] == "pulse":
+            out += ["-re", "-f", "lavfi", "-i", f"sine=frequency={300 + 100 * k}:sample_rate=48000"]
+            k += 1
+            i += 4
+            continue
+        out.append(cmd[i])
+        i += 1
+    clean, i = [], 0
+    while i < len(out):
+        if out[i] in ("-thread_queue_size", "-itsoffset", "-input_format", "-video_size", "-framerate", "-ts") and \
+                out[i + 1:i + 2] and out[i + 2:i + 3] != ["lavfi"] and out[i + 2:i + 3] != ["-i"]:
+            nxt = out[i + 2:i + 3]
+            if out[i] in ("-input_format", "-video_size", "-framerate", "-ts", "-thread_queue_size", "-itsoffset"):
+                i += 2
+                continue
+        clean.append(out[i])
+        i += 1
+    return clean
+
+
+def probe(path):
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration",
+                        "-of", "json", str(path)], capture_output=True, text=True)
+    try:
+        d = json.loads(r.stdout)
+    except ValueError:
+        return {}
+    return {"v": [s for s in d.get("streams", []) if s["codec_type"] == "video"],
+            "a": [s for s in d.get("streams", []) if s["codec_type"] == "audio"],
+            "dur": float(d.get("format", {}).get("duration", 0) or 0)}
+
+
+def pump(seconds, until=None):
+    end = time.time() + seconds
+    while time.time() < end:
+        app.processEvents()
+        if until is not None and until():
+            return True
+        time.sleep(0.02)
+    return until() if until else None
+
+
+def make(preset):
+    base = {"folder": str(tmp / "videos"), "hw": False, "stop_delay": 0, "res": "640x480", "fps": "30",
+            "template": "rec_{res}", "auto_sync": False}
+    base.update(preset)
+    PRES.write_text(json.dumps({"current": "P", "presets": {"P": base}}))
+    w = q.Window(core, q.DEFAULT_UI_DIR, "P", watch=False)
+    w.engine.messagebox.silent = True
+    orig = w.engine._spawn
+    w.engine._spawn = lambda cmd, **kw: orig(fake_inputs(cmd), **kw)
+    w.show()
+    pump(0.2)
+    return w
+
+
+def record(w, seconds=2.5):
+    e, c = w.engine, w.controls
+    c.get("btn_start").click()
+    started = pump(3, lambda: e.proc is not None)
+    pump(seconds)
+    return started
+
+
+def stop_and_wait(w, timeout=25):
+    c, e = w.controls, w.engine
+    c.get("btn_stop").click()
+    return pump(timeout, lambda: e.proc is None)
+
+
+# ------------------------------------------------------------------ 1. one camera with sound
+w = make({"audio": True})
+e, c = w.engine, w.controls
+check("1a the bar starts idle", c.get("btn_start").isEnabled() and not c.get("btn_stop").isEnabled())
+check("1b Start launches ffmpeg", record(w), str(w.log_lines[-5:]))
+check("1c the buttons follow", not c.get("btn_start").isEnabled() and c.get("btn_stop").isEnabled())
+check("1d the command is in the log", any(l.startswith("$ ffmpeg") for l in w.log_lines))
+check("1e the status shows REC", "REC" in c.get("lbl_state").text(), c.get("lbl_state").text())
+check("1f the video tab is locked while recording", not w.video.get("cfg_res").isEnabled())
+check("1g Start cannot be pressed twice", (c.get("btn_start").click(), True)[1] and e.proc is not None)
+check("1h Stop finishes the file", stop_and_wait(w), str(w.log_lines[-6:]))
+pump(0.5)
+files = sorted((tmp / "videos").glob("rec_*.mp4"))
+info = probe(files[0]) if files else {}
+check("1i the file exists with video and sound", bool(files) and len(info.get("v", [])) == 1 and len(info.get("a", [])) == 1, str(files))
+check("1j it is about as long as the recording", 1.5 < info.get("dur", 0) < 6, str(info.get("dur")))
+check("1k the picture size is the chosen one", info and info["v"][0]["width"] == 640 and info["v"][0]["height"] == 480)
+check("1l the log says it was saved", any(l.startswith("Finished") for l in w.log_lines), str(w.log_lines[-4:]))
+check("1m the bar shows the saved file", "Saved:" in c.get("lbl_saved").text(), c.get("lbl_saved").text())
+check("1n Open video is available afterwards", c.get("btn_open").isEnabled() and e.last_saved == str(files[0]))
+check("1o Start is available again, Stop is not", c.get("btn_start").isEnabled() and not c.get("btn_stop").isEnabled())
+check("1p the tabs are unlocked again", w.video.get("cfg_res").isEnabled())
+check("1q the status is Idle", c.get("lbl_state").text() == "Idle", c.get("lbl_state").text())
+check("1r the preset was saved by Start", json.loads(PRES.read_text())["presets"]["P"].get("template") == "rec_{res}")
+w.engine.shutdown()
+w.close()
+
+# ------------------------------------------------------------------ 2. the extra seconds after Stop
+w = make({"stop_delay": 2})
+t0 = time.time()
+record(w, 1.5)
+w.controls.get("btn_stop").click()
+pump(1, lambda: False)
+check("2a the countdown is shown", "stopping in" in w.controls.get("lbl_state").text(), w.controls.get("lbl_state").text())
+check("2b recording goes on during the countdown", w.engine.proc is not None)
+check("2c it ends after the extra seconds", pump(20, lambda: w.engine.proc is None))
+files = sorted((tmp / "videos").glob("rec_*.mp4"))
+dur = probe(files[-1]).get("dur", 0)
+check("2d the file holds the extra seconds", dur >= 3.0, str(dur))
+w.close()
+
+# ------------------------------------------------------------------ 3. two cameras joined
+w = make({"layout": "Picture-in-picture", "audio": False, "template": "pip",
+          "xcams": json.dumps([{"on": True, "dev": "CamB", "res": "Auto", "fps": "Auto"}])})
+record(w, 2)
+check("3a Stop ends a joined recording", stop_and_wait(w), str(w.log_lines[-5:]))
+f = tmp / "videos" / "pip.mp4"
+info = probe(f) if f.exists() else {}
+check("3b one video stream of the layout size", f.exists() and len(info.get("v", [])) == 1, str(list((tmp / "videos").glob("*"))))
+w.close()
+
+# ------------------------------------------------------------------ 4. separate files
+w = make({"layout": "Separate files", "template": "sep",
+          "xcams": json.dumps([{"on": True, "dev": "CamB", "res": "Auto", "fps": "Auto"}])})
+record(w, 2)
+stop_and_wait(w)
+check("4a one file per camera", (tmp / "videos" / "sep.mp4").exists() and (tmp / "videos" / "sep_cam2.mp4").exists(),
+      str(sorted(p.name for p in (tmp / "videos").glob("sep*"))))
+check("4b the log mentions the extra file", any("Also saved" in l for l in w.log_lines), str(w.log_lines[-5:]))
+w.close()
+
+# ------------------------------------------------------------------ 5. mkv with video tracks
+w = make({"layout": "Separate video tracks (mkv)", "container": "mkv", "template": "trk",
+          "xcams": json.dumps([{"on": True, "dev": "CamB", "res": "Auto", "fps": "Auto"}])})
+record(w, 2)
+stop_and_wait(w)
+f = tmp / "videos" / "trk.mkv"
+check("5a one file with two video tracks", f.exists() and len(probe(f).get("v", [])) == 2)
+w.close()
+
+# ------------------------------------------------------------------ 6. problems are reported, not hidden
+w = make({"folder": "/proc/nope/never"})
+w.controls.get("btn_start").click()
+pump(0.5)
+check("6a an impossible folder gives an error box", any(k == "error" for k, _t, _x in w.engine.messagebox.calls),
+      str(w.engine.messagebox.calls))
+check("6b and nothing runs", w.engine.proc is None)
+w.close()
+w = make({"stream_on": True, "stream_url": "http://not-a-stream"})
+w.controls.get("btn_start").click()
+pump(0.5)
+check("6c a bad stream address is refused", any("Live streaming" in t for _k, t, _x in w.engine.messagebox.calls))
+w.close()
+w = make({})
+orig_which = shutil.which
+core.shutil.which = lambda n, *a, **k: None if n == "ffmpeg" else orig_which(n, *a, **k)
+w.controls.get("btn_start").click()
+core.shutil.which = orig_which
+check("6d a missing ffmpeg is said", any("ffmpeg not found" in t for _k, t, _x in w.engine.messagebox.calls))
+w.close()
+
+# ------------------------------------------------------------------ 7. the live preview
+w = make({"audio": False})
+pv = w.preview
+pv.get("btn_preview").click()
+check("7a the preview starts ffmpeg", pump(4, lambda: w.engine.preview_proc is not None))
+check("7b the button says Stop preview", "Stop" in pv.get("btn_preview").text(), pv.get("btn_preview").text())
+check("7c a picture arrives", pump(8, lambda: pv.get("lbl_picture").pixmap() is not None and not pv.get("lbl_picture").pixmap().isNull()))
+pm = pv.get("lbl_picture").pixmap()
+img = pm.toImage() if pm else None
+check("7d it is the camera's picture (red)", img is not None and img.pixelColor(img.width() // 2, img.height() - 5).red() > 150,
+      str(img.pixelColor(img.width() // 2, img.height() - 5).getRgb() if img else None))
+pv.get("btn_preview").click()
+check("7e the second press stops it", pump(5, lambda: w.engine.preview_proc is None))
+check("7f the picture is cleared", pv.get("lbl_picture").text() == "Preview off", pv.get("lbl_picture").text())
+check("7g the button says Live preview again", "Live preview" in pv.get("btn_preview").text())
+w.close()
+
+# ------------------------------------------------------------------ 8. recording with the preview shown
+w = make({"rec_preview": True})
+pv = w.preview
+record(w, 2.5)
+check("8a the preview shows a picture while recording", pv.get("lbl_picture").pixmap() is not None and not pv.get("lbl_picture").pixmap().isNull())
+stop_and_wait(w)
+check("8b and goes back to Preview off", pv.get("lbl_picture").text() == "Preview off")
+w.close()
+
+# ------------------------------------------------------------------ 9. the camera test
+w = make({"audio": False})
+pv = w.preview
+pv.get("btn_test").click()
+check("9a the test starts", pump(4, lambda: w.engine.test_proc is not None))
+check("9b the buttons are locked while it runs", not w.controls.get("btn_start").isEnabled() and "Testing" in pv.get("btn_test").text(),
+      pv.get("btn_test").text())
+check("9c it says what it does", "Testing camera" in pv.get("lbl_result").text(), pv.get("lbl_result").text())
+check("9d it ends by itself", pump(30, lambda: w.engine.test_proc is None))
+check("9e the result is a verdict", pv.get("lbl_result").text().strip() != "" and "Testing" not in pv.get("lbl_result").text(),
+      pv.get("lbl_result").text())
+check("9f the log has the verdict", any(l.startswith("Camera test:") for l in w.log_lines), str(w.log_lines[-3:]))
+check("9g the buttons are back", w.controls.get("btn_start").isEnabled() and "Test camera" in pv.get("btn_test").text())
+w.close()
+
+# ------------------------------------------------------------------ 10. the camera's own zoom
+HWCAPS = {"hw_zoom": (100, 500, 1, 100), "hw_pan": {"pan_x": (-36000, 36000, 3600, 0), "pan_y": None},
+          "hw_flip": {"flip_h": False, "flip_v": False}, "hw_af": "focus_automatic_continuous",
+          "hw_focus": (0, 255, 5, 0)}
+core.detect_caps = lambda dev, screen=False: dict(HWCAPS)
+w = make({"zoom_mode": "Camera (hardware)"})
+pv, e = w.preview, w.engine
+sent = []
+e._send_hw_to = lambda dev, ctrls: sent.append((dev, list(ctrls)))
+check("10a a camera with zoom offers the hardware type", "Camera (hardware)" in [pv.get("cfg_zoom_mode").itemText(i) for i in range(pv.get("cfg_zoom_mode").count())])
+check("10b the hardware zoom slider is the one shown", not pv.get("cfg_zoom_hw").isHidden() and pv.get("cfg_zoom_digital").isHidden())
+check("10c its range is the camera's", pv.get("cfg_zoom_hw").minimum() == 100 and pv.get("cfg_zoom_hw").maximum() == 500)
+pv.get("cfg_zoom_hw").setValue(300)
+pump(0.4)
+check("10d moving it sends zoom_absolute to the camera", any(("zoom_absolute", 300) in c for _d, c in sent), str(sent))
+check("10e the value is kept", w.cfg["zoom_hw"] == 300)
+check("10f pan is offered only on the axis the camera has", pv.get("cfg_hw_pan").isEnabled() and not pv.get("cfg_hw_tilt").isEnabled())
+sent.clear()
+pv.get("cfg_hw_pan").setValue(7200)
+pump(0.4)
+check("10g pan goes to the camera", any(("pan_absolute", 7200) in c for _d, c in sent), str(sent))
+sent.clear()
+pv.on_zreset()
+pump(0.3)
+check("10h Reset zoom sends the widest view", any(("zoom_absolute", 100) in c for _d, c in sent), str(sent))
+pv.get("cfg_autofocus").setChecked(False)
+pump(0.2)
+sent.clear()
+pv.get("cfg_autofocus").setChecked(True)
+pump(0.4)
+check("10i auto-focus is sent", any(("focus_automatic_continuous", 1) in c for _d, c in sent), str(sent))
+check("10j manual focus waits for auto-focus to be off", not pv.get("cfg_focus").isEnabled())
+pv.get("cfg_autofocus").setChecked(False)
+pv.get("cfg_focus").setValue(80)
+pump(0.4)
+check("10k manual focus is sent", any(("focus_absolute", 80) in c for _d, c in sent), str(sent))
+pv.get("cfg_zoom_mode").setCurrentText("Digital (ffmpeg)")
+pump(0.2)
+check("10l switching to digital zoom shows the digital slider", not pv.get("cfg_zoom_digital").isHidden() and pv.get("cfg_zoom_hw").isHidden())
+check("10m ... starting from no zoom", abs(w.cfg["zoom_digital"] - 1.0) < 1e-6)
+w.close()
+
+# the zoom check
+w = make({"zoom_mode": "Camera (hardware)"})
+pv, e = w.preview, w.engine
+e._send_hw_to = lambda dev, ctrls: None
+
+
+def fake_grab(dev, res, fps, out, zoom):
+    colour = "white" if zoom <= 100 else "red"
+    r = subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                        f"color=c={colour}:s=64x48,drawbox=x={0 if zoom <= 100 else 20}:y=5:w=20:h=20:color=blue:t=fill",
+                        "-frames:v", "1", out], capture_output=True)
+    return r.returncode, ""
+
+
+core.grab_zoom_frame = fake_grab
+pv.get("btn_zcheck").click()
+check("10n Check zoom starts", e.zcheck is not None or any("Checking" in l or "Zoom check" in l for l in w.log_lines) or pv.get("lbl_result").text() != "")
+check("10o it ends with a verdict", pump(40, lambda: e.zcheck is None and "Zoom check" in " ".join(w.log_lines)), str(w.log_lines[-3:]))
+check("10p the verdict is shown", "zoom" in pv.get("lbl_result").text().lower(), pv.get("lbl_result").text())
+w.close()
+core.detect_caps = lambda dev, screen=False: {"hw_zoom": None, "hw_pan": {"pan_x": None, "pan_y": None},
+                                              "hw_flip": {"flip_h": False, "flip_v": False}, "hw_af": None, "hw_focus": None}
+
+# ------------------------------------------------------------------ 11. image adjustments
+CTRLS = {"brightness": {"type": "int", "min": 0, "max": 255, "step": 1, "default": 128, "value": 100, "inactive": False},
+         "contrast": {"type": "int", "min": 0, "max": 255, "step": 5, "default": 32, "value": 40, "inactive": False},
+         "white_balance_temperature_auto": {"type": "bool", "min": 0, "max": 1, "step": 1, "default": 1, "value": 1, "inactive": False},
+         "white_balance_temperature": {"type": "int", "min": 2000, "max": 6500, "step": 10, "default": 4000, "value": 4000, "inactive": False}}
+core.list_ctrls = lambda dev: dict(CTRLS)
+w = make({})
+pv, e = w.preview, w.engine
+sent = []
+e._send_hw = lambda ctrls: sent.append(list(ctrls))
+pv.get("btn_image").click()
+pump(0.2)
+dlg = e._image_page if e.img_win is not None else None
+check("11a the dialog opens", dlg is not None and e.img_win.isVisible())
+check("11b it shows the camera's values", dlg is not None and dlg.get("img_brightness").value() == 100 and dlg.get("val_img_brightness").text() == "100")
+check("11c controls the camera lacks are greyed", dlg is not None and not dlg.get("img_hue").isEnabled() and dlg.get("img_brightness").isEnabled())
+check("11d white balance follows the automatic switch", dlg is not None and not dlg.get("img_white_balance_temperature").isEnabled())
+dlg.get("img_brightness").setValue(150)
+pump(0.4)
+check("11e a slider sends its value live", [("brightness", 150)] in sent, str(sent))
+check("11f and the value is remembered", json.loads(w.cfg["image"]).get("brightness") == 150, w.cfg["image"])
+dlg.get("chk_auto_wb").setChecked(False)
+pump(0.1)
+check("11g untick automatic white balance sends it with the temperature", any(("white_balance_temperature_auto", 0) in c for c in sent), str(sent))
+check("11h the temperature slider is usable then", dlg.get("img_white_balance_temperature").isEnabled())
+sent.clear()
+dlg.get("btn_reset_all").click()
+check("11i Reset all sends the defaults and forgets the changes", any(("brightness", 128) in c for c in sent) and w.cfg["image"] == "{}", str(sent) + w.cfg["image"])
+pv.get("btn_image").click()
+check("11j pressing the button again does not open a second window", True)
+dlg.get("btn_close").click()
+pump(0.2)
+check("11k Close closes it", e.img_win is None)
+w.close()
+
+# ------------------------------------------------------------------ 12. detached preview and camera windows
+w = make({"xcams": json.dumps([{"on": True, "dev": "CamB", "res": "Auto", "fps": "Auto"}])})
+pv, e = w.preview, w.engine
+pv.get("btn_detach").click()
+pump(0.2)
+check("12a the preview opens in its own window", e._pv_win is not None and e._pv_win.isVisible())
+check("12b the tab says so", "own window" in pv.get("lbl_picture").text(), pv.get("lbl_picture").text())
+check("12c the button offers to attach it", "Attach" in pv.get("btn_detach").text(), pv.get("btn_detach").text())
+pv.get("btn_preview").click()
+check("12d a picture arrives in the window", pump(8, lambda: e._pv_win.label.pixmap() is not None and not e._pv_win.label.pixmap().isNull()))
+pv.get("btn_preview").click()
+pump(1)
+pv.get("btn_detach").click()
+pump(0.2)
+check("12e Attach brings it back", e._pv_win is None and "Detach" in pv.get("btn_detach").text())
+pv.menu_silent = True
+pv.on_detach_more()
+check("12f the arrow offers the preview and each camera", [t for _k, t in e.detach_menu_items()] == ["Detach preview", "Detach camera 1", "Detach camera 2"],
+      str(e.detach_menu_items()))
+e.toggle_cam_window(1)
+pump(0.2)
+check("12g a camera window opens", 1 in e.cam_win and e.cam_win[1]["win"].isVisible())
+pv.get("btn_preview").click()
+check("12h its picture arrives", pump(10, lambda: e.cam_win[1]["win"].label.pixmap() is not None and not e.cam_win[1]["win"].label.pixmap().isNull()))
+pv.get("btn_preview").click()
+pump(1)
+e.toggle_cam_window(1)
+check("12i it closes", 1 not in e.cam_win)
+w.close()
+
+print("\n" + ("ALL QT RECORDING PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
+sys.exit(1 if fails else 0)

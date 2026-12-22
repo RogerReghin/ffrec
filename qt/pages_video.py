@@ -5,6 +5,9 @@ import json
 import os
 import re
 
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QPixmap
+from PySide6.QtWidgets import QLabel, QMenu, QSizePolicy
 from qtbase import (QComboBox, QFileDialog, QGridLayout, QInputDialog, QPushButton, QSlider, QVBoxLayout,
                     QWidget, SettingsPage, VIDEO_UI, PREVIEW_UI, OpenFilter, widget_get, widget_set)
 
@@ -23,7 +26,14 @@ def items_of(cb):
     return [cb.itemText(i) for i in range(cb.count())]
 
 
-class VideoPage(SettingsPage):
+class EnginePage(SettingsPage):
+    """A settings page that can reach the recording engine of the window."""
+
+    def engine(self):
+        return getattr(self.host, "engine", None) if self.host is not None else None
+
+
+class VideoPage(EnginePage):
     """Sources, Layout, Appearance and Encoding."""
     STATIC = (("layout", "LAYOUTS"), ("bg_arr", "BG_ARRANGEMENTS"), ("bg_size", "BG_SIZES"),
               ("pip_grid", "PIP_GRIDS"), ("capture", "CAPTURE_MODES"), ("codec", "VIDEO_CODECS"),
@@ -78,6 +88,7 @@ class VideoPage(SettingsPage):
         self.fill_modes()
         self._pip_prev = self.pip_n()
         self.build_pos_grids()
+        self.settle()
         self._filters = []
         for n in (2, 3, 4):                       # the modes of an additional camera are read when its list opens
             for part in ("res", "fps"):
@@ -273,7 +284,11 @@ class VideoPage(SettingsPage):
         want_sys = any(self.cfg.get(f"aud{i + 1}") == "System sound" and (i == 0 or self.get_setting(f"cam{i + 1}_on"))
                        for i in range(4))
         if bool(self.cfg.get("monitor")) != want_sys:
-            self.cfg["monitor"] = want_sys
+            eng = self.engine()
+            if eng is not None and eng.page("audio") is not None and "monitor" in eng.page("audio").bound:
+                eng.page("audio").set_value("monitor", want_sys)
+            else:
+                self.cfg["monitor"] = want_sys
         if (self.cfg.get("layout") == core.LAYOUT_TRACKS and any(r["on"] for r in self.extras("cam"))
                 and self.cfg.get("container") != "mkv"):
             self.put_setting("container", "mkv")      # several video tracks need Matroska
@@ -604,7 +619,7 @@ class VideoPage(SettingsPage):
                  else "; ".join(cont[3]))
 
 
-class PreviewPage(SettingsPage):
+class PreviewPage(EnginePage):
     """The Preview tab: the picture area and the camera controls (zoom, pan, flip, focus) of the camera
     chosen under "Controls for". Each camera has its own values: Camera 1 in the settings themselves,
     cameras 2 to 4 inside "camcfg". The live picture itself is not part of the proof of concept yet."""
@@ -647,6 +662,12 @@ class PreviewPage(SettingsPage):
         if isinstance(cb, QComboBox):
             self.refresh_ctl_list()
             cb.currentIndexChanged.connect(lambda _i: self.pick_camera())
+        lbl = self.picture()
+        if lbl is not None:
+            lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)   # a picture never resizes the window
+            lbl.setMinimumSize(160, 90)
+            lbl.setAlignment(Qt.AlignCenter)
+            lbl.installEventFilter(self)
 
     def refresh_ctl_list(self):
         cb = self.get("cb_ctl")
@@ -671,6 +692,12 @@ class PreviewPage(SettingsPage):
         self.collect()                 # what is shown now belongs to the camera that was chosen
         self.ctl = int(idx)
         self.reload_values()
+        eng = self.engine()
+        if eng is not None:
+            eng._zoom_pref = self.get_setting("zoom_mode")
+            eng._detect_zoom()         # what this camera can do by itself
+            if self.cfg.get("layout") in self.core.SPLIT_LAYOUTS and eng.extra_cams():
+                eng._restart_preview()  # the preview follows the selected camera
         self.refresh()
 
     def reload_values(self):
@@ -681,9 +708,58 @@ class PreviewPage(SettingsPage):
     def reload_from_cfg(self):
         self.ctl = 0
         super().reload_from_cfg()
+        eng = self.engine()
+        if eng is not None:
+            eng._zoom_pref = self.cfg.get("zoom_mode", self.core.DEFAULTS["zoom_mode"])
+            eng._detect_zoom()
+
+    # ---- per-camera values, for the recording code
+    def cam_value(self, i, key):
+        """The stored value of `key` for camera i (0 = Camera 1), whichever camera is shown."""
+        if i == 0:
+            return self.cfg.get(key, self.core.DEFAULTS[key])
+        return self.camcfg().get(str(i), {}).get(key, self.core.DEFAULTS[key])
+
+    # ---- the picture
+    def picture(self):
+        lbl = self.get("lbl_picture")
+        return lbl if isinstance(lbl, QLabel) else None
+
+    def show_text(self, text):
+        lbl = self.picture()
+        if lbl is not None:
+            lbl.setPixmap(QPixmap())
+            lbl.setText(text)
+
+    def show_frame(self, img):
+        lbl = self.picture()
+        if lbl is None:
+            return
+        pm = QPixmap.fromImage(img)
+        if lbl.width() > 8 and lbl.height() > 8:
+            pm = pm.scaled(lbl.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        lbl.setText("")
+        lbl.setPixmap(pm)
+
+    def show_result(self, level, text):
+        colours = {"error": "#c0392b", "ok": "#1e8449", "warn": "#b9770e", "info": ""}
+        lbl = self.get("lbl_result")
+        if isinstance(lbl, QLabel):
+            lbl.setText(text)
+            lbl.setStyleSheet(f"color: {colours.get(level, '')};" if colours.get(level) else "")
+            lbl.setVisible(bool(text))
+
+    def eventFilter(self, obj, ev):
+        if obj is self.picture() and ev.type() == QEvent.Resize and self.engine() is not None:
+            self.engine().box_resized(ev.size().width(), ev.size().height())
+        return False
 
     # ---- buttons
     def on_zreset(self):
+        eng = self.engine()
+        if eng is not None:
+            eng._zoom_reset()
+            return
         for key, val in (("zoom_digital", 1.0), ("pan_x", 0.0), ("pan_y", 0.0)):
             if key in self.bound:
                 widget_set(self.bound[key], val)
@@ -692,48 +768,116 @@ class PreviewPage(SettingsPage):
         self.changed.emit()
 
     def not_yet(self, what):
-        msg = f"{what} is not available in the Qt proof of concept yet."
+        msg = f"{what} is not available here."
         self.say("lbl_result", msg)
         if self.host is not None:
             self.host.log(msg)
 
+    def run(self, method, what):
+        eng = self.engine()
+        if eng is None:
+            self.not_yet(what)
+        else:
+            getattr(eng, method)()
+
     def on_preview(self):
-        self.not_yet("The live preview")
+        self.run("toggle_preview", "The live preview")
 
     def on_detach(self):
-        self.not_yet("Detaching the preview")
+        self.run("toggle_detach", "Detaching the preview")
+
+    def on_detach_more(self):
+        """The little arrow beside Detach: the preview, then each camera when there are several."""
+        eng = self.engine()
+        btn = self.get("btn_detach_more")
+        if eng is None or btn is None:
+            return
+        menu = QMenu(btn)
+        for key, text in eng.detach_menu_items():
+            act = menu.addAction(text)
+            act.triggered.connect(lambda _c=False, k=key: eng.toggle_detach() if k == "preview"
+                                  else eng.toggle_cam_window(k))
+        self.menu = menu                                  # (the tests look at it)
+        if not getattr(self, "menu_silent", False):
+            menu.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
 
     def on_zcheck(self):
-        self.not_yet("Checking the zoom")
+        self.run("check_zoom", "Checking the zoom")
 
     def on_image(self):
-        self.not_yet("The image adjustments")
+        self.run("open_image_dialog", "The image adjustments")
 
     def on_reselect(self):
-        self.not_yet("Choosing what to share")
+        self.run("reselect_screen", "Choosing what to share")
 
     def on_test(self):
-        self.not_yet("The camera test")
+        self.run("test_camera", "The camera test")
 
-    # ---- what is usable when
+    # ---- what the person does on this tab (the recording code does the rest, as in the Tk program)
+    SKIP_VAL = ("zoom_digital", "zoom_hw", "pan_x", "pan_y", "hw_pan", "hw_tilt", "focus")
+    HW_AFTER = {"zoom_hw", "hw_pan", "hw_tilt"}
+
+    def _changed(self, key):
+        super()._changed(key)
+        eng = self.engine()
+        if eng is None:
+            return
+        if key == "zoom_mode":
+            eng._on_zoom_mode()
+        elif key == "zoom_digital":
+            eng._show_zoom_label()
+            eng._refresh_zoom_state()
+            eng._schedule_preview_restart()
+        elif key in ("pan_x", "pan_y"):
+            if abs(float(self.get_setting(key))) < 0.04 and float(self.get_setting(key)) != 0.0:
+                self.set_value(key, 0.0)                  # snap to the centre
+            eng._show_pan_labels()
+            eng._schedule_preview_restart()
+        elif key in self.HW_AFTER:
+            eng._show_zoom_label()
+            eng._show_pan_labels()
+            if eng._hw_after:
+                eng.after_cancel(eng._hw_after)
+            eng._hw_after = eng.after(80, eng._apply_hw_zoom)
+        elif key == "autofocus":
+            eng._on_autofocus()
+        elif key == "focus":
+            self.say("val_focus", str(self.get_setting("focus")))
+            if eng._focus_after:
+                eng.after_cancel(eng._focus_after)
+            eng._focus_after = eng.after(80, eng._apply_focus)
+        elif key in ("flip_h", "flip_v"):
+            eng._on_flip()
+
+    def refresh(self):
+        keep = {k: self.get("val_" + k) for k in self.SKIP_VAL}
+        saved = {k: (w.text() if w is not None else None) for k, w in keep.items()}
+        super().refresh()
+        for k, w in keep.items():                 # these labels are written by the recording code
+            if w is not None and saved[k] is not None:
+                w.setText(saved[k])
+        self.refresh_ctl_list()
+        eng = self.engine()
+        hw = bool(eng._hw_mode()) if eng is not None else False
+        for name in ("cfg_zoom_digital", "val_zoom_digital", "cfg_pan_x", "val_pan_x", "cfg_pan_y", "val_pan_y"):
+            wd = self.get(name)
+            if wd is not None:
+                wd.setVisible(not hw)
+        for name in ("cfg_zoom_hw", "val_zoom_hw", "cfg_hw_pan", "val_hw_pan", "cfg_hw_tilt", "val_hw_tilt"):
+            wd = self.get(name)
+            if wd is not None:
+                wd.setVisible(hw)
+        if eng is None:
+            zoomed = float(self.get_setting("zoom_digital")) > 1.0
+            for name in ("cfg_pan_x", "cfg_pan_y"):
+                self.enable(name, zoomed)
+            self.enable("cfg_focus", not bool(self.get_setting("autofocus")))
+        wd = self.get("btn_reselect")
+        if wd is not None:
+            screen = eng is not None and eng.src_kind() == "wayland" and self.ctl == 0
+            wd.setVisible(screen)
+
     def enable(self, name, on):
         wd = self.get(name)
         if wd is not None:
             wd.setEnabled(bool(on))
-
-    def refresh(self):
-        super().refresh()
-        self.refresh_ctl_list()
-        zoomed = float(self.get_setting("zoom_digital")) > 1.0
-        for name in ("cfg_pan_x", "cfg_pan_y", "val_pan_x", "val_pan_y"):
-            self.enable(name, zoomed)
-        manual = not bool(self.get_setting("autofocus"))
-        self.enable("cfg_focus", manual)
-        self.enable("val_focus", manual)
-        screen = False
-        vid = getattr(self.host, "pages", {}).get("video") if self.host is not None else None
-        if vid is not None:
-            screen = vid.is_screen(vid.path_of(self.cfg.get("device", "")))
-        wd = self.get("btn_reselect")
-        if wd is not None:
-            wd.setVisible(screen and self.ctl == 0)

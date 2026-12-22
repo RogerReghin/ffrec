@@ -30,6 +30,7 @@ from qtbase import *            # noqa: F401,F403  (the helpers and Qt classes, 
 from qtbase import SettingsPage, UiPage
 from pages_video import PreviewPage, VideoPage
 from pages_fx import EffectsPage, EffectStackWidget
+from host import Host, normalise
 
 
 class OutputPage(SettingsPage):
@@ -473,15 +474,16 @@ class ControlsPage(UiPage):
         self.bind_actions()
 
     def on_start(self):
-        msg = "Recording is not available in the Qt proof of concept yet."
-        self.say("lbl_state", msg)
-        self.host.log(msg)
+        self.host.engine.start()
 
     def on_stop(self):
-        pass
+        self.host.engine.stop()
 
     def on_open(self):
-        pass
+        self.host.engine.open_video()
+
+    def on_open_more(self):
+        self.host.engine.open_folder()
 
 
 class Window(QMainWindow):
@@ -499,6 +501,8 @@ class Window(QMainWindow):
         self.preset = preset if preset in store["presets"] else store["current"]
         self.cfg = self._cfg_of(store, self.preset)
         self.pages = {}
+        self.busy = False
+        self.engine = Host(core, self)
         self.controls = None
         self.log_lines = []
         self.reloads = 0
@@ -535,6 +539,9 @@ class Window(QMainWindow):
                 self.watcher.addPath(str(self.ui_dir / fn))
             self.watcher.fileChanged.connect(self._file_changed)
         self.reload_ui()
+        self.engine._zoom_pref = self.cfg.get("zoom_mode", core.DEFAULTS["zoom_mode"])
+        self.engine._after_widgets()
+        self.engine.start_loops()
 
     # ---- the preset in use
     def _cfg_of(self, store, preset):
@@ -542,7 +549,7 @@ class Window(QMainWindow):
         cfg.update(store["presets"][preset])
         if not cfg.get("folder"):
             cfg["folder"] = self.core.default_videos_dir()
-        return cfg
+        return normalise(self.core, cfg)
 
     def _show_title(self):
         self.setWindowTitle(f"ffrec {self.core.APP_VERSION} — Qt proof of concept — preset: {self.preset}")
@@ -605,7 +612,53 @@ class Window(QMainWindow):
             pg.collect()
         return self.cfg
 
-    def save_current(self):
+    def refresh_all(self):
+        """Something the recording code changed: every tab shows it, and what cannot be used while
+        something runs is switched off."""
+        e = self.engine
+        busy = bool(e.proc or e.test_proc)
+        if busy != self.busy:
+            self.set_busy(busy)
+        for pg in self.settings_pages():
+            pg.refresh()
+        self.apply_busy()
+
+    # what cannot be changed while ffmpeg runs (the same as the Tk program locks)
+    LOCKED = {"video": None,                     # the whole tab
+              "audio": ("mic_gain", "mic_delay", "audio", "monitor", "mon_gain", "audio_delay", "auto_sync",
+                        "asource", "abitrate", "acodec", "mic2", "mic3", "mic4"),
+              "output": ("stream", "hls", "dash", "whip", "vcam", "serve", "one_encode", "two_pass")}
+
+    def set_busy(self, on):
+        self.busy = bool(on)
+        if not on:
+            for key in self.LOCKED:
+                pg = self.pages.get(key)
+                for wd in (pg.bound.values() if pg else ()):
+                    wd.setEnabled(True)
+            for pg in self.settings_pages():
+                pg.refresh()
+        self.apply_busy()
+
+    def apply_busy(self):
+        if not self.busy:
+            return
+        for key, prefixes in self.LOCKED.items():
+            pg = self.pages.get(key)
+            if pg is None:
+                continue
+            for name, wd in pg.bound.items():
+                if prefixes is None or name.startswith(prefixes):
+                    wd.setEnabled(False)
+
+    def closeEvent(self, ev):
+        if self.engine.shutdown():
+            self.save_current(quiet=True)
+            ev.accept()
+        else:
+            ev.ignore()
+
+    def save_current(self, quiet=True):
         """Everything the settings tabs show goes into the current preset, in one write."""
         changes = {}
         for pg in self.settings_pages():

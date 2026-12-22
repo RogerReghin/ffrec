@@ -27,6 +27,7 @@ VIDEO_UI = DEFAULT_UI_DIR / "video_tab.ui"
 PREVIEW_UI = DEFAULT_UI_DIR / "preview_tab.ui"
 EFFECTS_UI = DEFAULT_UI_DIR / "effects_tab.ui"
 CONTROLS_UI = DEFAULT_UI_DIR / "controls_bar.ui"
+IMAGE_UI = DEFAULT_UI_DIR / "image_dialog.ui"
 
 
 def load_core(path=None):
@@ -345,6 +346,17 @@ class SettingsPage(UiPage):
 
     def on_changed(self, key):
         """Hook: what else has to follow when `key` was changed on this tab."""
+
+    def set_value(self, key, value):
+        """The program (not the person) sets a setting: the widget and the cfg, and the same follow-up
+        as for a change made by hand."""
+        self.put_setting(key, value)
+        wd = self.bound.get(key)
+        if wd is not None:
+            widget_set(wd, value)
+        self.on_changed(key)
+        self.refresh()
+        self.changed.emit()
 
     def collect(self):
         """The settings as the widgets hold them now."""
