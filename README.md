@@ -45,11 +45,13 @@ python3 ffrec.py
 ## Tests
 
 ```
-tests/run_all.sh
+sudo apt install xvfb python3-tk python3-gi python3-venv ffmpeg imagemagick v4l-utils pulseaudio-utils x11-xserver-utils
+tests/run_all.sh                # everything, several minutes
+tests/run_all.sh v41 persist    # only these
 ```
 
-The suite drives the real interface under Xvfb with synthetic cameras and microphones (it needs
-`xvfb`, `python3.12` with Tk and ffmpeg). It runs every earlier check each time, so a change cannot
+The suite drives the real interface under Xvfb with synthetic cameras and microphones, cut off from your
+desktop, your presets and your devices. It stops with the install command if something is missing. It runs every earlier check each time, so a change cannot
 quietly break something that worked.
 
 ## AppImage
