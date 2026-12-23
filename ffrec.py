@@ -6,7 +6,7 @@ qt/host.py joins the two. Started as a program, this file opens the window.
 Requirements (Ubuntu / Zorin), when it is not the AppImage: see README.md.
 """
 
-APP_VERSION = "v1.64.0"
+APP_VERSION = "v1.64.1"
 
 import glob
 import json
@@ -427,7 +427,10 @@ def video_encoder_args(v, mode="rec", codec=None, engine=None):
         if enc in ("libvpx-vp9", "libaom-av1"):
             a += ["-b:v", "0"]
     elif (rc == RATE_MODES[2] or mode == "live") and enc == "libsvtav1":
-        a += ["-b:v", f"{kb}k", "-svtav1-params", "rc=2"]
+        # a steady bitrate works only without B-frames; SVT-AV1 1.7 chose that by itself, newer ones refuse to start
+        a += ["-b:v", f"{kb}k", "-svtav1-params", "rc=2:pred-struct=1"]
+    elif enc == "libsvtav1":
+        a += ["-b:v", f"{kb}k"]                  # newer versions take no -maxrate together with a bitrate
     elif rc == RATE_MODES[2] or mode == "live":
         a += ["-b:v", f"{kb}k", "-minrate", f"{kb}k", "-maxrate", f"{kb}k", "-bufsize", f"{2 * kb}k"]
         if enc == "libx264":

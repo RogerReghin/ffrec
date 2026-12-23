@@ -70,6 +70,13 @@ for codec in ("H.264", "H.265 (HEVC)", "VP9", "AV1"):
         if os.path.exists(out): os.remove(out)
 v["codec"].set("H.264"); v["rc"].set(ffrec.RATE_MODES[0]); v["container"].set("mp4"); v["preset"].set("veryfast")
 
+for n, rc in ((1, "VBR"), (2, "CBR")):               # what SVT-AV1 4 refuses, whatever version runs here
+    v["codec"].set("AV1"); v["rc"].set(ffrec.RATE_MODES[n]); v["container"].set("mkv")
+    c = " ".join(map(str, a.build_command(os.path.join(T, "m.mkv"))))
+    if "libsvtav1" in c:
+        check(f"AV1 {rc}: no option that new versions of SVT-AV1 refuse", "-maxrate" not in c and ("pred-struct=1" in c) == ("rc=2" in c) == (rc == "CBR"))
+v["codec"].set("H.264"); v["rc"].set(ffrec.RATE_MODES[0]); v["container"].set("mp4")
+
 # ---- 2. container fixes
 check("webm with H.264 is saved as mkv", ffrec.container_fix({"container":"webm","codec":"H.264","acodec":"AAC"})[0] == "mkv")
 

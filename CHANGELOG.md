@@ -3,6 +3,11 @@
 Every version is one commit; `git diff vA..vB` (by commit) shows the exact changes.
 Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 
+## v1.64.1
+- Fixed: AV1 with VBR or CBR did not start with a new ffmpeg (seen with ffmpeg 8.1 and SVT-AV1 4.2). VBR no longer gives a highest
+  bitrate, which SVT-AV1 takes only with constant quality; CBR asks for the low delay mode that it needs. The ffmpeg of the
+  AppImage and of Ubuntu 24.04 gives the same bitrates as before.
+
 ## v1.64.0
 - New: recordings of only sound. Camera 1 can be switched off (Use, on the Video tab). With no camera or screen in use, the
   microphones are recorded in a sound file whose type follows the sound codec: AAC `.m4a`, Opus `.opus`, FLAC `.flac`,
