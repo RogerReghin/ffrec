@@ -37,6 +37,7 @@ from pages_video import PreviewPage, VideoPage
 from pages_fx import EffectsPage, EffectStackWidget
 from host import Host, normalise
 from navbar import MARGIN, MenuButton, NavBar
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QStyledItemDelegate
 import desktop
 import style
@@ -75,11 +76,19 @@ class OutputPage(SettingsPage):
 
     def file_name(self):
         core, c = self.core, self.cfg
+        ids, cams, mics = self.camera_ids(), self.extras("cam"), self.extras("mic")
         tokens = {"preset": core.clean_part(self.preset)}
         for n in range(1, 5):
-            tokens[f"cam{n}"] = core.clean_part(c["device"]) if n == 1 else ""
-            tokens[f"mic{n}"] = core.clean_part(c["asource"]) if (n == 1 and c["audio"]) else ""
-        return core.render_name(str(c["template"]), str(c["res"]), c["fps"], extra=tokens)
+            cam = c["device"] if n == 1 else cams[n - 2]["dev"]
+            mic = (c["asource"] if c["audio"] else "") if n == 1 else mics[n - 2]["src"] if mics[n - 2]["on"] else ""
+            tokens[f"cam{n}"] = core.clean_part(cam if n - 1 in ids else "")
+            tokens[f"mic{n}"] = core.clean_part(mic)
+        template, res, fps = str(c["template"]), str(c["res"]), c["fps"]
+        if not ids:
+            template = core.audio_only_template(template)
+        elif ids[0]:
+            res, fps = cams[ids[0] - 1]["res"], cams[ids[0] - 1]["fps"]
+        return core.render_name(template, res, fps, extra=tokens)
 
     # ---- what the labels and the enabled state show
     def plan(self, v):
@@ -93,7 +102,8 @@ class OutputPage(SettingsPage):
         super().refresh()
         core = self.core
         v = self.values()
-        self.say("lbl_preview", f"→ {self.file_name()}.{v['container']}")
+        ext = v["container"] if self.camera_ids() else core.AUDIO_FILES.get(self.cfg.get("acodec"), "m4a")
+        self.say("lbl_preview", f"→ {self.file_name()}.{ext}")
         op = self.plan(v)
         want_one = bool(v["one_encode"])
         self.say("lbl_one_note", ("Not used: " + op["why"])
@@ -220,6 +230,10 @@ class AudioPage(SettingsPage):
     def on_rescan(self):
         self.refresh_mics(log=True)
 
+    def on_changed(self, key):
+        if key == "audio_sys" and self.host is not None and self.host.video is not None:
+            self.host.video.settle()             # it decides whether the system sound is recorded
+
     # ---- what is usable when
     def enable(self, name, on):
         wd = self.get(name)
@@ -232,10 +246,10 @@ class AudioPage(SettingsPage):
 
     def refresh(self):
         super().refresh()
-        mic, mon = bool(self.cfg.get("audio")), bool(self.cfg.get("monitor"))
-        for name, on in (("cfg_asource", mic), ("cfg_abitrate", mic or mon),
+        mic, sound, picture = bool(self.cfg.get("audio")), self.any_sound(), bool(self.camera_ids())
+        for name, on in (("cfg_asource", mic), ("cfg_abitrate", sound), ("cfg_audio_sys", not picture),
                          ("cfg_mic_gain", mic), ("val_mic_gain", mic), ("cfg_mic_delay", mic),
-                         ("cfg_audio_delay", mic or mon), ("cfg_auto_sync", mic or mon)):
+                         ("cfg_audio_delay", sound and picture), ("cfg_auto_sync", sound and picture)):
             self.enable(name, on)
         for n, row in zip((2, 3, 4), self._xmics()):
             for f in ("src", "gain", "delay"):
@@ -508,6 +522,7 @@ class ControlsPage(UiPage):
 
 
 class Window(QMainWindow):
+    closed = Signal()                            # the person closed the window: the program ends
     TABS = (("preview", "Preview", "preview_tab.ui"), ("video", "Video", "video_tab.ui"),
             ("audio", "Audio", "audio_tab.ui"), ("effects", "Effects", "effects_tab.ui"),
             ("output", "Output", "output_tab.ui"), ("presets", "Presets", "presets_tab.ui"),
@@ -755,6 +770,7 @@ class Window(QMainWindow):
         if self.engine.shutdown():
             self.save_current(quiet=True)
             ev.accept()
+            self.closed.emit()
         else:
             ev.ignore()
 
@@ -933,11 +949,15 @@ def main(argv=None):
     if args.presets:
         use_presets_file(core, args.presets)
     app = QApplication(["ffrec"])                # (the name X11 desktops see)
+    # The window is hidden while a screen is recorded. Closing a preview window or a message then must not end
+    # the program and leave ffmpeg running: only closing the main window ends it.
+    app.setQuitOnLastWindowClosed(False)
     desktop.set_icon(app)
     if app.platformName() != "offscreen":
         desktop.write_menu_entry()
     win = Window(core, args.ui_dir, args.preset, watch=not args.no_watch, dev=args.dev)
     sys.excepthook = win.internal_error
+    win.closed.connect(app.quit)
     win.show_tab(int(args.tab) if args.tab.isdigit() else args.tab)
     win.show()
     if args.screenshot:

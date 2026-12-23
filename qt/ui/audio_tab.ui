@@ -78,6 +78,11 @@
         <property name="text"><string>Auto-correct audio/video sync after recording</string></property>
        </widget>
       </item>
+      <item row="3" column="0" colspan="4">
+       <widget class="QCheckBox" name="cfg_audio_sys">
+        <property name="text"><string>Record the system sound (when no camera or screen is in use)</string></property>
+       </widget>
+      </item>
      </layout>
     </widget>
    </item>

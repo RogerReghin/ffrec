@@ -67,7 +67,7 @@ v, pv, fx = win.video, win.preview, win.effects
 # ------------------------------------------------ Video: sources
 check("2a camera lists are filled and sorted", v.get("cfg_device").count() == 3, str(v.cam_labels))
 check("2b camera 1 shows a camera", v.get("cfg_device").currentText() in v.cam_labels)
-check("2c camera 1 box is always on", not v.get("chk_cam1_use").isEnabled() and v.get("chk_cam1_use").isChecked())
+check("2c camera 1 is on at first, and can be switched off", v.get("chk_cam1_use").isEnabled() and v.get("chk_cam1_use").isChecked())
 check("2d resolutions come from the camera", "1920x1080" in [v.get("cfg_res").itemText(i) for i in range(v.get("cfg_res").count())])
 v.get("cfg_res").setCurrentText("1280x720")
 check("2e the frame rates follow the resolution", "60" in [v.get("cfg_fps").itemText(i) for i in range(v.get("cfg_fps").count())])

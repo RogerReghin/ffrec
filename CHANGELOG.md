@@ -3,6 +3,32 @@
 Every version is one commit; `git diff vA..vB` (by commit) shows the exact changes.
 Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 
+## v1.64.0
+- New: recordings of only sound. Camera 1 can be switched off (Use, on the Video tab). With no camera or screen in use, the
+  microphones are recorded in a sound file whose type follows the sound codec: AAC `.m4a`, Opus `.opus`, FLAC `.flac`,
+  MP3 `.mp3`. The live outputs need a picture and are not used then.
+  - The system sound is chosen per camera; without a camera there is a box for it on the Audio tab.
+  - The name of the file has no resolution and frame rate: `rec_{res}_{fps}fps_{timestamp}` becomes `rec_audio_{timestamp}`.
+- Camera 1 can also be off while other cameras are in use: the first one of them gives the main picture. If none of them
+  has a sound chosen, that one takes over the Sound choice of Camera 1.
+- New in the Sound list of each camera: **Mix of selected microphones** and **Mix of selected microphones + system sounds**.
+  They follow the microphones ticked on the Audio tab, so another microphone there needs no change on the Video tab.
+  The Sound list is now next to the name of the camera, where these names can be read in full.
+- "Extra recording after Stop (s)" is as wide as "Segment length (s)".
+- With no picture and no sound selected, Start shows a message that says what is needed.
+- Fixed: the volume of microphones 2, 3 and 4.
+  - Test camera listened only to microphone 1. It uses every microphone, with its volume, as a recording does.
+  - The sound test on the Effects tab ignored the volumes of the Audio tab.
+- Fixed: the automatic sync, the audio delay and the bitrate could only be set with microphone 1 or the system sound. Any
+  microphone is enough now.
+- Fixed: the automatic sync with several cameras.
+  - It compared two cameras with each other instead of a camera with the sound.
+  - With separate video tracks, the corrected file had lost every track but the first.
+  - With separate files, only the first file was corrected.
+- Fixed: closing a detached preview while a screen was recorded ended ffrec and left ffmpeg running. Detached previews and
+  camera windows stay open until the recording ends, and only closing the main window ends the program.
+- Tests: `t_qt_sound.py`.
+
 ## v1.63.2
 - The Tk window is gone: ffrec is the Qt window now. `python3 ffrec.py` opens it. `ffrec.py` has only the recording code
   (class `Recorder`); it is about 3,100 lines shorter. The AppImage has no Tk any more. Presets stay as they are.

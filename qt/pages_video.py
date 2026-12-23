@@ -7,7 +7,7 @@ import re
 
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import QLabel, QMenu, QSizePolicy
+from PySide6.QtWidgets import QCheckBox, QLabel, QMenu, QSizePolicy
 from qtbase import (QComboBox, QFileDialog, QGridLayout, QInputDialog, QPushButton, QSlider, QVBoxLayout, control_height,
                     QWidget, SettingsPage, VIDEO_UI, PREVIEW_UI, OpenFilter, widget_get, widget_set)
 
@@ -50,6 +50,13 @@ class VideoPage(EnginePage):
         self._pip_prev = 3
         self.pos_btns = {}
         super().__init__(core, cfg, preset, ui_path, parent)
+
+    def _bind(self):
+        super()._bind()
+        use = self.get("chk_cam1_use")               # (its name is from when Camera 1 was always in use)
+        if isinstance(use, QCheckBox):
+            use.setEnabled(True)
+            self.bound["cam1_on"] = use
 
     def log(self, text):
         if self.host is not None:
@@ -158,7 +165,7 @@ class VideoPage(EnginePage):
         self.refresh()
 
     def on_cam1_use(self, checked=True):
-        pass        # camera 1 is always used; the box is only there to line up with the others
+        pass        # the box is bound to the setting cam1_on, see _bind
 
     def on_rescan(self):
         self.rescan()
@@ -260,8 +267,8 @@ class VideoPage(EnginePage):
 
     # ---- the sound of each camera
     def sound_choices(self):
-        """What a camera's Sound box offers: only the microphones ticked in the Audio tab."""
-        out = ["None", "Mix of all sources"]
+        """What a camera's Sound box offers: the mixes, and the microphones ticked in the Audio tab."""
+        out = ["None", "Mix of all sources", self.core.AUD_MICS, self.core.AUD_MICS_SYS]
         if self.cfg.get("audio"):
             out.append("Microphone 1")
         out += [f"Microphone {i + 2}" for i, r in enumerate(self.extras("mic")) if r["on"]]
@@ -300,15 +307,15 @@ class VideoPage(EnginePage):
         core = self.core
         self.resolve_duplicates()
         self.fill_sound()
-        want_sys = any(self.cfg.get(f"aud{i + 1}") == "System sound" and (i == 0 or self.get_setting(f"cam{i + 1}_on"))
-                       for i in range(4))
+        ids = self.camera_ids()
+        want_sys = any(self.cfg.get(f"aud{i + 1}") in ("System sound", core.AUD_MICS_SYS) for i in ids) if ids else bool(self.cfg.get("audio_sys"))
         if bool(self.cfg.get("monitor")) != want_sys:
             eng = self.engine()
             if eng is not None and eng.page("audio") is not None and "monitor" in eng.page("audio").bound:
                 eng.page("audio").set_value("monitor", want_sys)
             else:
                 self.cfg["monitor"] = want_sys
-        if (self.cfg.get("layout") == core.LAYOUT_TRACKS and any(r["on"] for r in self.extras("cam"))
+        if (self.cfg.get("layout") == core.LAYOUT_TRACKS and len(ids) >= 2
                 and self.cfg.get("container") != "mkv"):
             self.put_setting("container", "mkv")      # several video tracks need Matroska
             widget_set(self.bound["container"], "mkv") if "container" in self.bound else None
@@ -323,7 +330,7 @@ class VideoPage(EnginePage):
         self._resolving = True
         try:
             labels = self.camera_labels()
-            used = {self.path_of(self.cfg.get("device", ""))}
+            used = {self.path_of(self.cfg.get("device", ""))} if self.cfg.get("cam1_on", True) else set()
             rows = self.extras("cam")
             for i, row in enumerate(rows):
                 n = i + 2
@@ -371,8 +378,17 @@ class VideoPage(EnginePage):
     def changes(self):
         return {**super().changes(), "box_touched": self.cfg.get("box_touched", "")}
 
+    def keep_sound(self):
+        """Camera 1 is off and no camera in use has a sound: the first one takes over the Sound choice of Camera 1, so
+        that a microphone (or the system sound) that was recorded still is."""
+        ids = self.camera_ids()
+        if ids and 0 not in ids and all(self.cfg.get(f"aud{i + 1}") == "None" for i in ids):
+            self.put_setting(f"aud{ids[0] + 1}", self.cfg.get("aud1"))
+
     def after_change(self, key):
         eng = self.engine()
+        if key in ("cam1_on", "cam2_on", "cam3_on", "cam4_on"):
+            self.keep_sound()
         if key == "device":
             self.auto_box()
             self.fill_modes()
@@ -382,6 +398,9 @@ class VideoPage(EnginePage):
                     eng._detect_zoom()
                 eng._refresh_ctl_list()
                 eng._restart_preview()
+        elif key == "cam1_on" and eng is not None:
+            eng._refresh_ctl_list()
+            eng._restart_preview()
         elif key == "res":
             self.fill_modes()
             if eng is not None:
@@ -411,7 +430,7 @@ class VideoPage(EnginePage):
         return self.cfg.get(f"pos{min(idx, 3) + 1}", "full")
 
     def ctl_ids(self):
-        return [0] + [i + 1 for i, r in enumerate(self.extras("cam")) if r["on"]]
+        return self.camera_ids()
 
     def build_pos_grids(self):
         """One n x n grid of places (plus 'Full picture') for each camera, in the host_pos<N> boxes."""
@@ -470,7 +489,7 @@ class VideoPage(EnginePage):
         for idx in self.ctl_ids():
             code = core.pip_code(self.pos_of(idx), n, n)
             if code is None or code in used:
-                code = "full" if ("full" not in used and idx == 0) else next(
+                code = "full" if ("full" not in used and not used) else next(
                     (q for q in core.pip_order(n) if q not in used), "full")
             if code != self.pos_of(idx):
                 self.put_setting(f"pos{idx + 1}", code)
@@ -567,7 +586,10 @@ class VideoPage(EnginePage):
         self.fill_sound()
         core, cfg = self.core, self.cfg
         rows = self.extras("cam")
-        any_cam = any(r["on"] for r in rows)
+        ids = self.camera_ids()
+        any_cam = len(ids) >= 2                      # more than one camera at the same time
+        for name in ("cfg_device", "cfg_res", "cfg_fps"):
+            self.enable(name, 0 in ids)
         lay = cfg.get("layout")
         joined = (any_cam or lay == core.LAYOUT_BG) and lay not in core.SPLIT_LAYOUTS
         # sources
@@ -575,7 +597,7 @@ class VideoPage(EnginePage):
             for f in ("dev", "res", "fps"):
                 self.enable(f"cfg_cam{n}_{f}", row["on"])
         for i in range(4):
-            exists = i == 0 or rows[i - 1]["on"]
+            exists = i in ids
             on = bool(exists)
             self.enable(f"cfg_vdelay{i + 1}", on)
             self.enable(f"cfg_aud{i + 1}", on)
@@ -624,6 +646,10 @@ class VideoPage(EnginePage):
                      "tab). Camera 1 is the big one. " if any_cam else
                      "Background image layout: camera 1 sits in the centre of the table on the picture "
                      "(see the Layout tab). Tick Use on Camera 2, 3 or 4 to add more cameras. ") + bw)
+        if not self.camera_ids():
+            kind = core.AUDIO_FILES.get(self.cfg.get("acodec"), "m4a")
+            return ("No camera or screen is in use: only sound is recorded, in a ." + kind + " file. Choose the "
+                    "microphones, the sound codec and the bitrate on the Audio tab.")
         if not any_cam:
             return "Tick Use on Camera 2, 3 or 4 to record more than one camera at the same time."
         if lay == core.LAYOUT_SEP:
@@ -747,9 +773,13 @@ class PreviewPage(EnginePage):
             return
         ids = self.camera_ids()
         labels = [self.camera_label(i) for i in ids]
-        if self.ctl not in ids:
-            self.ctl = 0
+        if self.ctl not in ids and self.ctl != (ids[0] if ids else 0):
+            self.ctl = ids[0] if ids else 0          # its camera is not in use any more: the first one that is
             self.reload_values()
+            eng = self.engine()
+            if eng is not None and eng.page("preview") is self:
+                eng._zoom_pref = self.get_setting("zoom_mode")
+                eng._detect_zoom()
         if items_of(cb) != labels:
             fill_combo(cb, labels, ids)
         cb.blockSignals(True)
@@ -867,6 +897,7 @@ class PreviewPage(EnginePage):
         menu = QMenu(btn)
         for key, text in eng.detach_menu_items():
             act = menu.addAction(text)
+            act.setEnabled(not eng.window_locked(key))
             act.triggered.connect(lambda _c=False, k=key: eng.toggle_detach() if k == "preview"
                                   else eng.toggle_cam_window(k))
         self.menu = menu                                  # (the tests look at it)
@@ -946,6 +977,7 @@ class PreviewPage(EnginePage):
             for name in ("cfg_pan_x", "cfg_pan_y"):
                 self.enable(name, zoomed)
             self.enable("cfg_focus", not bool(self.get_setting("autofocus")))
+        self.enable("btn_detach", eng is None or not eng.window_locked("preview"))
         wd = self.get("btn_reselect")
         if wd is not None:
             screen = eng is not None and eng.src_kind() == "wayland" and self.ctl == 0

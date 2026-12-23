@@ -114,6 +114,7 @@ runs these, several at the same time (needs PySide6 and ffmpeg; with `xvfb-run` 
 | `t_qt_output.py` | The Output, Audio, Log and Presets tabs (about 156 checks). |
 | `t_qt_tabs.py` | Video, Preview and Effects tabs, the bar, saving and loading, `.ui` name checks. |
 | `t_qt_record.py` | **Real recordings** from the window with synthetic cameras and microphones (lavfi): one camera, extra seconds after Stop, picture-in-picture, separate files, mkv tracks, errors, live preview, camera test, hardware zoom and pan, zoom check, image dialog, detached windows, raw then encode, two passes, sync fix, silence warning, HLS web server, closing during a recording. |
+| `t_qt_sound.py` | Recordings of only sound, Camera 1 off, the volume and the sync of every microphone, preview windows that stay open during a recording, what ends the program. |
 | `t_qt_preview.py` | The running preview follows effects, settings and presets; closing the program closes the detached windows. |
 | `t_qt_sizes.py` | Controls of one group have the same height and width, with a normal and a bigger font; the flat style, light and dark. |
 | `t_qt_navbar.py` | The bar on the left: every entry shows its tab, icons only or with names, remembered, keyboard, low window. |

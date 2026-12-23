@@ -36,9 +36,9 @@ core.list_screens = lambda *a, **k: []
 core.detect_modes = lambda d: {"1920x1080": [30], "640x480": [30]}
 core.list_microphones = lambda: [(core.DEFAULT_MIC, "default"), ("A microphone with a really very long name", "b")]
 KINDS = (QPushButton, QToolButton, QComboBox, QLineEdit, QAbstractSpinBox)
-CAM = {n: [f"cfg_{'cam%d_' % n if n > 1 else ''}{f}" for f in ("res", "fps")] + [f"cfg_vdelay{n}", f"cfg_aud{n}"]
+CAM = {n: [f"cfg_{'cam%d_' % n if n > 1 else ''}{f}" for f in ("res", "fps")] + [f"cfg_vdelay{n}"]
        for n in (1, 2, 3, 4)}
-ROWS = {("video", 0): [["btn_addnet", "btn_rescan"], sum(CAM.values(), []), ["cfg_device", "cfg_cam2_dev", "cfg_cam3_dev"]],
+ROWS = {("video", 0): [["btn_addnet", "btn_rescan"], sum(CAM.values(), []), ["cfg_device", "cfg_cam2_dev", "cfg_cam3_dev", "cfg_aud1", "cfg_aud2", "cfg_aud3", "cfg_aud4"]],
         ("video", 1): [["btn_bg_browse", "btn_bg_clear"], ["cfg_bg_size", "cfg_bg_margin", "cfg_bg_gap"]],
         ("video", 2): [[f"cfg_{k}{n}" for k in ("shape", "round", "box_s", "box_c", "bsize") for n in (1, 2, 3, 4)]],
         ("video", 3): [["cfg_codec", "cfg_preset", "cfg_hwapi", "cfg_rc", "cfg_quality", "cfg_vkbps", "cfg_container"]],
@@ -46,7 +46,7 @@ ROWS = {("video", 0): [["btn_addnet", "btn_rescan"], sum(CAM.values(), []), ["cf
         ("audio", 0): [["cfg_acodec", "cfg_abitrate", "cfg_audio_delay"], ["cfg_mic_delay", "cfg_mic2_delay"]],
         ("effects", 0): [["btn_fx_" + b for b in ("add", "presets", "remove", "up", "down", "reset", "clear")]],
         ("effects", 1): [["btn_atest", "btn_aplay_o", "btn_aplay_e", "btn_astop"]],
-        ("output", 0): [["cfg_stream_kbps", "cfg_stream_res"], ["cfg_hls_time", "cfg_serve_port"],
+        ("output", 0): [["cfg_stream_kbps", "cfg_stream_res"], ["cfg_hls_time", "cfg_serve_port", "cfg_stop_delay"],
                         ["cfg_whip_url", "cfg_whip_token"], ["btn_pick_hls", "btn_pick_dash", "btn_rescan"]],
         ("presets", 0): [["btn_load", "btn_rename", "btn_clone", "btn_delete"]], ("log", 0): []}
 base = app.font().pointSizeF()
@@ -82,11 +82,15 @@ for family, scale in [(own, 1.0), (own, 1.35)] + [(n, 1.0) for n in others]:
             got = {n: named[n].width() if n in named else None for n in row}
             ok = None not in got.values() and max(got.values()) - min(got.values()) <= 2
             check(size + f"{key} {sub}: {row[0]} and {len(row) - 1} more have one width", ok, str(got))
-            if (key, sub, len(row)) in (("video", 0, 16), ("video", 2, 20)) and ok:
+            if (key, sub, len(row)) in (("video", 0, 12), ("video", 2, 20)) and ok:
                 least = {n: max(named[n].minimumWidth(), named[n].minimumSizeHint().width()) for n in row}
                 check(size + f"{key} {sub}: and stay so in any window width", len(set(least.values())) == 1, str(least))
         if ("cfg_device" in named):
-            check(size + "the camera list uses the whole row", named["cfg_device"].width() > root.width() * 0.75)
+            check(size + "the camera and its sound use the whole row", named["cfg_device"].width() + named["cfg_aud1"].width() > root.width() * 0.7)
+            aud = named["cfg_aud1"]
+            if scale == 1.0:
+                check(size + "the longest mix can be read in full", aud.fontMetrics().horizontalAdvance(core.AUD_MICS_SYS) < aud.width() - 30,
+                      f"{aud.fontMetrics().horizontalAdvance(core.AUD_MICS_SYS)} in {aud.width()}")
     check(size + "every control has the same height", len(heights) == 1, str(heights))
     bar = w.controls.widget.findChildren(QPushButton)
     check(size + "the Start/Stop bar is even", len({(b.height(), b.width()) for b in bar}) == 1, str([(b.width(), b.height()) for b in bar]))

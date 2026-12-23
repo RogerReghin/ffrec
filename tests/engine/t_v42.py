@@ -88,7 +88,7 @@ i = c.index("-itsoffset");
 check("mic 1 delay in command", "0.700" in c)
 v["mic_delay"].set(0)
 check("no monitor checkbox", not hasattr(a, "chk_mon"))
-check("choices renamed", list(ffrec.AUDIO_CHOICES)[2:6] == ["Microphone 1", "Microphone 2", "Microphone 3", "Microphone 4"])
+check("choices renamed", [c for c in ffrec.AUDIO_CHOICES if c.startswith("Microphone")] == ["Microphone 1", "Microphone 2", "Microphone 3", "Microphone 4"])
 # system sound with no checkbox: a joined picture and a single camera
 v["audio"].set(False)
 for k in ffrec.AUD_KEYS: v[k].set("None")

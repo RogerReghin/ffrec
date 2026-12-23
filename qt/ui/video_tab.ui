@@ -28,21 +28,34 @@
        <item>
         <widget class="QGroupBox" name="grp_cam1">
          <property name="title"><string>Camera 1</string></property>
-         <layout class="QGridLayout" name="grid_cam1" columnstretch="0,1">
+         <layout class="QGridLayout" name="grid_cam1" columnstretch="0,1,0,1">
           <item row="0" column="0">
            <widget class="QCheckBox" name="chk_cam1_use">
             <property name="text"><string>Use</string></property>
             <property name="checked"><bool>true</bool></property>
-            <property name="enabled"><bool>false</bool></property>
            </widget>
           </item>
           <item row="0" column="1">
            <widget class="QComboBox" name="cfg_device">
+            <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
+            <property name="minimumContentsLength"><number>8</number></property>
             <property name="editable"><bool>false</bool></property>
            </widget>
           </item>
-          <item row="1" column="0" colspan="2">
-           <layout class="QHBoxLayout" name="row_cam1" stretch="0,1,0,1,0,1,0,1">
+          <item row="0" column="2">
+           <widget class="QLabel" name="label_sound1">
+            <property name="text"><string>Sound</string></property>
+           </widget>
+          </item>
+          <item row="0" column="3">
+           <widget class="QComboBox" name="cfg_aud1">
+            <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
+            <property name="minimumContentsLength"><number>8</number></property>
+            <property name="editable"><bool>false</bool></property>
+           </widget>
+          </item>
+          <item row="1" column="0" colspan="4">
+           <layout class="QHBoxLayout" name="row_cam1" stretch="0,1,0,1,0,1">
             <item>
              <widget class="QLabel" name="label_res1">
               <property name="text"><string>Resolution</string></property>
@@ -79,18 +92,6 @@
               <property name="singleStep"><number>50</number></property>
              </widget>
             </item>
-            <item>
-             <widget class="QLabel" name="label_sound1">
-              <property name="text"><string>Sound</string></property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QComboBox" name="cfg_aud1">
-              <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
-              <property name="minimumContentsLength"><number>8</number></property>
-              <property name="editable"><bool>false</bool></property>
-             </widget>
-            </item>
            </layout>
           </item>
          </layout>
@@ -99,7 +100,7 @@
        <item>
         <widget class="QGroupBox" name="grp_cam2">
          <property name="title"><string>Camera 2</string></property>
-         <layout class="QGridLayout" name="grid_cam2" columnstretch="0,1">
+         <layout class="QGridLayout" name="grid_cam2" columnstretch="0,1,0,1">
           <item row="0" column="0">
            <widget class="QCheckBox" name="cfg_cam2_on">
             <property name="text"><string>Use</string></property>
@@ -107,11 +108,25 @@
           </item>
           <item row="0" column="1">
            <widget class="QComboBox" name="cfg_cam2_dev">
+            <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
+            <property name="minimumContentsLength"><number>8</number></property>
             <property name="editable"><bool>false</bool></property>
            </widget>
           </item>
-          <item row="1" column="0" colspan="2">
-           <layout class="QHBoxLayout" name="row_cam2" stretch="0,1,0,1,0,1,0,1">
+          <item row="0" column="2">
+           <widget class="QLabel" name="label_sound2">
+            <property name="text"><string>Sound</string></property>
+           </widget>
+          </item>
+          <item row="0" column="3">
+           <widget class="QComboBox" name="cfg_aud2">
+            <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
+            <property name="minimumContentsLength"><number>8</number></property>
+            <property name="editable"><bool>false</bool></property>
+           </widget>
+          </item>
+          <item row="1" column="0" colspan="4">
+           <layout class="QHBoxLayout" name="row_cam2" stretch="0,1,0,1,0,1">
             <item>
              <widget class="QLabel" name="label_res2">
               <property name="text"><string>Resolution</string></property>
@@ -148,18 +163,6 @@
               <property name="singleStep"><number>50</number></property>
              </widget>
             </item>
-            <item>
-             <widget class="QLabel" name="label_sound2">
-              <property name="text"><string>Sound</string></property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QComboBox" name="cfg_aud2">
-              <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
-              <property name="minimumContentsLength"><number>8</number></property>
-              <property name="editable"><bool>false</bool></property>
-             </widget>
-            </item>
            </layout>
           </item>
          </layout>
@@ -168,7 +171,7 @@
        <item>
         <widget class="QGroupBox" name="grp_cam3">
          <property name="title"><string>Camera 3</string></property>
-         <layout class="QGridLayout" name="grid_cam3" columnstretch="0,1">
+         <layout class="QGridLayout" name="grid_cam3" columnstretch="0,1,0,1">
           <item row="0" column="0">
            <widget class="QCheckBox" name="cfg_cam3_on">
             <property name="text"><string>Use</string></property>
@@ -176,11 +179,25 @@
           </item>
           <item row="0" column="1">
            <widget class="QComboBox" name="cfg_cam3_dev">
+            <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
+            <property name="minimumContentsLength"><number>8</number></property>
             <property name="editable"><bool>false</bool></property>
            </widget>
           </item>
-          <item row="1" column="0" colspan="2">
-           <layout class="QHBoxLayout" name="row_cam3" stretch="0,1,0,1,0,1,0,1">
+          <item row="0" column="2">
+           <widget class="QLabel" name="label_sound3">
+            <property name="text"><string>Sound</string></property>
+           </widget>
+          </item>
+          <item row="0" column="3">
+           <widget class="QComboBox" name="cfg_aud3">
+            <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
+            <property name="minimumContentsLength"><number>8</number></property>
+            <property name="editable"><bool>false</bool></property>
+           </widget>
+          </item>
+          <item row="1" column="0" colspan="4">
+           <layout class="QHBoxLayout" name="row_cam3" stretch="0,1,0,1,0,1">
             <item>
              <widget class="QLabel" name="label_res3">
               <property name="text"><string>Resolution</string></property>
@@ -217,18 +234,6 @@
               <property name="singleStep"><number>50</number></property>
              </widget>
             </item>
-            <item>
-             <widget class="QLabel" name="label_sound3">
-              <property name="text"><string>Sound</string></property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QComboBox" name="cfg_aud3">
-              <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
-              <property name="minimumContentsLength"><number>8</number></property>
-              <property name="editable"><bool>false</bool></property>
-             </widget>
-            </item>
            </layout>
           </item>
          </layout>
@@ -237,7 +242,7 @@
        <item>
         <widget class="QGroupBox" name="grp_cam4">
          <property name="title"><string>Camera 4</string></property>
-         <layout class="QGridLayout" name="grid_cam4" columnstretch="0,1">
+         <layout class="QGridLayout" name="grid_cam4" columnstretch="0,1,0,1">
           <item row="0" column="0">
            <widget class="QCheckBox" name="cfg_cam4_on">
             <property name="text"><string>Use</string></property>
@@ -245,11 +250,25 @@
           </item>
           <item row="0" column="1">
            <widget class="QComboBox" name="cfg_cam4_dev">
+            <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
+            <property name="minimumContentsLength"><number>8</number></property>
             <property name="editable"><bool>false</bool></property>
            </widget>
           </item>
-          <item row="1" column="0" colspan="2">
-           <layout class="QHBoxLayout" name="row_cam4" stretch="0,1,0,1,0,1,0,1">
+          <item row="0" column="2">
+           <widget class="QLabel" name="label_sound4">
+            <property name="text"><string>Sound</string></property>
+           </widget>
+          </item>
+          <item row="0" column="3">
+           <widget class="QComboBox" name="cfg_aud4">
+            <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
+            <property name="minimumContentsLength"><number>8</number></property>
+            <property name="editable"><bool>false</bool></property>
+           </widget>
+          </item>
+          <item row="1" column="0" colspan="4">
+           <layout class="QHBoxLayout" name="row_cam4" stretch="0,1,0,1,0,1">
             <item>
              <widget class="QLabel" name="label_res4">
               <property name="text"><string>Resolution</string></property>
@@ -286,18 +305,6 @@
               <property name="singleStep"><number>50</number></property>
              </widget>
             </item>
-            <item>
-             <widget class="QLabel" name="label_sound4">
-              <property name="text"><string>Sound</string></property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QComboBox" name="cfg_aud4">
-              <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
-              <property name="minimumContentsLength"><number>8</number></property>
-              <property name="editable"><bool>false</bool></property>
-             </widget>
-            </item>
            </layout>
           </item>
          </layout>
@@ -312,7 +319,7 @@
        </item>
        <item>
         <widget class="QLabel" name="lbl_sound_help">
-         <property name="text"><string>Sound per camera: with Separate files each file gets the sound chosen for its camera; with Video tracks (mkv) every camera with a sound adds a titled audio track. A joined picture (or one camera) has one sound track: the microphones ticked in the Audio tab, plus the system sound when a camera chooses it.</string></property>
+         <property name="text"><string>Sound per camera: with Separate files each file gets the sound chosen for its camera; with Video tracks (mkv) every camera with a sound adds a titled audio track. A joined picture (or one camera) has one sound track: the microphones ticked in the Audio tab, plus the system sound when a camera chooses it. The two mixes of selected microphones follow the Audio tab: change the microphone there and nothing has to be changed here.</string></property>
          <property name="wordWrap"><bool>true</bool></property>
          <property name="styleSheet"><string notr="true">color: gray;</string></property>
         </widget>

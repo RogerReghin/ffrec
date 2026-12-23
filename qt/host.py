@@ -277,11 +277,11 @@ class Messages:
         self.answers = None          # None: really ask; otherwise the answer given to questions
         self.silent = False
 
-    def _show(self, kind, title, text, icon, buttons=QMessageBox.Ok):
+    def _show(self, kind, title, text, icon, buttons=QMessageBox.Ok, parent=None):
         self.calls.append((kind, title, text))
         if self.silent:
             return True if self.answers is None else self.answers
-        box = QMessageBox(icon, title, text, buttons, self.parent)
+        box = QMessageBox(icon, title, text, buttons, parent if isinstance(parent, QWidget) else self.parent)
         r = box.exec()
         return r in (QMessageBox.Yes, QMessageBox.Ok)
 
@@ -292,7 +292,7 @@ class Messages:
         return self._show("warning", title, text, QMessageBox.Warning)
 
     def showinfo(self, title, text, **kw):
-        return self._show("info", title, text, QMessageBox.Information)
+        return self._show("info", title, text, QMessageBox.Information, parent=kw.get("parent"))
 
     def askyesno(self, title, text, **kw):
         return bool(self._show("yesno", title, text, QMessageBox.Question,
@@ -402,6 +402,9 @@ class Host(QObject):
         self._plan_cams = []
         self._pv_box_d = None
         self._raw_copy = False
+        self.rec_sound_only = False          # the running recording has no picture
+        self._sync_plan = []                 # [(file, its video input, its sound input)] of the last command
+        self._close_note = None
         self._solo_rate = self._solo_size = None
         self._stop_extra = self._stop_waited = 0
         self._focus_busy = False
@@ -703,7 +706,7 @@ class Host(QObject):
     def preview_state(self):
         """Every setting that changes the picture of the live preview."""
         c = self.core
-        keys = (("device", "res", "fps", "layout", "pip_grid", "preview_all", "fx_bypass", "vfx") + c.BG_KEYS
+        keys = (("cam1_on", "device", "res", "fps", "layout", "pip_grid", "preview_all", "fx_bypass", "vfx") + c.BG_KEYS
                 + c.BOX_KEYS + c.BOXS_KEYS + c.POS_KEYS + c.SHAPE_KEYS + c.ROUND_KEYS + c.BSIZE_KEYS
                 + c.MX_KEYS + c.MY_KEYS)
         view = ("zoom_mode", "zoom_digital", "pan_x", "pan_y", "flip_h", "flip_v")
@@ -774,12 +777,35 @@ class Host(QObject):
             info["win"].show_frame(img)
 
     # detached preview and one window per camera
+    def window_locked(self, key):
+        """A preview window that is open ("preview", or the number of a camera) stays open while a recording runs."""
+        return bool(self.proc) and (self._pv_win is not None if key == "preview" else key in self.cam_win)
+
+    def _may_close(self, win):
+        """The person closes a preview window: not while a recording runs, and it is said why."""
+        if not self.proc:
+            return True
+        if self._close_note is None:
+            self._close_note = self.after(0, lambda: self._say_locked(win))
+        return False
+
+    def _say_locked(self, win):
+        try:
+            self.messagebox.showinfo("Recording in progress", "This preview window stays open until the recording ends. "
+                                     "Stop the recording first, then close it.", parent=win)
+        finally:
+            self._close_note = None
+
     def toggle_detach(self):
         """Move the live picture into its own resizable window, or back into the tab."""
+        if self.window_locked("preview"):
+            self._may_close(self._pv_win)
+            return
         if self._pv_win is not None:
             self._attach_preview()
             return
         win = PictureWindow("ffrec preview", (640, 400), self._attach_preview, self._pv_resized)
+        win.may_close = lambda: self._may_close(win)
         self._pv_win = win
         self._pv_label_d = LabelAdapter(win)
         self.btn_detach.config(text="⧈ Attach preview")
@@ -816,11 +842,15 @@ class Host(QObject):
             self._box_after = self.after(600, self._box_settled)
 
     def toggle_cam_window(self, i):
+        if self.window_locked(i):
+            self._may_close(self.cam_win[i]["win"])
+            return
         if i in self.cam_win:
             self._close_cam_window(i)
             return
         win = PictureWindow(f"ffrec – camera {i + 1}", (480, 300), lambda i=i: self._close_cam_window(i),
                             lambda w, h, i=i: self._cam_resized(i, w, h))
+        win.may_close = lambda: self._may_close(win)
         info = {"win": win, "label": LabelAdapter(win), "box": None, "size": (480, 300), "after": None}
         self.cam_win[i] = info
         if self.proc or self.test_proc:

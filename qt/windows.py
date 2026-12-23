@@ -28,6 +28,7 @@ class PictureWindow(QWidget):
         self.resize(*size)
         self.label.installEventFilter(self)
         self.closed_by_user = True
+        self.may_close = lambda: True        # the host refuses while a recording runs
 
     def eventFilter(self, obj, ev):
         if obj is self.label and ev.type() == QEvent.Resize:
@@ -35,6 +36,9 @@ class PictureWindow(QWidget):
         return False
 
     def closeEvent(self, ev):
+        if self.closed_by_user and not self.may_close():
+            ev.ignore()
+            return
         ev.accept()
         if self.closed_by_user:
             self._on_close()

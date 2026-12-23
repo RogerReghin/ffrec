@@ -352,7 +352,7 @@ class EffectsPage(SettingsPage):
         tg = self.targets()
         keys = [t for t, _l in tg]
         if self.fx_target not in keys:
-            self.fx_target = 0
+            self.fx_target = next((k for k in keys if k != "all"), "all")
             if hasattr(self, "fx_video"):
                 self.fx_video.reload()
         labels = [l for _t, l in tg]
@@ -404,10 +404,25 @@ class EffectsPage(SettingsPage):
         cb.blockSignals(False)
 
     def test_input(self):
+        """(ffmpeg input with the volume set on the Audio tab, what it is called)."""
         label = self.get("cb_atest_src").currentText()
         if label.startswith("System sound"):
-            return ["-f", "pulse", "-i", self.core.default_monitor()], "the system sound"
-        return ["-f", "pulse", "-i", self.mic_map().get(label, "default")], label
+            src, shown, gain = self.core.default_monitor(), "the system sound", self.cfg.get("mon_gain", 100)
+        else:
+            src, shown, gain = self.mic_map().get(label, "default"), label, self.mic_gain(label)
+        try:
+            gain = max(0, min(200, int(gain)))
+        except (TypeError, ValueError):
+            gain = 100
+        if gain == 100:
+            return ["-f", "pulse", "-i", src], shown
+        return ["-f", "pulse", "-i", src, "-af", f"volume={gain / 100:.2f}"], f"{shown} (volume {gain}%)"
+
+    def mic_gain(self, label):
+        """The volume of the microphone with this name: of the ticked one when several rows have the same name."""
+        rows = [{"on": self.cfg.get("audio"), "src": self.cfg.get("asource"), "gain": self.cfg.get("mic_gain", 100)}]
+        rows = [r for r in rows + self.extras("mic") if r["src"] == label]
+        return next((r["gain"] for r in rows if r["on"]), rows[0]["gain"] if rows else 100)
 
     def audio_filters(self):
         if self.cfg.get("afx_bypass"):

@@ -199,6 +199,10 @@ def control_height():
                                                QSpinBox())) + 2
 
 
+# number boxes as wide as one in another group of the tab
+SAME_WIDTH = {"cfg_stop_delay": "cfg_hls_time"}
+
+
 def even_out(root, height=None):
     """Controls of one group get the same size, whatever their text or symbols need: one height
     everywhere; one width for the buttons of a row, and for the short lists and number boxes of a group
@@ -236,6 +240,10 @@ def even_out(root, height=None):
             width = max(w.sizeHint().width() for w in group)
             for w in group:
                 w.setMinimumWidth(width)
+    for name, other in SAME_WIDTH.items():
+        a, b = root.findChild(QWidget, name), root.findChild(QWidget, other)
+        if a is not None and b is not None:
+            a.setMinimumWidth(max(b.minimumWidth(), b.sizeHint().width()))
 
 
 class TabScroll(QScrollArea):
@@ -378,6 +386,10 @@ class SettingsPage(UiPage):
                 self.bound[key] = wd
         self.bind_actions()
 
+    def any_sound(self):
+        """Is at least one microphone, or the system sound, recorded?"""
+        return bool(self.cfg.get("audio") or self.cfg.get("monitor") or any(r["on"] for r in self.extras("mic")))
+
     # ---- the additional cameras and microphones live inside cfg["xcams"] / cfg["xmics"]
     def extra_defaults(self, kind):
         if kind == "mic":
@@ -401,8 +413,8 @@ class SettingsPage(UiPage):
         return self.extras("mic")
 
     def camera_ids(self):
-        """The cameras in use: 0 (Camera 1) and the additional cameras that are ticked (1..3)."""
-        return [0] + [i + 1 for i, r in enumerate(self.extras("cam")) if r["on"]]
+        """The cameras in use: 0 (Camera 1) and the additional cameras (1..3), those that are ticked."""
+        return ([0] if self.cfg.get("cam1_on", True) else []) + [i + 1 for i, r in enumerate(self.extras("cam")) if r["on"]]
 
     def camera_label(self, i):
         name = self.cfg.get("device", "") if i == 0 else self.extras("cam")[i - 1]["dev"]

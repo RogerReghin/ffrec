@@ -492,10 +492,14 @@ ap.get("cfg_audio").setChecked(False)
 check("11m Microphone 1 off: its list, volume and delay are off",
       not ap.get("cfg_asource").isEnabled() and not ap.get("cfg_mic_gain").isEnabled()
       and not ap.get("cfg_mic_delay").isEnabled())
+check("11n with microphone 2 the bitrate, delay and sync stay on", ap.get("cfg_abitrate").isEnabled()
+      and ap.get("cfg_audio_delay").isEnabled() and ap.get("cfg_auto_sync").isEnabled())
+ap.get("cfg_mic2_on").setChecked(False)
 check("11n with no sound at all the bitrate, delay and sync are off",
       not ap.get("cfg_abitrate").isEnabled() and not ap.get("cfg_audio_delay").isEnabled()
       and not ap.get("cfg_auto_sync").isEnabled())
 ap.cfg["monitor"] = True
+ap.get("cfg_mic2_on").setChecked(True)
 ap.refresh()
 check("11o with system sound they are on again", ap.get("cfg_abitrate").isEnabled()
       and ap.get("cfg_audio_delay").isEnabled() and ap.get("cfg_auto_sync").isEnabled())
