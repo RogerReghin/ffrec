@@ -246,7 +246,7 @@ class AudioPage(SettingsPage):
     def refresh(self):
         super().refresh()
         mic, sound, picture = bool(self.cfg.get("audio")), self.any_sound(), bool(self.camera_ids())
-        for name, on in (("cfg_asource", mic), ("cfg_abitrate", sound), ("cfg_audio_sys", not picture),
+        for name, on in (("cfg_asource", mic), ("cfg_abitrate", sound), ("cfg_sound_tracks", sound), ("cfg_audio_sys", not picture),
                          ("cfg_mic_gain", mic), ("val_mic_gain", mic), ("cfg_mic_delay", mic),
                          ("cfg_audio_delay", sound and picture), ("cfg_auto_sync", sound and picture)):
             self.enable(name, on)
@@ -738,7 +738,7 @@ class Window(QMainWindow):
 
     # what cannot be changed while ffmpeg runs
     LOCKED = {"video": None,                     # the whole tab
-              "audio": ("mic_gain", "mic_delay", "audio", "monitor", "mon_gain", "mon_delay", "audio_delay", "auto_sync",
+              "audio": ("mic_gain", "mic_delay", "audio", "monitor", "mon_gain", "mon_delay", "audio_delay", "auto_sync", "sound_tracks",
                         "asource", "abitrate", "acodec", "mic2", "mic3", "mic4"),
               "output": ("stream", "hls", "dash", "whip", "vcam", "serve", "one_encode", "two_pass")}
 

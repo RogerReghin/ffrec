@@ -6,7 +6,7 @@ qt/host.py joins the two. Started as a program, this file opens the window.
 Requirements (Ubuntu / Zorin), when it is not the AppImage: see README.md.
 """
 
-APP_VERSION = "v1.65.2"
+APP_VERSION = "v1.65.3"
 
 import glob
 import json
@@ -172,6 +172,7 @@ DEFAULTS = {
     "mic_delay": 0,     # ms: delay of microphone 1
     "mon_delay": 0,     # ms: delay of the system sound
     "audio_delay": 0,   # ms: positive delays the audio, negative delays the video
+    "sound_tracks": False,  # after the mix, also a track for each of its sounds
     "auto_sync": False, # put all sources on one clock (one camera: fix the sound after recording)
     "layout": "Side by side",  # how several cameras share the picture (or separate files)
     "box_s1": "Solid", "box_s2": "Solid", "box_s3": "Solid", "box_s4": "Solid",
@@ -489,7 +490,7 @@ def silence_level(path, seconds=900):
     """Loudest sample (dB) in the first `seconds` of the sound of a file; None if there is no sound
     track or it cannot be read. About -91 dB or lower means silence."""
     try:
-        q = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-t", str(seconds), "-i", path, "-vn",
+        q = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-t", str(seconds), "-i", path, "-map", "0:a:0",
                             "-af", "volumedetect", "-f", "null", "-"], capture_output=True,
                            text=True, timeout=300).stderr
     except (OSError, subprocess.TimeoutExpired):
@@ -2023,6 +2024,29 @@ class Recorder:
         what = {"mix": "mix of all sources", "mics": "mix of the microphones", "mic": "microphone 1", "sys": "system sound",
                 "x0": "microphone 2", "x1": "microphone 3", "x2": "microphone 4"}
         return f"Camera {cam + 1} sound ({what.get(key, key)})"
+
+    @staticmethod
+    def _with_own_tracks(outs, akeys):
+        """What one file gets when each sound is also wanted in its own track: the same, then every sound of its mixes
+        that has no track yet ('own:mic'...). A mix of one sound is that sound already."""
+        parts = [a for a in akeys if "mix" in outs or ("mics" in outs and a != "sys")]
+        return outs + [f"own:{a}" for a in parts if a not in outs and len(parts) > 1]
+
+    def _sound_name(self, key):
+        """The name of a sound track in the file."""
+        key = key.removeprefix("own:")
+        if key in ("mix", "mics"):
+            return "Mix of the microphones" if key == "mics" else "Mix"
+        if key == "sys":
+            return "System sound"
+        n = 1 if key == "mic" else int(key[1:]) + 2
+        label = (self.v["asource"] if key == "mic" else self.xmic[n - 2]["src"]).get()
+        return f"Microphone {n}: {label}"
+
+    def _name_tracks(self, outs, first=0):
+        """ffmpeg options that name the sound tracks of a file: Matroska keeps the title, mp4 the handler name."""
+        return [x for t, key in enumerate(outs) if t >= first for tag in ("title", "handler_name")
+                for x in (f"-metadata:s:a:{t}", f"{tag}={self._sound_name(key)}")]
 
     @staticmethod
     def _mic_delay_s(v, key="mic_delay"):
@@ -3665,16 +3689,17 @@ class Recorder:
 
     def _sound_graph(self, v, asrc, akeys, base, plan, test=False):
         """Filter chains from the sound inputs (the first one is input number `base`) to what `plan` asks for (see
-        audio_plan): volumes, effects, ducking and mix. Returns (chains, {key: labels, one for every use})."""
+        audio_plan): volumes, effects, ducking and mix. Returns (chains, {key: labels, one for every use}).
+        A sound in its own track ('own:mic') has its volume and microphone effects, but no ducking and master effects."""
         fc = []
         mix_needed = any("mix" in outs for outs in plan)
         mics_needed = any("mics" in outs for outs in plan)      # a second mix, without the system sound
         direct = {}
         for outs in plan:
             for key in outs:
-                if key not in ("mix", "mics"):
+                if key not in ("mix", "mics") and not key.startswith("own:"):
                     direct[key] = direct.get(key, 0) + 1
-        pools = {}
+        pools, labels = {}, {}  # labels: key -> labels, one for every output that uses it
         mic_fx, master_fx = self._mic_fx(), self._master_fx()
         duck = (bool(v["duck_on"]) and "mic" in akeys and "sys" in akeys
                 and (mix_needed or direct.get("sys", 0) > 0))
@@ -3685,19 +3710,26 @@ class Recorder:
             pools[j] = []
             if duck and j == jm:
                 users += 1                    # one more copy steers the ducking
-            if users == 0:
+            own = sum(outs.count(f"own:{akeys[j]}") for outs in plan)
+            if users + own == 0:
                 continue  # nobody uses this source: leave the input unconnected
             chain = ([f"volume={g:.2f}"] if abs(g - 1) > 0.001 else []) + [
                 "aresample=async=1:first_pts=0"]
             if mic_fx and akeys[j] != "sys":
                 chain.append(mic_fx)
+            if own:                           # its own track is taken before the ducking
+                fc.append(f"[{base + j}:a]{','.join(chain)},asplit={own + 1}[i{j}]" + "".join(f"[own{j}_{t}]" for t in range(own)))
+                labels[f"own:{akeys[j]}"] = [f"own{j}_{t}" for t in range(own)]
+                source, chain = f"[i{j}]", ["anull"]
+            else:
+                source = f"[{base + j}:a]"
             if duck and j == js:
                 amt = max(1, min(10, int(v["duck_amt"])))
-                fc.append(f"[{base + j}:a]{','.join(chain)}[sraw]")
+                fc.append(f"{source}{','.join(chain)}[sraw]")
                 fc.append(f"[sraw][duckkey]sidechaincompress=threshold=0.02:ratio={2 + amt * 2}:"
                           f"attack=20:release=400:makeup=1[s{j}]")
             else:
-                fc.append(f"[{base + j}:a]{','.join(chain)}[s{j}]")
+                fc.append(f"{source}{','.join(chain)}[s{j}]")
             if users == 1:
                 pools[j] = [f"s{j}"]
             else:
@@ -3707,7 +3739,6 @@ class Recorder:
                 keyl = pools[j].pop()
                 fc.append(f"[{keyl}]anull[duckkey]")
         tail = ",volumedetect" if test else ""
-        labels = {}  # key -> labels, one for every output that uses it
         for name, out, needed in (("mix", "aout", mix_needed), ("mics", "amics", mics_needed)):
             if not needed:
                 continue
@@ -3738,15 +3769,28 @@ class Recorder:
         return fc, labels
 
     def _build_audio_only(self, v, out_path):
-        """Recording command without a picture: the mix of the microphones (and the system sound) in a sound file."""
+        """Recording command without a picture: the mix of the microphones (and the system sound) in a sound file.
+        With a track for each sound, only the .m4a file holds them all; the other types get a file for each sound."""
         asrc, adel, akeys = self._sound_sources(v)
         cmd = ["ffmpeg", "-hide_banner", "-nostdin"]
         for (src, _g), d in zip(asrc, adel):
             cmd += (["-thread_queue_size", "1024"] + (["-itsoffset", f"{d:.3f}"] if d > 0 else [])
                     + ["-f", "pulse", "-i", src])
-        fc, labels = self._sound_graph(v, asrc, akeys, 0, [["mix"]])
+        outs = self._with_own_tracks(["mix"], akeys) if v["sound_tracks"] else ["mix"]
+        fc, labels = self._sound_graph(v, asrc, akeys, 0, [outs])
         enc = audio_encoder_args({"acodec": self.v["acodec"].get(), "abitrate": v["abitrate"]})
-        return cmd + ["-filter_complex", ";".join(fc), "-map", f"[{labels['mix'][0]}]"] + enc + [out_path]
+        cmd += ["-filter_complex", ";".join(fc)]
+        base_path, ext = os.path.splitext(out_path)
+        if len(outs) > 1 and ext == ".m4a":
+            return cmd + [x for key in outs for x in ("-map", f"[{labels[key][0]}]")] + self._name_tracks(outs) + enc + [out_path]
+        for key in outs:
+            target = out_path
+            if key != "mix":
+                k = key.removeprefix("own:")
+                target = unique_path(f"{base_path}_{'system' if k == 'sys' else 'mic1' if k == 'mic' else f'mic{int(k[1:]) + 2}'}{ext}")
+                self._out_extras.append(target)
+            cmd += ["-map", f"[{labels[key][0]}]"] + enc + [target]
+        return cmd
 
     def _build_multi(self, v, out_path, preview, test):
         """Recording command with additional cameras and/or microphones."""
@@ -3897,6 +3941,10 @@ class Recorder:
         plan = self.audio_plan(v, ids, n, separate, tracks, test, any_audio, akeys)
         if share and any_audio and not plan[kst if (separate and kst < len(plan)) else 0]:
             plan[kst if (separate and kst < len(plan)) else 0] = ["mix"]
+        own_tracks = v["sound_tracks"] and not test
+        n_chosen = len(plan[0])                       # (with separate video tracks: those the cameras chose)
+        if own_tracks:
+            plan = [self._with_own_tracks(outs, akeys) for outs in plan]
         n_extra_mix = (1 if own_net else 0) + (1 if whip else 0)
         if n_extra_mix and any_audio:
             plan = plan + [["mix"]] * n_extra_mix  # the live outputs get the mix of the sources
@@ -3933,8 +3981,9 @@ class Recorder:
             o += sound(outs)
             if outs and not test:
                 self._sync_plan.append((out_path, 0, first_input(outs[0])))
-            for t in range(len(outs)):
+            for t in range(n_chosen):
                 o += [f"-metadata:s:a:{t}", f"title={self._audio_title(self._plan_cams[t], outs[t])}"]
+            o += self._name_tracks(outs, n_chosen)
             o += enc
             o += ["-t", str(TEST_SECONDS), "-f", "null", "-"] if test else [out_path]
             cmd += o
@@ -3942,6 +3991,8 @@ class Recorder:
         for k in range(n_files):
             o = ["-map", f"[{encoded[k]}]"]
             o += sound(plan[k])
+            if own_tracks and len(plan[k]) > 1:
+                o += self._name_tracks(plan[k])
             o += enc
             if test:
                 o += ["-t", str(TEST_SECONDS), "-f", "null", "-"]
@@ -4008,7 +4059,8 @@ class Recorder:
         if self.main_cam() is None:
             return self._build_audio_only(v, out_path)
         if (self.extra_cams() or self.extra_mics() or v["layout"] == LAYOUT_BG
-                or self._deco_on(self.main_cam() or 0) or (not test and (
+                or self._deco_on(self.main_cam() or 0)
+                or (v["sound_tracks"] and not test and len(self.sounds_in_use()) > 1) or (not test and (
                     self._stream_target(v) or v["hls_on"] or v["dash_on"] or v["whip_on"]
                     or v["vcam_on"]))):
             return self._build_multi(v, out_path, preview, test)

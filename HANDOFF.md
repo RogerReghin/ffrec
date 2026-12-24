@@ -4,7 +4,8 @@ Last updated 2026-12-24. Update this file when something here changes.
 
 ## Versions
 
-- **v1.65.2**: one clock for all the sources of a recording with a screen or several cameras (`one_clock` and `set_clock` in
+- **v1.65.3**, on `main`: every recorded sound also in its own track, after the mix (`sound_tracks`, `_with_own_tracks`).
+- v1.65.2, on `main`: one clock for all the sources of a recording with a screen or several cameras (`one_clock` and `set_clock` in
   `ffrec.py`), and a Delay for the system sound. Only the sounds that the Sound boxes of the cameras in use ask for are recorded (`sounds_in_use`).
   Not built: a Calibrate button that measures the delay of each camera and microphone with a flash and a beep. The real devices
   were in sync without it.
@@ -32,6 +33,9 @@ Last updated 2026-12-24. Update this file when something here changes.
 - v1.65.1, sync with simulated sources and ffmpeg 6.1: the sound was 245 and 742 ms early, and is 27 ms late after the correction.
 - v1.65.2: `t_qt_sync.py`, with simulated devices: sound within 15 ms and camera within 35 ms of the screen (one frame is 33 ms),
   with a camera that opens in 0.1 or 1.2 s, with ffmpeg 6.1 and 8.1.
+- v1.65.3, with simulated devices that each play a tone: what is in every sound track of real files (mp4, mkv, webm, m4a), in every
+  kind of layout.
+- On Zorin OS 18, v1.65.3: all 30 tests passed, with the six screen cases, and a recording with real devices was checked.
 - On Zorin OS 18, v1.65.2: all 29 tests passed, with the six screen cases. Real devices: screen, camera, microphone and system sound in sync.
 - On Zorin OS 18, v1.65.1: all 28 tests passed, with the six screen cases.
 - On Zorin OS 18, v1.65.1, real devices: recordings are smooth, camera and microphone in sync, full screen works with unredirection
@@ -45,7 +49,6 @@ Last updated 2026-12-24. Update this file when something here changes.
 ## To check on the real machine
 
 - A real recording with a real camera and microphone.
-- v1.65.2: several microphones ticked and only one of them chosen for a camera: the recording has only that one.
 - v1.65.1: a Wayland share of the 4K screen with a video playing: no frames dropped in the log, and a smooth recording;
   the sound of the screen in sync; full screen with unredirection off (GNOME bug, see `README.md`).
 - v1.64.0: a recording of only sound with real microphones, and one with the system sound.

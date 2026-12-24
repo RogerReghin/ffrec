@@ -45,6 +45,7 @@ run() {  # name timeout command... ; starts it when there is room
 }
 run recording 900 "$PY $ROOT/t_qt_record.py"
 run sound     300 "$PY $ROOT/t_qt_sound.py"
+run soundtracks 300 "$PY $ROOT/t_qt_sound.py tracks"
 run output    300 "$PY $ROOT/t_qt_output.py"
 run tabs      300 "$PY $ROOT/t_qt_tabs.py"
 run preview   300 "$PY $ROOT/t_qt_preview.py"

@@ -1,5 +1,7 @@
 """Recordings of only sound, recordings without Camera 1, the volume and the sync of every microphone, and preview windows
 that stay open during a recording. The devices are synthetic ffmpeg sources (lavfi), everything else is the real thing."""
+import array
+import cmath
 import json
 import os
 import re
@@ -144,6 +146,104 @@ def inputs(cmd):
 
 warned = lambda w: [x for k, t, x in w.engine.messagebox.calls if t == "Nothing to record"]
 
+MICS, MICS_SYS = core.AUD_MICS, core.AUD_MICS_SYS
+
+
+def heard(cmd):
+    """The pulse sources in each sound output of a command: {output label: set of sources}."""
+    cmd = list(map(str, cmd))
+    srcs, fmt = [], ""
+    for a, b in zip(cmd, cmd[1:]):
+        fmt = b if a == "-f" else fmt
+        if a == "-i":
+            srcs.append(b if fmt == "pulse" else None)
+            fmt = ""
+    known = {f"{i}:a": {s} for i, s in enumerate(srcs) if s}
+    for chain in cmd[cmd.index("-filter_complex") + 1].split(";"):
+        m = re.match(r"((?:\[[^\]]+\])+)(.*?)((?:\[[^\]]+\])+)$", chain)
+        ins, outs = (re.findall(r"\[([^\]]+)\]", g) for g in (m.group(1), m.group(3)))
+        got = set().union(*(known.get(i, set()) for i in ins))
+        known.update({o: got for o in outs})
+    return [known.get(b.strip("[]")) for a, b in zip(cmd, cmd[1:]) if a == "-map" and known.get(b.strip("[]"))]
+
+
+def tones(path):
+    """[(name, the tones in it)] of every sound track of a file."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index:stream_tags", "-of", "json", str(path)],
+                       capture_output=True, text=True)
+    out = []
+    for n, st in enumerate(json.loads(r.stdout or "{}").get("streams", [])):
+        tags = {k.lower(): x for k, x in st.get("tags", {}).items()}
+        a = array.array("h", subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-map", f"0:a:{n}", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"],
+                                            capture_output=True).stdout)[1600:5600]
+        power = {f: abs(sum(x * cmath.exp(-2j * cmath.pi * f * i / 8000) for i, x in enumerate(a))) / max(1, len(a)) for f in (300, 400, 500)}
+        out.append((tags.get("title") or tags.get("handler_name"), {f for f, x in power.items() if x > 200}))
+    return out
+
+
+def finish():
+    print("\n" + ("ALL QT SOUND PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
+    sys.exit(1 if fails else 0)
+
+
+def own_tracks():
+    # every sound also in its own track (the stand-ins are tones: microphone 1 has 300 Hz, the system sound 400, microphone 2 500)
+    both = dict(audio=True, asource="Mic C", xmics=mics((True, 100)), sound_tracks=True, xcams=cams(True))
+    MIX, MIC1, SYS, MIC2 = ("Mix", {300, 400, 500}), ("Microphone 1: Mic C", {300}), ("System sound", {400}), ("Microphone 2: Mic B", {500})
+    for name, ext, more, want in (
+            ("joined", "mp4", {"layout": core.LAYOUT_SIDE, "aud1": MICS_SYS}, [MIX, MIC1, SYS, MIC2]),
+            ("ducking", "mkv", {"layout": core.LAYOUT_PIP, "aud1": MICS_SYS, "duck_on": True, "container": "mkv"}, [MIX, MIC1, SYS, MIC2]),
+            ("webm", "webm", {"layout": core.LAYOUT_SIDE, "aud1": MICS_SYS, "container": "webm", "codec": "VP9", "acodec": "Opus", "res": "320x240"}, [MIX, MIC1, SYS, MIC2]),
+            ("later", "mp4", {"layout": core.LAYOUT_SIDE, "aud1": MICS_SYS, "capture": core.CAPTURE_MODES[2]}, [MIX, MIC1, SYS, MIC2]),
+            ("chosen", "mp4", {"layout": core.LAYOUT_SIDE, "aud1": "System sound", "aud2": "Microphone 1"}, [("Mix", {300, 400}), MIC1, SYS]),
+            ("single", "mp4", {"xcams": cams(), "xmics": mics(), "aud1": MICS_SYS}, [("Mix", {300, 400}), MIC1, SYS]),
+            ("one", "mp4", {"layout": core.LAYOUT_SIDE, "aud1": "Microphone 1"}, [(None, {300})]),
+            ("tracks", "mkv", {"layout": core.LAYOUT_TRACKS, "aud1": MICS, "aud2": "Microphone 1", "container": "mkv"},
+             [("Camera 1 sound (mix of all sources)", {300, 400}), ("Camera 2 sound (microphone 1)", {300}), ("Microphone 2: Mic B", {400})]),
+            ("files", "mp4", {"layout": core.LAYOUT_SEP, "aud1": MICS, "aud2": "Microphone 2"}, [("Mix", {300, 400}), MIC1, ("Microphone 2: Mic B", {400})])):
+        w = make(**{**both, "template": "own_" + name, **more})
+        ok = record(w, 1.5) and pump(15, lambda: (VIDEOS / f"own_{name}.{ext}").exists() and w.engine.postjob is None)
+        got = tones(VIDEOS / f"own_{name}.{ext}")
+        if name == "one":
+            got = [(None, x) for _n, x in got]           # ffmpeg gives an mp4 track a name of its own
+        check(f"4u {name}: the mix, and every sound in its own track", ok and got == want, f"{got} {w.log_lines[-4:]}")
+        w.close()
+    w = make(**both, layout=core.LAYOUT_SEP, aud1=MICS, aud2="System sound")
+    cmd = list(map(str, w.engine.build_command(str(tmp / "o.mp4"))))
+    check("4v a mix of the microphones brings no system sound", heard(cmd) == [{"srcC", "srcB"}, {"srcC"}, {"srcB"}, {"mon"}] and "title=Mix of the microphones" in cmd, str(heard(cmd)))
+    w.close()
+    check("4v separate files: the other camera has only its own sound", [x for _n, x in tones(VIDEOS / "own_files_cam2.mp4")] == [{400}], str(tones(VIDEOS / "own_files_cam2.mp4")))
+    w = make(**both, layout=core.LAYOUT_SIDE, aud1=MICS_SYS, duck_on=True, stream_on=True, stream_url="rtmp://a.example/live", stream_key="K",
+             afx_mic=json.dumps([{"f": "highpass", "on": True, "p": {}}]), afx_master=json.dumps([{"f": "lowpass", "on": True, "p": {}}]))
+    check("4w the effects are there", w.engine._mic_fx().startswith("highpass") and w.engine._master_fx().startswith("lowpass"))
+    for one in (False, True):
+        w.cfg["one_encode"] = one
+        cmd = list(map(str, w.engine.build_command(str(tmp / "o.mp4"))))
+        chains = cmd[cmd.index("-filter_complex") + 1].split(";")
+        own = [c for c in chains if "[own" in c]
+        after = cmd[cmd.index(str(tmp / "o.mp4")):] if not one else []       # the options of the stream come after the file
+        check(f"4w {'one encode' if one else 'an encode of its own'}: the stream has only the mix", ("select=" in str(cmd) and "a:0" in str(cmd)) if one else
+              not any("own" in m for a, m in zip(after, after[1:]) if a == "-map") and "flv" in after, str(cmd))
+        check("4x own tracks have the microphone effects, but no ducking and master effects", len(own) == 3 and sum("highpass" in c for c in own) == 2
+              and not any("lowpass" in c or "sidechain" in c for c in own), str(own))
+    check("4y the camera test has one sound", "[own" not in " ".join(map(str, w.engine.build_command(None, preview=True, test=True))))
+    w.close()
+    w = make(cam1_on=False, **{k: x for k, x in both.items() if k != "xcams"}, audio_sys=True, template="own_sound")
+    check("4z only sound, AAC: all in one file", record(w, 1.5) and tones(VIDEOS / "own_sound.m4a") == [MIX, MIC1, SYS, MIC2], str(tones(VIDEOS / "own_sound.m4a")))
+    w.close()
+    for codec, ext in (("FLAC", "flac"), ("MP3", "mp3"), ("Opus", "opus")):
+        w = make(cam1_on=False, **{k: x for k, x in both.items() if k != "xcams"}, audio_sys=True, acodec=codec, template="own_sound")
+        ok = record(w, 1.5)
+        got = {f.stem.removeprefix("own_sound"): [x for _n, x in tones(f)] for f in VIDEOS.glob(f"own_sound*.{ext}")}
+        check(f"4z only sound, {codec}: a file for each", ok and got == {"": [{300, 400, 500}], "_mic1": [{300}], "_system": [{400}], "_mic2": [{500}]}
+              and sum("Also saved" in x for x in w.log_lines) == 3, f"{got} {w.log_lines[-4:]}")
+        w.close()
+
+
+if sys.argv[1:] == ["tracks"]:                   # a part of its own, so that it can run at the same time as the rest
+    own_tracks()
+    finish()
+
 # ------------------------------------------------------------------ 1. only sound, one file type for each codec
 for codec, ext, name in (("AAC", "m4a", "aac"), ("Opus", "opus", "opus"), ("FLAC", "flac", "flac"), ("MP3", "mp3", "mp3")):
     w = make(cam1_on=False, audio=codec != "MP3", xmics=mics((codec in ("MP3", "FLAC"), 50)), acodec=codec,
@@ -264,25 +364,7 @@ check("4d in the file, 20 % is 14 dB below 100 %, for microphones 1 and 2",
       all(12.5 < lv[m, 100] - lv[m, 20] < 15.5 for m in (1, 2)), str(lv))
 
 # the two mixes that follow the microphones ticked on the Audio tab
-MICS, MICS_SYS = core.AUD_MICS, core.AUD_MICS_SYS
 
-
-def heard(cmd):
-    """The pulse sources in each sound output of a command: {output label: set of sources}."""
-    cmd = list(map(str, cmd))
-    srcs, fmt = [], ""
-    for a, b in zip(cmd, cmd[1:]):
-        fmt = b if a == "-f" else fmt
-        if a == "-i":
-            srcs.append(b if fmt == "pulse" else None)
-            fmt = ""
-    known = {f"{i}:a": {s} for i, s in enumerate(srcs) if s}
-    for chain in cmd[cmd.index("-filter_complex") + 1].split(";"):
-        m = re.match(r"((?:\[[^\]]+\])+)(.*?)((?:\[[^\]]+\])+)$", chain)
-        ins, outs = (re.findall(r"\[([^\]]+)\]", g) for g in (m.group(1), m.group(3)))
-        got = set().union(*(known.get(i, set()) for i in ins))
-        known.update({o: got for o in outs})
-    return [known.get(b.strip("[]")) for a, b in zip(cmd, cmd[1:]) if a == "-map" and known.get(b.strip("[]"))]
 
 
 w = make(audio=True, asource="srcB", aud1=MICS)
@@ -489,5 +571,4 @@ r = subprocess.run([sys.executable, "-c", CODE.format(qt=str(ROOT / "qt"), pres=
 check("7a closing the last visible window does not end the program", "ALIVE" in r.stdout, r.stdout + r.stderr[-500:])
 check("7b closing the main window does", "ENDED" in r.stdout or r.returncode == 0, r.stdout + r.stderr[-500:])
 
-print("\n" + ("ALL QT SOUND PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
-sys.exit(1 if fails else 0)
+finish()

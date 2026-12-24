@@ -3,6 +3,14 @@
 Every version is one commit; `git diff vA..vB` (by commit) shows the exact changes.
 Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 
+## v1.65.3
+- New: "Also record each sound in its own track" (Audio tab), for editing. The first track of the file is the mix, as before, and
+  after it comes a named track for each recorded sound: every microphone and the system sound.
+  - These tracks have the volume and the microphone effects, but no ducking and no master effects.
+  - With one sound there is only one track. Live outputs carry only the mix.
+  - It works with every layout, with mp4, mkv and webm, and with recordings of only sound in AAC. For only sound in Opus, FLAC or
+    MP3 there is a file for each sound: `_mic1`, `_mic2`…, `_system`.
+
 ## v1.65.2
 - New: with a screen or several cameras, every picture and sound is put on one clock while it is recorded, so each of them is in
   sync, however long a device takes to open. Before, one correction was made for the whole file after the recording, which could not

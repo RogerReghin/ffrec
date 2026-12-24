@@ -16,7 +16,7 @@ made on Zorin OS 18 (Ubuntu 24.04, GNOME on Wayland) with a USB webcam, and keep
   background image), written as separate files, or as separate video tracks. Per-camera zoom
   (camera's own or digital), pan/tilt, flip, crop, borders and shapes, and a test button for each.
 - **Sound:** up to four microphones plus the system sound, per-source volume, a mixer per camera,
-  ducking, and sound effects (high/low pass, noise reduction, gate, compressor, limiter, EQ, loudness).
+  each sound in its own track as well, ducking, and sound effects (high/low pass, noise reduction, gate, compressor, limiter, EQ, loudness).
 - **Only sound:** with no camera or screen in use, it records an `.m4a`, `.opus`, `.flac` or `.mp3` file.
 - **Picture effects**, per camera or on the whole video: colour, curves, LUT, denoise, sharpen, blur,
   lens correction, vignette, text, clock, logo, green screen and more, with presets and a compare switch.
