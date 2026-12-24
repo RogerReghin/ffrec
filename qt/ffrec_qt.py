@@ -27,7 +27,6 @@ values you have typed.
 """
 import argparse
 import json
-import subprocess
 import traceback
 import sys
 
@@ -664,8 +663,7 @@ class Window(QMainWindow):
         """The version number was clicked: show the project in the browser of the desktop. (Not with Qt's
         openUrl: the browser must not get the libraries of the AppImage.)"""
         try:
-            subprocess.Popen(["xdg-open", self.REPOSITORY], env=self.core.host_env(),
-                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.core.open_path(self.REPOSITORY)
         except OSError as e:
             self.log(f"Could not open {self.REPOSITORY}: {e}")
 
@@ -676,7 +674,7 @@ class Window(QMainWindow):
 
     def _look(self):
         try:
-            look = json.loads(self._look_file().read_text())
+            look = json.loads(self._look_file().read_text(encoding="utf-8"))
             return look if isinstance(look, dict) else {}
         except (OSError, ValueError):
             return {}
@@ -687,7 +685,7 @@ class Window(QMainWindow):
         if save:
             try:
                 self._look_file().parent.mkdir(parents=True, exist_ok=True)
-                self._look_file().write_text(json.dumps({**self._look(), "icons_only": bool(on)}))
+                self._look_file().write_text(json.dumps({**self._look(), "icons_only": bool(on)}), encoding="utf-8")
             except OSError as e:
                 self.log(f"Could not save the look of the window: {e}")
 

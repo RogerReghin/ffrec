@@ -81,10 +81,10 @@ check("1l Log is the last one, at the bottom, with only the version below it", K
 check("1m the version is plain text, the one of ffrec.py", ver.text() == core.APP_VERSION and ver.isVisible() and
       not isinstance(ver, QAbstractButton), ver.text())
 started = []
-real = q.subprocess
-q.subprocess = type("S", (), {"DEVNULL": -3, "Popen": staticmethod(lambda cmd, **kw: started.append((cmd, kw)))})
+real = core.subprocess.Popen
+core.subprocess.Popen = lambda cmd, **kw: started.append((cmd, kw))
 click(ver)
-q.subprocess = real
+core.subprocess.Popen = real
 check("1n a click on it opens the project page in the desktop's browser", len(started) == 1 and
       started[0][0] == ["xdg-open", "https://github.com/RogerReghin/ffrec"] and "env" in started[0][1], str(started))
 check("1b the old tabs at the top are gone", not w.tabs.tabBar().isVisible())

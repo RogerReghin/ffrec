@@ -211,13 +211,14 @@ class Screen:
 
 
 import host
+import systems.linux
 real_app = host.QApplication
 core.list_screens = lambda *a, **k: [("Screen (Wayland, PipeWire)", "screen:wayland")]
 
 
 def offered(screens, res="3840x2160", desktop=None, kernel=()):
     core.desktop_modes = lambda: desktop or {}
-    core.kernel_modes = lambda _name: list(kernel)
+    systems.linux.kernel_modes = lambda _name: list(kernel)      # (real_size, in the same module, asks it)
     host.QApplication = type("App", (), {"screens": staticmethod(lambda: screens), "processEvents": real_app.processEvents})
     w = make({"device": "Screen (Wayland, PipeWire)", "res": res})
     host.QApplication = real_app

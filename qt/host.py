@@ -919,8 +919,7 @@ class Host(QObject):
         if self.proc and self.proc.poll() is None:
             if not self.messagebox.askyesno("Recording in progress", "Stop the recording and quit?"):
                 return False
-            import signal
-            self.proc.send_signal(signal.SIGINT)
+            self.core.stop_ffmpeg(self.proc)
             try:
                 self.proc.wait(timeout=15)
             except Exception:

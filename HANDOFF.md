@@ -1,10 +1,12 @@
 # Where things stand
 
-Last updated 2026-12-23. Update this file when something here changes.
+Last updated 2026-12-24. Update this file when something here changes.
 
 ## Versions
 
-- **v1.64.1**, on `main`: AV1 with VBR and CBR works with a new ffmpeg.
+- **v1.65.0**, step 1 of `PORTING.md`: the code that belongs to Linux is in `systems/linux.py`; the single-file program is gone.
+  Next: step 2, Windows.
+- v1.64.1, on `main` and published on GitHub with its AppImage: AV1 with VBR and CBR works with a new ffmpeg.
 - v1.64.0: recordings of only sound, Camera 1 can be off, volume and sync of microphones 2 to 4, two mixes that
   follow the Audio tab in the Sound list of each camera, preview windows
   that stay open during a recording.
@@ -16,8 +18,10 @@ Last updated 2026-12-23. Update this file when something here changes.
 
 - The ffmpeg commands of 72 presets (288 commands) are the same as those of v1.63.0, but for the options of AV1 with VBR and CBR.
 - No check of the old Tk suite went from passing to failing when its recording checks ran on the code after the removal.
-- On Zorin OS 18, v1.64.0: all 28 tests passed, with the six screen cases. The two microphone mixes and the new place of the
-  Sound list came after that run; the 22 tests without the screen cases passed again with them.
+- v1.65.0: the 22 tests that run outside Zorin, and three of the six screen cases. Every function that moved is the same as in
+  v1.64.1, and both versions find the same on real cameras, microphones and screens.
+- On Zorin OS 18, v1.65.0: all 28 tests passed, with the six screen cases.
+- On Zorin OS 18, v1.64.1: all 28 tests passed, with the six screen cases.
 - On Zorin OS 18, v1.63.2: all 27 tests passed, with the six screen cases (`commands` and `window`
   were run again after their last change).
 - The tests use simulated cameras, microphones, Wayland portal and tray.
@@ -25,6 +29,7 @@ Last updated 2026-12-23. Update this file when something here changes.
 ## To check on the real machine
 
 - A real recording with a real camera and microphone.
+- v1.65.0: a Wayland screen share, the tray icon, Open video, Open folder and the zoom of the camera: their code moved.
 - v1.64.0: a recording of only sound with real microphones, and one with the system sound.
 - v1.64.0: the volume of microphone 2 in a recording, in Test camera and in the sound test of the Effects tab.
 - v1.64.0: the sync correction with only microphone 2.
@@ -43,5 +48,4 @@ Last updated 2026-12-23. Update this file when something here changes.
 - Run `tests/run_qt.sh` on Zorin from a normal terminal, not from VSCodium: the VSCodium Flatpak has its own Python 3.14 and no
   xvfb, so the screen cases cannot run there.
 - `engine_v54` fails 3 checks (text and clock) in the VSCodium terminal: its ffmpeg 8.1 has no `drawtext`.
-- The v1.64.1 AppImage is built, not published yet.
 - No licence chosen.

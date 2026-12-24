@@ -54,7 +54,7 @@ run window    120 "$PY $ROOT/t_qt_window.py"
 run commands  200 "$PY $ROOT/t_qt_commands.py"
 for t in "$ROOT"/engine/t_*.py; do n=${t##*/t_}; run engine_${n%.py} 300 "$PY $t"; done
 run terminal   60 "$PY $ROOT/t_qt_terminal.py"
-run bundle    300 "$PY $ROOT/t_qt_bundle.py"
+run systems   120 "$PY $ROOT/t_qt_systems.py"
 wait
 JOBS=1                                           # the screen cases one by one: they watch the clock
 if [ -n "$XV" ]; then

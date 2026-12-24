@@ -3,6 +3,14 @@
 Every version is one commit; `git diff vA..vB` (by commit) shows the exact changes.
 Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 
+## v1.65.0
+- Nothing changes in what ffrec does on Linux: this version prepares the ports to Windows and macOS (`PORTING.md`).
+- What belongs to the operating system (finding cameras, microphones and screens, camera controls, the Wayland share, the
+  tray icon, opening files, messages, stopping ffmpeg) is now in `systems/linux.py`. The ffmpeg commands are the same.
+- The single-file program `ffrec.vX.Y.Z.py` is no longer made. Run `ffrec.py` from the source, or use the AppImage.
+- The settings files are always read and written as UTF-8.
+- Tests: `t_qt_systems.py`; `t_qt_bundle.py` is gone with the single file.
+
 ## v1.64.1
 - Fixed: AV1 with VBR or CBR did not start with a new ffmpeg (seen with ffmpeg 8.1 and SVT-AV1 4.2). VBR no longer gives a highest
   bitrate, which SVT-AV1 takes only with constant quality; CBR asks for the low delay mode that it needs. The ffmpeg of the

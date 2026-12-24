@@ -1,0 +1,128 @@
+"""The modules in systems/: what ffrec.py takes from them, the small functions that ask something of the system, other
+systems, the files of a package, and that a copy of those files starts."""
+import ast
+import importlib.util
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+fails = []
+
+
+def check(name, cond, extra=""):
+    print(("ok   " if cond else "FAIL ") + name + (f"  [{extra}]" if (extra and not cond) else ""))
+    if not cond:
+        fails.append(name)
+
+
+tmp = Path(tempfile.mkdtemp(prefix="ffrec_systems_"))
+sys.path.insert(0, str(ROOT))
+import ffrec
+import systems
+from systems import linux
+
+# ------------------------------------------------------------------ 1. the module
+taken = next(n for n in ast.parse((ROOT / "ffrec.py").read_text(encoding="utf-8")).body
+             if isinstance(n, ast.ImportFrom) and n.module == "systems")
+names = {a.name for a in taken.names} - {"DEFAULT_MIC"}
+check("1a the module gives exactly what ffrec.py takes", names == set(linux.__all__), str(names ^ set(linux.__all__)))
+check("1b they are the same objects", all(getattr(ffrec, n) is getattr(linux, n) for n in names))
+import builtins
+import symtable
+
+
+def globals_of(table):
+    out = {x.get_name() for x in table.get_symbols() if x.is_global() and x.is_referenced()}
+    return out.union(*(globals_of(c) for c in table.get_children()))
+
+
+wanted = globals_of(symtable.symtable((ROOT / "systems/linux.py").read_text(encoding="utf-8"), "linux.py", "exec"))
+lost = sorted(n for n in wanted if not hasattr(linux, n) and not hasattr(builtins, n))
+check("1c its functions use no name that it does not have", not lost, str(lost))
+text = "\n".join(p.read_text(encoding="utf-8") for p in [ROOT / "ffrec.py", *(ROOT / "qt").glob("*.py")])
+for word in ('"v4l2-ctl"', '"pactl"', '"xdg-open"', '"gdbus"', '"notify-send"', '"fc-match"', "os.getuid", "SIGINT", '"/dev/nvidiactl"'):
+    check(f"1d {word} is only used in systems/", word not in text)
+r = subprocess.run([sys.executable, "-c", f"import sys; sys.path.insert(0, {str(ROOT)!r}); sys.platform = 'plan9'; import ffrec"],
+                   capture_output=True, text=True)
+check("1e another system gets a clear message", r.returncode == 1 and r.stderr.strip() == "ffrec does not run on this system yet: it needs Linux.", r.stderr)
+r = subprocess.run([sys.executable, "-c", "import importlib.util as u; s = u.spec_from_file_location('x', " + repr(str(ROOT / "ffrec.py")) + ");"
+                    "m = u.module_from_spec(s); s.loader.exec_module(m); print(m.DEFAULT_MIC)"], cwd=tmp, capture_output=True, text=True)
+check("1f ffrec.py can be loaded from any folder", r.stdout.strip() == "Default microphone", r.stderr)
+
+
+# ------------------------------------------------------------------ 2. the small functions: the commands of v1.64.1
+class Done:
+    def __init__(self, out="", code=0):
+        self.stdout, self.stderr, self.returncode = out, "", code
+
+
+def calls(fn, *args, out="", code=0, tools=True):
+    """(what fn returns, the commands it ran, the commands it started)"""
+    ran, started = [], []
+    with mock.patch.object(subprocess, "run", lambda c, **k: (ran.append(c), Done(out, code))[1]), \
+            mock.patch.object(subprocess, "Popen", lambda c, **k: started.append(c)), \
+            mock.patch.object(linux.shutil, "which", lambda n: "/usr/bin/" + n if tools else None):
+        return fn(*args), ran, started
+
+
+got = calls(linux.set_camera_control, "/dev/video3", "zoom_absolute", 5)
+check("2a a camera control is set", got[1] == [["v4l2-ctl", "-d", "/dev/video3", "-c", "zoom_absolute=5"]] and got[0].returncode == 0, str(got))
+got = calls(linux.read_camera_control, "/dev/video3", "pan_absolute", out="pan_absolute: -3600\n")
+check("2b and read back", got[0] == -3600 and got[1] == [["v4l2-ctl", "-d", "/dev/video3", "-C", "pan_absolute"]], str(got))
+check("2c a control that gives no number", calls(linux.read_camera_control, "/dev/video3", "x", out="")[0] is None)
+check("2d a file is opened by the desktop", calls(linux.open_path, "/a b.mp4")[2] == [["xdg-open", "/a b.mp4"]])
+got = calls(linux.show_in_folder, "/v/a b.mp4")
+check("2e the file is shown in its folder", got[1][0][0] == "gdbus" and "['file:///v/a%20b.mp4']" in got[1][0] and got[2] == [], str(got))
+check("2f or the folder is opened when the file manager cannot", calls(linux.show_in_folder, "/v/a.mp4", code=1)[2] == [["xdg-open", "/v"]]
+      and calls(linux.show_in_folder, "/v/a.mp4", tools=False)[1:] == ([], [["xdg-open", "/v"]]))
+check("2g a message of the desktop", calls(linux.notify, "Hello")[2] == [["notify-send", "-u", "critical", "ffrec", "Hello"]]
+      and calls(linux.notify, "Hello", tools=False)[2] == [])
+with mock.patch.object(linux.os.path, "exists", lambda p: p == "/dev/dri"):
+    check("2h a graphics card for VAAPI, none for NVENC", linux.gpu_present("VAAPI") and not linux.gpu_present("NVENC"))
+check("2i the font that fc-match gives", calls(linux.find_font, out=__file__)[0] == __file__)
+check("2j the temporary folders have the names of before", linux.user_temp_dir("text") == f"{tempfile.gettempdir()}/ffrec-text-{os.getuid()}")
+got = mock.Mock()
+linux.stop_ffmpeg(got)
+check("2k ffmpeg is asked to finish", got.send_signal.call_args == mock.call(signal.SIGINT))
+listing = json.dumps([{"name": "alsa_in", "description": "Desk mic", "properties": {}}])
+got = calls(linux.list_microphones, out=listing)
+check("2l the microphones are read from pactl's JSON", ("Desk mic", "alsa_in") in got[0] and len(got[1]) == 1, str(got))
+
+# ------------------------------------------------------------------ 3. settings are UTF-8 whatever the system prefers
+with mock.patch.object(ffrec, "PRESETS_FILE", str(tmp / "p.json")):
+    (tmp / "p.json").write_bytes('{"current": "Câmera", "presets": {"Câmera": {"folder": "/vídeos"}}}'.encode())
+    store = ffrec.load_store()
+    check("3a a preset with accents is read", store["current"] == "Câmera" and store["presets"]["Câmera"]["folder"] == "/vídeos")
+    ffrec.save_store(store)
+    check("3b and is the same after saving", ffrec.load_store() == store)
+
+# ------------------------------------------------------------------ 4. the files of a package
+spec = importlib.util.spec_from_file_location("copy_program", ROOT / "packaging/copy_program.py")
+copier = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(copier)
+app = tmp / "app"
+copier.copy_program(str(app))
+have = {str(p.relative_to(app)) for p in app.rglob("*") if p.is_file()}
+want = {"ffrec.py"} | {str(p.relative_to(ROOT)) for d, e in (("systems", "*.py"), ("qt", "*.py"), ("qt", "*.png"), ("qt/ui", "*.ui")) for p in (ROOT / d).glob(e)}
+check("4a a package has every file of the program", have == want and len(have) > 15, str(have ^ want))
+try:
+    import PySide6  # noqa: F401
+except ImportError:
+    PySide6 = None
+if PySide6:
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", XDG_CACHE_HOME=str(tmp / "c"), XDG_CONFIG_HOME=str(tmp / "g"))
+    for start in ("ffrec.py", "qt/ffrec_qt.py"):
+        pic = tmp / "s.png"
+        pic.unlink(missing_ok=True)
+        r = subprocess.run([sys.executable, str(app / start), "--presets", str(tmp / "p2.json"), "--screenshot", str(pic)],
+                           env=env, cwd=tmp, capture_output=True, text=True, timeout=120)
+        check(f"4b the copy starts with {start} and draws the window", r.returncode == 0 and pic.exists() and pic.stat().st_size > 5000, r.stderr[-400:])
+
+print("\n" + ("ALL SYSTEMS PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
+sys.exit(1 if fails else 0)

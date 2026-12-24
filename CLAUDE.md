@@ -1,19 +1,22 @@
 # ffrec
 
-A Linux camera, screen and audio recorder built on ffmpeg. `HANDOFF.md` says where the work stands.
+A Linux camera, screen and audio recorder built on ffmpeg. `HANDOFF.md` says where the work stands, `PORTING.md` how it
+gets to Windows and macOS.
 
 - `ffrec.py`: everything that records (presets, devices, ffmpeg commands, class `Recorder`). It must not import Qt.
   Started as a program it opens the window.
 - `qt/`: the window. It runs the methods of `Recorder` through `qt/host.py`, so a recording fix belongs in `ffrec.py`.
   Layouts are the `.ui` files in `qt/ui/`, edited by hand in Qt Designer: keep object names stable and do not
   regenerate a file that was edited. `qt/README.md` has the naming rules.
-- `tests/`, `tools/build_qt_single.py` (single-file Qt build), `packaging/` (AppImage).
+- `systems/`: what differs between operating systems, one module for each, with the same names in all of them. No other
+  file asks which system it runs on, or starts programs such as `v4l2-ctl`, `pactl` or `xdg-open`.
+- `tests/`, `packaging/` (AppImage). `packaging/copy_program.py` lists the files of the program: add new folders there.
 
 ## Rules
 
 - Always answer and write everything in plain US English, even when the request is in Portuguese.
-- Deliver only the Python file: `ffrec.v1.NN.P.py` (`APP_VERSION` in `ffrec.py` is the version). Go up one version per
-  delivery, unless told to stay on the current one.
+- A delivery is the source code (`APP_VERSION` in `ffrec.py` is the version). Go up one version per delivery, unless told to
+  stay on the current one.
 - Build the AppImage (`ffrec.v1.NN.P.appimage`) only when asked.
 - Before each delivery, run the full regression suite and add tests for what changed. Do not break what worked.
 - Say what was tested only with simulated devices, so it can be checked on the real machine.
@@ -36,16 +39,15 @@ python3 -m venv --system-site-packages .venv
 
 ```
 .venv/bin/python qt/ffrec_qt.py --presets /tmp/try.json   # with scratch presets
-.venv/bin/python qt/ffrec_qt.py                           # with the real presets
+.venv/bin/python ffrec.py                                 # with the real presets
 .venv/bin/pyside6-designer qt/ui/output_tab.ui            # edit a layout
-python3 tools/build_qt_single.py                          # writes ffrec.v1.NN.P.py
 packaging/build_appimage.sh [OLD.appimage]                # writes ffrec.v1.NN.P.appimage
 ```
 
 ## Test
 
 ```
-tests/run_qt.sh                 # everything: 27 tests, a few minutes
+tests/run_qt.sh                 # everything: 28 tests, a few minutes
 tests/run_qt.sh tabs engine_v54 # only these
 ```
 

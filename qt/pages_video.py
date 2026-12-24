@@ -2,7 +2,6 @@
 The windows are in ui/video_tab.ui and ui/preview_tab.ui; this file connects them to ffrec's settings
 and to what ffrec knows about cameras, modes and encoders."""
 import json
-import os
 import re
 
 from PySide6.QtCore import QEvent, Qt
@@ -675,7 +674,7 @@ class VideoPage(EnginePage):
         eng = core.effective_engine(v)
         raw_hw = bool(cfg.get("hw"))
         apis = [a for a, found in (("VAAPI", core.vaapi_codecs(v["vaapi_device"])), ("NVENC", core.nvenc_codecs()))
-                if found and os.path.exists("/dev/dri" if a == "VAAPI" else "/dev/nvidiactl")]
+                if found and core.gpu_present(a)]
         cb = self.get("cfg_hwapi")
         if isinstance(cb, QComboBox):
             want = apis or list(core.HW_APIS)

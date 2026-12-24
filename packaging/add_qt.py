@@ -10,6 +10,8 @@ import shutil
 import subprocess
 import sys
 
+from copy_program import copy_program
+
 VERSION, AD, PYSIDE = sys.argv[1], os.path.abspath(sys.argv[2]), os.path.abspath(sys.argv[3])
 FROM = sys.argv[4:5] + ["/usr/lib/x86_64-linux-gnu"]
 PROJECT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -77,15 +79,7 @@ for p in glob.glob(f"{AD}/usr/lib/python3.12/lib-dynload/_tkinter*") + glob.glob
     os.remove(p)
 
 # ---- the program
-prog = f"{AD}/usr/share/ffrec"
-shutil.rmtree(prog, ignore_errors=True)
-os.makedirs(f"{prog}/qt/ui")
-shutil.copy2(f"{PROJECT}/ffrec.py", prog)
-for p in glob.glob(f"{PROJECT}/qt/*.py"):
-    shutil.copy2(p, f"{prog}/qt")
-shutil.copy2(f"{PROJECT}/qt/ffrec.png", f"{prog}/qt")
-for p in glob.glob(f"{PROJECT}/qt/ui/*.ui"):
-    shutil.copy2(p, f"{prog}/qt/ui")
+copy_program(f"{AD}/usr/share/ffrec")
 
 # ---- the launcher and the desktop file
 s = open(f"{AD}/AppRun").read()
