@@ -4,7 +4,9 @@ Last updated 2026-12-24. Update this file when something here changes.
 
 ## Versions
 
-- **v1.65.0**, step 1 of `PORTING.md`: the code that belongs to Linux is in `systems/linux.py`; the single-file program is gone.
+- **v1.65.1**: a shared Wayland screen of 4K is read fast enough, and a background picture no longer forces 25 fps,
+  and the automatic sync correction works with these screens.
+- v1.65.0, step 1 of `PORTING.md`: the code that belongs to Linux is in `systems/linux.py`; the single-file program is gone.
   Next: step 2, Windows.
 - v1.64.1, on `main` and published on GitHub with its AppImage: AV1 with VBR and CBR works with a new ffmpeg.
 - v1.64.0: recordings of only sound, Camera 1 can be off, volume and sync of microphones 2 to 4, two mixes that
@@ -20,6 +22,11 @@ Last updated 2026-12-24. Update this file when something here changes.
 - No check of the old Tk suite went from passing to failing when its recording checks ran on the code after the removal.
 - v1.65.0: the 22 tests that run outside Zorin, and three of the six screen cases. Every function that moved is the same as in
   v1.64.1, and both versions find the same on real cameras, microphones and screens.
+- v1.65.1, with a simulated 4K screen at 60 Hz, a background picture and VAAPI, in real time: v1.65.0 lost 44 frames in 9 s and
+  fell behind, v1.65.1 lost none. The picture of the new screen reader is the same, byte for byte.
+- v1.65.1, sync with simulated sources and ffmpeg 6.1: the sound was 245 and 742 ms early, and is 27 ms late after the correction.
+- On Zorin OS 18, v1.65.1, real devices: recordings are smooth, camera and microphone in sync, full screen works with unredirection
+  off. The sound of the screen is still 100 to 200 ms early.
 - On Zorin OS 18, v1.65.0: all 28 tests passed, with the six screen cases.
 - On Zorin OS 18, v1.64.1: all 28 tests passed, with the six screen cases.
 - On Zorin OS 18, v1.63.2: all 27 tests passed, with the six screen cases (`commands` and `window`
@@ -29,7 +36,8 @@ Last updated 2026-12-24. Update this file when something here changes.
 ## To check on the real machine
 
 - A real recording with a real camera and microphone.
-- v1.65.0: a Wayland screen share, the tray icon, Open video, Open folder and the zoom of the camera: their code moved.
+- v1.65.1: a Wayland share of the 4K screen with a video playing: no frames dropped in the log, and a smooth recording;
+  the sound of the screen in sync; full screen with unredirection off (GNOME bug, see `README.md`).
 - v1.64.0: a recording of only sound with real microphones, and one with the system sound.
 - v1.64.0: the volume of microphone 2 in a recording, in Test camera and in the sound test of the Effects tab.
 - v1.64.0: the sync correction with only microphone 2.

@@ -3,6 +3,18 @@
 Every version is one commit; `git diff vA..vB` (by commit) shows the exact changes.
 Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 
+## v1.65.1
+- Fixed: recordings of a shared Wayland screen were choppy on a big screen. All the frames of the screen were converted on one
+  processor core, which cannot keep up with a 4K screen at 60 Hz. Now the frames that are not needed are left out first, and the
+  conversion uses up to 4 cores.
+- Fixed: with the layout "Background image" and a picture, every video had 25 fps, whatever the FPS setting was, and ffmpeg dropped
+  the other frames.
+- Fixed: the sound was early in recordings of a shared Wayland screen, by the time the cameras and microphones took to open. The
+  automatic sync correction (Audio tab) now works with these screens too. When the sound of the screen is recorded, that is the
+  one that is lined up. The log also gives the Delay for each camera inside a joined picture. If you had set a Delay for a
+  microphone by hand to correct this, set it again.
+- Known problem of GNOME before 50.5: a video in full screen is a still picture in the recording. `README.md` tells how to avoid it.
+
 ## v1.65.0
 - Nothing changes in what ffrec does on Linux: this version prepares the ports to Windows and macOS (`PORTING.md`).
 - What belongs to the operating system (finding cameras, microphones and screens, camera controls, the Wayland share, the

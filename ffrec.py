@@ -6,7 +6,7 @@ qt/host.py joins the two. Started as a program, this file opens the window.
 Requirements (Ubuntu / Zorin), when it is not the AppImage: see README.md.
 """
 
-APP_VERSION = "v1.65.0"
+APP_VERSION = "v1.65.1"
 
 import glob
 import json
@@ -28,7 +28,7 @@ if _HERE not in sys.path:                        # qt/ and the tests load this f
     sys.path.append(_HERE)
 from systems import (  # noqa: E402,F401         (the tests replace some of these with made-up devices)
     DEFAULT_MIC, audio_play, CAM_FORMAT, current_modes, default_monitor, default_videos_dir, desktop_modes,
-    detect_caps, detect_modes, feeder_cmd, find_font, gpu_present, grab_zoom_frame, HIDDEN_CAMS, host_env,
+    detect_caps, detect_modes, feeder_cmd, feeder_started, find_font, gpu_present, grab_zoom_frame, HIDDEN_CAMS, host_env,
     HW_FLIP_CTRL_ALL, HW_PAN_CTRL_ALL, kernel_modes, list_ctrls, list_loopbacks, list_microphones, list_screens,
     _list_v4l2_cameras, notify, open_path, probe_stream, read_camera_control, real_size, ScreenPortal, session_type,
     set_camera_control, show_in_folder, source_info, stop_ffmpeg, TRAY_CODE, user_temp_dir, write_tray_icon)
@@ -1433,10 +1433,11 @@ def layout_stack(layout, n, cells, W, H, positions=None, fps=30, grid=3, offsets
         out = []
         if idx is None:
             out.append(f"color=c=black:s={_even(W)}x{_even(H)}:r={fps}[bg]")
-        else:  # a still picture: one frame, repeated
+        else:  # a still picture: one frame, repeated. ffmpeg calls every picture a video of 25 fps, and the
+            # joined video takes the rate of its background: fps= gives it the right one
             out.append(f"[{idx}:v]scale={_even(W)}:{_even(H)}:force_original_aspect_ratio=increase,"
                        f"crop={_even(W)}:{_even(H)},format=yuv420p,loop=loop=-1:size=1,"
-                       f"setpts=N/{fps}/TB,setsar=1[bg]")
+                       f"setpts=N/{fps}/TB,fps={fps},setsar=1[bg]")
         slots = bg_slots(arr, W, H, mg, gp)
         cur = "bg"
         used = [i for i in range(n) if i < len(slots)]
@@ -2988,18 +2989,29 @@ class Recorder:
         feed, self.feed = self.feed, None
         if not feed:
             return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, **kw)
+        self._screen_t0 = None
         if self._feed_size:  # the size the command was built for (see _video_input)
             feed["w"], feed["h"] = self._feed_size
-        g = subprocess.Popen(feeder_cmd(feed, self._feed_fps), stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
-                             pass_fds=(feed["fd"],))
+        frames, feed["out"] = os.pipe()
         try:
-            p = subprocess.Popen(cmd, stdin=g.stdout, **kw)
+            g = subprocess.Popen(feeder_cmd(feed, self._feed_fps), stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                                 pass_fds=(feed["fd"], feed["out"]), env=dict(os.environ, LC_ALL="C"))
+        except OSError:
+            os.close(frames)
+            raise
+        finally:
+            os.close(feed["out"])
+        self._feeder = g
+        try:
+            p = subprocess.Popen(cmd, stdin=frames, **kw)
         except OSError:
             g.kill()
             feed["portal"].close()
             raise
-        g.stdout.close()
+        finally:
+            os.close(frames)
+        threading.Thread(target=self._feeder_clock, args=(g,), daemon=True).start()
         try:
             os.close(feed["fd"])  # the feeder has its own copy
         except OSError:
@@ -3007,6 +3019,13 @@ class Recorder:
         p.feeder, p.portal = g, feed["portal"]
         threading.Thread(target=self._feeder_log, args=(g,), daemon=True).start()
         return p
+
+    def _feeder_clock(self, g):
+        """Note when the first frame of the screen was made (for the sync check), and read the other
+        messages, so that GStreamer never waits for them."""
+        for raw in g.stdout:
+            if feeder_started(raw.decode("utf-8", "replace")) and g is self._feeder and self._screen_t0 is None:
+                self._screen_t0 = time.time()
 
     def _feeder_log(self, g):
         for raw in g.stderr:
@@ -3830,6 +3849,8 @@ class Recorder:
             return o + (audio_encoder_args(v) if outs else ["-an"])
 
         def first_input(key):                      # the sound input whose start counts for the sync
+            if key == "mix" and kind == "wayland" and "sys" in akeys:
+                return base + akeys.index("sys")   # with a screen, its own sound has to fit
             if key == "mics":
                 return base + next(j for j, a in enumerate(akeys) if a != "sys")
             return base + (0 if key == "mix" else akeys.index(key))
@@ -3981,7 +4002,7 @@ class Recorder:
         else:
             cmd.append(out_path)
             if any_audio:
-                self._sync_plan = [(out_path, 0, 1)]
+                self._sync_plan = [(out_path, 0, 2 if mix and kind == "wayland" else 1)]   # the sound of the screen, if any
         if preview:
             pw, ph = self._preview_dims()
             pz = self._view_filter()
@@ -4385,7 +4406,7 @@ class Recorder:
         self._prepare_camera()
         self._drain_lines()
         self.clear_log()  # every recording starts with a fresh log
-        self._starts, self._cur_in = {}, None
+        self._starts, self._cur_in, self._screen_t0 = {}, None, None
         self._enc_hist, self._rec_t0, self._lag_min, self._stop_target = [], time.time(), None, None
         self._noise_seen = self._noise_noted = False
         self._log("$ " + " ".join(shlex.quote(c) for c in cmd))
@@ -4782,6 +4803,8 @@ class Recorder:
         for path, vid, aud in self._sync_plan:     # one file, or one for every camera that has sound
             who = f" ({os.path.basename(path)})" if len(self._sync_plan) > 1 else ""
             v0, a0 = self._starts.get(vid), self._starts.get(aud)
+            if vid == 0 and self._screen_t0 and self._keepalive:
+                v0 = self._screen_t0       # frames of a Wayland screen carry no time: ffmpeg says 0
             if v0 is None or a0 is None:
                 self._log(f"Sync check{who}: ffmpeg did not report the start time of the inputs.")
                 continue
@@ -4792,6 +4815,12 @@ class Recorder:
             self._log(f"Sync check{who}: the audio started {delta * 1000:+.0f} ms after the video.")
             if abs(delta) >= 0.02 and os.path.exists(path):
                 jobs.append((path, delta))
+        if self._screen_t0 and self._keepalive and self.v["layout"].get() not in SPLIT_LAYOUTS:
+            for k, i in enumerate(self._ctl_ids()):   # inside a joined picture nothing can be moved afterwards
+                late = self._starts.get(k, 0) - self._screen_t0
+                if k and 0.05 <= late <= 5:
+                    self._log(f"Camera {i + 1} started {late * 1000:.0f} ms after the screen: that is the Delay which "
+                              "lines it up with the screen.")
         if not jobs:
             return
         self.fixing = {"done": False, "path": jobs[0][0], "delta": jobs[0][1], "jobs": jobs}

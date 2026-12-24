@@ -81,6 +81,17 @@ v.on_bg_browse()
 check("2 a background picture of 2500x1400 gives a video of 2560x1440", w.cfg["bg_image"] == str(pic) and w.cfg["bg_size"] == "2560x1440"
       and v.get("cfg_bg_size").currentText() == "2560x1440", w.cfg["bg_size"])
 
+# 2b. the video keeps its frame rate with a background picture (ffmpeg calls every picture a video of 25 fps)
+for fps in (30, 60):
+    graph = core.layout_stack(core.LAYOUT_BG, 1, [(320, 180)], 640, 360, fps=fps, bg=(core.BG_ARRANGEMENTS[0], 4, 1, 1))
+    out = tmp / f"rate{fps}.mkv"
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-f", "lavfi", "-i", f"testsrc2=s=320x180:r={fps}", "-i", str(pic), "-filter_complex",
+                        "[0:v]null[c0];" + graph, "-map", "[m0]", "-t", "2", "-c:v", "libx264", "-preset", "ultrafast", str(out)],
+                       capture_output=True, text=True)
+    got = subprocess.run(["ffprobe", "-v", "error", "-count_packets", "-show_entries", "stream=r_frame_rate,nb_read_packets", "-of", "csv=p=0",
+                          str(out)], capture_output=True, text=True).stdout.strip()
+    check(f"2b a background picture and a source of {fps} fps give {fps} fps, no frame lost", got == f"{fps}/1,{2 * fps}", got + r.stderr[-300:])
+
 # 3. additional cameras
 v.get("cfg_cam2_on").setChecked(True)
 e.toggle_cam_window(1)

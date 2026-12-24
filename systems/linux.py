@@ -16,7 +16,7 @@ from . import DEFAULT_MIC
 
 __all__ = [
     "audio_play", "CAM_FORMAT", "current_modes", "default_monitor", "default_videos_dir", "desktop_modes",
-    "detect_caps", "detect_modes", "feeder_cmd", "find_font", "gpu_present", "grab_zoom_frame", "HIDDEN_CAMS",
+    "detect_caps", "detect_modes", "feeder_cmd", "feeder_started", "find_font", "gpu_present", "grab_zoom_frame", "HIDDEN_CAMS",
     "host_env", "HW_FLIP_CTRL_ALL", "HW_PAN_CTRL_ALL", "kernel_modes", "list_ctrls", "list_loopbacks",
     "list_microphones", "list_screens", "_list_v4l2_cameras", "notify", "open_path", "probe_stream",
     "read_camera_control", "real_size", "ScreenPortal", "session_type", "set_camera_control", "show_in_folder",
@@ -711,23 +711,33 @@ def probe_stream(portal, feed, keepalive):
 
 
 def feeder_cmd(feed, fps):
-    """GStreamer pipeline that reads the shared screen from PipeWire and writes raw BGRx frames
-    of a fixed size and rate to stdout, for ffmpeg to read from a pipe."""
-    cmd = ["gst-launch-1.0", "-q", "pipewiresrc", f"fd={feed['fd']}", f"path={feed['node']}",
+    """GStreamer pipeline that reads the shared screen from PipeWire and writes raw I420 frames of a
+    fixed size and rate to the pipe feed["out"], for ffmpeg to read. Its messages go to stdout: see
+    feeder_started."""
+    cmd = ["gst-launch-1.0", "pipewiresrc", f"fd={feed['fd']}", f"path={feed['node']}",
            "do-timestamp=true"]
     if feed.get("keepalive"):
         cmd.append("keepalive-time=200")  # resend the last picture while the screen is static
     # I420 is 2.7x smaller than BGRx on the pipe and needs no colour conversion in ffmpeg.
-    # The queues put reading, converting and writing in separate threads.
+    # The queues put reading, converting and writing in separate threads. videorate comes first: a 4K
+    # screen at 60 Hz is more than one processor core can convert, so the frames that are not
+    # needed go before the conversion, and the conversion uses more cores.
+    threads = f"n-threads={min(4, os.cpu_count() or 1)}"
     q = ["queue", "max-size-buffers=4", "max-size-bytes=0", "max-size-time=0"]
-    cmd += ["!"] + q + ["!", "videoconvert", "!"]
+    cmd += ["!"] + q + ["!", "videorate", "!", f"video/x-raw,framerate={fps}/1", "!", "videoconvert", threads, "!"]
     l, t, r, b = feed.get("crop") or (0, 0, 0, 0)
     if l or t or r or b:  # only the window itself, not the empty frame around it
         cmd += ["videocrop", f"left={l}", f"top={t}", f"right={r}", f"bottom={b}", "!"]
-    cmd += ["videoscale", "!", "videorate", "!",
+    cmd += ["videoscale", threads, "!",
             f"video/x-raw,format=I420,width={feed['w']},height={feed['h']},framerate={fps}/1",
-            "!"] + q + ["!", "fdsink", "fd=1"]
+            "!"] + q + ["!", "fdsink", f"fd={feed['out']}"]
     return cmd
+
+
+def feeder_started(line):
+    """True for the message (in English) with which GStreamer starts its clock. That moment is the time
+    of the first frame: videorate fills the time until the screen really arrives."""
+    return line.startswith("New clock")
 
 
 # --------------------------------------------------------------------- system tray

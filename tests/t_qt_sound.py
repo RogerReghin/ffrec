@@ -377,6 +377,29 @@ check("5h separate tracks: the correction keeps every track", any("Sync fixed" i
       and [t for t, _c in got[0]].count("video") == 2 and len(got[0]) == len(before), f"{got} {before} {w.log_lines[-3:]}")
 w.close()
 
+# a shared Wayland screen: its frames carry no time, so its start is the moment GStreamer's clock started
+for name, more in (("one picture", {}), ("a background picture", {"layout": core.LAYOUT_BG, "bg_image": str(picture), "xcams": cams(True)})):
+    w = make(audio=True, aud1="System sound", auto_sync=True, **more)
+    e = w.engine
+    e._kind_of = lambda i: "camera" if i else "wayland"
+    e.src_kind = lambda: "wayland"
+    e.last_screen, e._keepalive = (1280, 720), True
+    cmd = list(map(str, e.build_command(str(tmp / "o.mkv"))))
+    sources = [cmd[i + 1] for i, a in enumerate(cmd) if a == "-i"]
+    (path, vid, aud), = e._sync_plan
+    check(f"5i {name}: the screen is compared with its own sound, not with the microphone", (vid, sources[vid], sources[aud]) == (0, "pipe:0", core.default_monitor()),
+          f"{e._sync_plan} {sources}")
+    done = []
+    e._fix_worker = lambda job: done.append(round(job["delta"], 3))
+    Path(path).write_bytes(b"x")
+    e._screen_t0, e._starts = 1000.0, {0: 0.0, 1: 1000.6, aud: 1000.85}
+    e._maybe_fix_sync()
+    check(f"5j {name}: the correction is the time between them", pump(5, lambda: done == [0.85]), str(done) + str(w.log_lines[-3:]))
+    check(f"5k {name}: the log gives the Delay for a camera inside the picture", any("Camera 2 started 600 ms after the screen" in x for x in w.log_lines) == bool(more),
+          str(w.log_lines[-3:]))
+    e.fixing = None
+    w.close()
+
 # ------------------------------------------------------------------ 6. preview windows stay open during a recording
 w = make(xcams=cams(True), template="locked")
 e = w.engine

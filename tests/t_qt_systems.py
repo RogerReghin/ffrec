@@ -4,6 +4,7 @@ import ast
 import importlib.util
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -123,6 +124,33 @@ if PySide6:
         r = subprocess.run([sys.executable, str(app / start), "--presets", str(tmp / "p2.json"), "--screenshot", str(pic)],
                            env=env, cwd=tmp, capture_output=True, text=True, timeout=120)
         check(f"4b the copy starts with {start} and draws the window", r.returncode == 0 and pic.exists() and pic.stat().st_size > 5000, r.stderr[-400:])
+
+# ------------------------------------------------------------------ 5. reading a shared Wayland screen
+feed = {"fd": 5, "node": 1, "out": 2, "w": 640, "h": 360, "crop": (0, 0, 320, 180)}
+c = linux.feeder_cmd(feed, 30)
+check("5a frames that are not needed go before the conversion", c.index("videorate") < c.index("video/x-raw,framerate=30/1")
+      < c.index("videoconvert") < c.index("videocrop") < c.index("videoscale"), " ".join(c))
+n = min(4, os.cpu_count() or 1)
+check("5b converting and scaling use more cores", all(c[c.index(k) + 1] == f"n-threads={n}" for k in ("videoconvert", "videoscale")))
+
+
+def feeder_out(cmd, fd):
+    """Run the command with a moving test picture of 60 fps in the place of the screen."""
+    a = cmd.index("pipewiresrc")
+    source = ["videotestsrc", "num-buffers=60", "pattern=ball", "!", "video/x-raw,format=BGRx,width=1600,height=900,framerate=60/1"]
+    return subprocess.run(cmd[:a] + source + cmd[cmd.index("!"):], capture_output=True, timeout=60, pass_fds=(fd,), env=dict(os.environ, LC_ALL="C"))
+
+
+if shutil.which("gst-launch-1.0") and subprocess.run(["gst-inspect-1.0", "videotestsrc"], capture_output=True).returncode == 0:
+    with open(tmp / "frames", "wb") as f:
+        r = feeder_out(linux.feeder_cmd(dict(feed, crop=(0, 0, 0, 0), out=f.fileno()), 30), f.fileno())   # whole: the ball rolls out of a part
+    size, got = 640 * 360 * 3 // 2, (tmp / "frames").read_bytes()
+    check("5c one second of a 60 Hz screen gives 30 whole frames", len(got) / size in (30, 31), f"{len(got) / size} {r.stderr[-300:]}")
+    check("5d and the picture moves in every frame", len({got[i:i + size] for i in range(0, len(got), size)}) >= 30)
+    check("5e the message that GStreamer's clock has started is found", sum(linux.feeder_started(x) for x in r.stdout.decode().splitlines()) == 1,
+          r.stdout.decode()[-300:])
+else:
+    print("     (5c to 5e need GStreamer with videotestsrc)")
 
 print("\n" + ("ALL SYSTEMS PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
 sys.exit(1 if fails else 0)

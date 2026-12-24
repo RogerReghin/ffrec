@@ -84,7 +84,7 @@ if case not in ("x11kill", "tray"):
     after = {"feeder": ("4", "exit"), "stall": ("2", "silent"), "manual": ("600", "exit"),
              "reselect": ("600", "exit")}[case]
     core.feeder_cmd = lambda f, fps: [sys.executable, str(HERE / "feeder_live.py"), str(f["w"]), str(f["h"]),
-                                      str(fps), after[0], after[1]]
+                                      str(fps), after[0], after[1], str(f["out"])]
     rw = core.shutil.which
     core.shutil.which = lambda n, *a, **k: ("/usr/bin/" + n if n.startswith("gst-") else rw(n, *a, **k))
     rr = subprocess.run
@@ -192,6 +192,7 @@ if files:
         dur = None
 check("a file was left", bool(files), str(list(out.glob("*"))))
 if case == "feeder":
+    check("the start of the screen is known", e._screen_t0 is not None and 0 <= time.time() - e._screen_t0 < 120, str(e._screen_t0))
     check("the share ended by itself: a warning was shown", any(k == "warning" for k, _t, _x in e.messagebox.calls), str(e.messagebox.calls))
     check("the file holds what was recorded", dur is not None and 2 < dur < 8, str(dur))
     check("the log says why", any("Desktop sharing stopped" in l for l in win.log_lines), str(win.log_lines[-5:]))

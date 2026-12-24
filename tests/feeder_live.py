@@ -1,7 +1,8 @@
-import sys,time,subprocess
+import os,sys,time,subprocess
 w,h,fps,secs,after=sys.argv[1],sys.argv[2],sys.argv[3],sys.argv[4],sys.argv[5]
 p=subprocess.Popen(["ffmpeg","-v","error","-re","-f","lavfi","-i",f"testsrc2=size={w}x{h}:rate={fps}","-t",secs,"-pix_fmt","yuv420p","-f","rawvideo","-"],stdout=subprocess.PIPE)
-out=sys.stdout.buffer
+out=os.fdopen(int(sys.argv[6]),"wb")
+print("New clock: a stand-in",flush=True)
 try:
     while True:
         b=p.stdout.read(65536)
