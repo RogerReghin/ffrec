@@ -72,6 +72,15 @@ for p in taken.values():
     places = [LIB] if here == LIB else [f"{SITE}/PySide6/Qt/lib", f"{SITE}/PySide6", f"{SITE}/shiboken6", LIB]
     patchelf("--force-rpath", "--set-rpath", ":".join("$ORIGIN/" + os.path.relpath(d, here) for d in places), p)
 
+# ---- a shared window or a selected area is cut out by this part of GStreamer, which an older AppImage does not have
+crop = f"{LIB}/gstreamer-1.0/libgstvideocrop.so"
+if not os.path.exists(crop):
+    where = next((p for d in FROM for p in (f"{d}/libgstvideocrop.so", f"{d}/gstreamer-1.0/libgstvideocrop.so") if os.path.exists(p)), None)
+    if not where:
+        sys.exit("Missing libgstvideocrop.so (apt install gstreamer1.0-plugins-good)")
+    shutil.copy2(where, crop)
+    patchelf("--force-rpath", "--set-rpath", "$ORIGIN/..", crop)
+
 # ---- an older AppImage had Tk
 for p in (f"{AD}/usr/share/tcltk", f"{AD}/usr/lib/python3.12/tkinter"):
     shutil.rmtree(p, ignore_errors=True)

@@ -14,6 +14,8 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 - The sync switch on the Audio tab is now called "Keep video and audio sources in sync automatically", and it is on by default.
   A preset that was saved with it off keeps it off. With several cameras it can also be set when no sound is recorded.
 - The Sound of Camera 1 is "Mix of selected microphones" by default (it was "Mix of all sources"). Saved presets keep their choice.
+- Fixed, only in the AppImage: a part of GStreamer was missing that cuts a shared window, and now also a selected area, out of the
+  screen on Wayland.
 - A Wayland window or area is cut out before its colors are converted, which takes less processor time.
 
 ## v1.65.4

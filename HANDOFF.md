@@ -7,6 +7,7 @@ Last updated 2026-12-24. Update this file when something here changes.
 - **v1.65.5**: only a rectangle of the screen is recorded (`area` in the preset, `screen_area` and `fit_area` in `ffrec.py`, `AreaDialog` in
   `qt/windows.py`). It is drawn on a still picture (`grab_screen`), because a Wayland program cannot draw over the desktop.
   `auto_sync` is on by default, and Camera 1 has the mix of the selected microphones.
+  Its AppImage is built with `libgstvideocrop.so`, which the older ones do not have; not published yet.
 - v1.65.4, on `main`: the live preview is on one clock too (`build_preview_command`), and its picture fills the width of the panel without
   black around it (`fit_picture` in `qt/pages_video.py`), beside a resize bar and a button that hides the camera controls. Settings without a
   field (picture-in-picture places, image adjustments, screen permission) were never saved: `save_current` now writes them all.
@@ -44,6 +45,7 @@ Last updated 2026-12-24. Update this file when something here changes.
 - v1.65.4: `t_qt_previewsync.py`, with simulated devices: camera and screen within 60 ms in the preview (250 to 460 ms before, more
   with a slower camera), the detached windows within 40 ms of each other.
 - v1.65.5: `t_qt_area.py`, with a simulated Wayland share: the recording and the preview show exactly the selected part. X11 only by its command.
+- v1.65.5, the AppImage with its own Python, Qt and ffmpeg: 24 tests passed; the sync tests, the simulated share and the screen cases cannot run there.
 - On Zorin OS 18, v1.65.4: all 31 tests passed, with the six screen cases.
 - On Zorin OS 18, v1.65.3: all 30 tests passed, with the six screen cases, and a recording with real devices was checked.
 - On Zorin OS 18, v1.65.2: all 29 tests passed, with the six screen cases. Real devices: screen, camera, microphone and system sound in sync.

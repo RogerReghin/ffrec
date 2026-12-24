@@ -109,7 +109,7 @@ if os.path.isdir("/usr/share/X11/locale"):
 # ---- GStreamer: just the plugins ffrec's pipeline needs, plus PipeWire's own modules
 gst_src = f"/usr/lib/{ARCH}/gstreamer-1.0"
 for plug in ("libgstcoreelements.so", "libgstpipewire.so", "libgstvideoconvertscale.so",
-             "libgstvideorate.so", "libgstvideoscale.so", "libgstvideoconvert.so", "libgsttypefindfunctions.so"):
+             "libgstvideorate.so", "libgstvideoscale.so", "libgstvideoconvert.so", "libgstvideocrop.so", "libgsttypefindfunctions.so"):
     if os.path.exists(f"{gst_src}/{plug}"):
         shutil.copy2(f"{gst_src}/{plug}", f"{LIB}/gstreamer-1.0/{plug}")
         elfs.append(f"{LIB}/gstreamer-1.0/{plug}")
