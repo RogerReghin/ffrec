@@ -89,7 +89,7 @@ More names for the `.ui` files:
 | Object name | What it does |
 |---|---|
 | `btn_start`, `btn_stop`, `btn_open`, `btn_open_more` | **Controls bar.** Start, Stop, Open video, Open folder. `lbl_state` is the status line, `lbl_saved` the last file. |
-| `lbl_picture` | **Preview tab.** The live picture (any QLabel). `lbl_result` shows the verdict of the camera test and the zoom check. |
+| `lbl_picture` | **Preview tab.** The live picture (any QLabel). The program sets its height to what the picture needs for its width. `split_preview` is the `QSplitter` with the picture on the left and `grp_ctl` on the right; `btn_ctl_panel` hides `grp_ctl`. `lbl_result` shows the verdict of the camera test and the zoom check. |
 | `btn_preview`, `btn_detach`, `btn_detach_more`, `btn_test`, `btn_zcheck`, `btn_zreset`, `btn_image`, `btn_reselect` | Live preview, detach (the arrow lists each camera), camera test, Check zoom, Reset zoom, Image adjustments, Choose what to share (Wayland). |
 | `cfg_zoom_mode`, `cfg_zoom_digital`, `cfg_zoom_hw`, `cfg_pan_x/y`, `cfg_hw_pan`, `cfg_hw_tilt`, `cfg_focus`, `cfg_autofocus`, `cfg_flip_h/v` | Zoom, pan, focus and flip. The digital and the hardware sliders share a place; the program shows the one in use. `lbl_pan_note`, `lbl_flip_note`, `lbl_focus_note`, `lbl_zoom_hint` are filled in. |
 | `img_<control>`, `val_img_<control>`, `chk_auto_wb`, `btn_reset_all`, `btn_close` | **image_dialog.ui.** One slider per camera control (brightness... `img_white_balance_temperature`). |
@@ -120,6 +120,7 @@ runs these, several at the same time (needs PySide6 and ffmpeg; with `xvfb-run` 
 | `t_qt_sizes.py` | Controls of one group have the same height and width, with a normal and a bigger font; the flat style, light and dark. |
 | `t_qt_navbar.py` | The bar on the left: every entry shows its tab, icons only or with names, remembered, keyboard, low window. |
 | `t_qt_systems.py` | The modules in `systems/`: what they give to `ffrec.py`, the programs they start, the files of a package. |
+| `t_qt_previewsync.py` | The sync of screen and camera in the live preview and in the detached windows, measured with simulated devices. |
 | `t_qt_sync.py` | The sync of screen, camera and sound, measured in real recordings with simulated devices. |
 | `t_qt_terminal.py` | The ffmpeg helpers do not touch the terminal (a background job that does is frozen). |
 | `t_qt_window.py` | What the window does for the recording code: borders chosen by hand, background size, camera windows, errors in the log. |

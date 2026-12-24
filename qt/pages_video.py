@@ -4,9 +4,9 @@ and to what ffrec knows about cameras, modes and encoders."""
 import json
 import re
 
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import QCheckBox, QLabel, QMenu, QSizePolicy
+from PySide6.QtWidgets import QCheckBox, QLabel, QMenu, QSizePolicy, QSplitter
 from qtbase import (QComboBox, QFileDialog, QGridLayout, QInputDialog, QPushButton, QSlider, QVBoxLayout, control_height,
                     QWidget, SettingsPage, VIDEO_UI, PREVIEW_UI, OpenFilter, widget_get, widget_set)
 
@@ -375,7 +375,8 @@ class VideoPage(EnginePage):
                 widget_set(self.bound["box_s1"], want)
 
     def changes(self):
-        return {**super().changes(), "box_touched": self.cfg.get("box_touched", "")}
+        return {**super().changes(), "box_touched": self.cfg.get("box_touched", ""),
+                **{k: self.cfg[k] for k in self.core.POS_KEYS if k in self.cfg}}      # (their buttons are no cfg_ fields)
 
     def keep_sound(self):
         """Camera 1 is off and no camera in use has a sound: the first one takes over the Sound choice of Camera 1, so
@@ -724,6 +725,10 @@ class PreviewPage(EnginePage):
     def __init__(self, core, cfg, preset, ui_path=PREVIEW_UI, host=None, parent=None):
         self.host = host
         self.ctl = 0                 # the camera the controls belong to (0 = Camera 1)
+        self.shape = (16, 9)         # the proportions of the picture area
+        self.placed = False          # is the resize bar where it was the last time?
+        self.keep_later = QTimer(singleShot=True)
+        self.keep_later.timeout.connect(self.keep_bar)
         super().__init__(core, cfg, preset, ui_path, parent)
 
     # ---- per-camera storage
@@ -763,8 +768,17 @@ class PreviewPage(EnginePage):
         if lbl is not None:
             lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)   # a picture never resizes the window
             lbl.setMinimumSize(160, 90)
-            lbl.setAlignment(Qt.AlignCenter)
+            self.look = lbl.styleSheet()             # of the messages; a picture has no background around it
             lbl.installEventFilter(self)
+            self.fit_picture()
+        split = self.get("split_preview")
+        if isinstance(split, QSplitter):
+            split.setStretchFactor(0, 1)             # a wider window makes the picture wider
+            split.setStretchFactor(1, 0)
+            split.splitterMoved.connect(lambda *_a: self.keep_later.start(300))
+            split.installEventFilter(self)
+            self.get("grp_ctl").installEventFilter(self)
+            self.show_controls(not self.look_of_window().get("controls_hidden"))
 
     def refresh_ctl_list(self):
         cb = self.get("cb_ctl")
@@ -821,6 +835,48 @@ class PreviewPage(EnginePage):
             return self.cfg.get(key, self.core.DEFAULTS[key])
         return self.camcfg().get(str(i), {}).get(key, self.core.DEFAULTS[key])
 
+    # ---- the resize bar between the picture and the camera controls, and the button that hides the controls
+    def look_of_window(self):
+        """What is remembered of the window itself, the same for every preset."""
+        return self.host._look() if hasattr(self.host, "_look") else {}
+
+    def keep_look(self, **new):
+        if hasattr(self.host, "keep_look"):
+            self.host.keep_look(**new)
+
+    def keep_bar(self):
+        split, box = self.get("split_preview"), self.get("grp_ctl")
+        if split is not None and box is not None and not box.isHidden():
+            self.keep_look(controls_width=split.sizes()[1])
+
+    def place_bar(self):
+        """Once the size of the tab is known: the controls as wide as the last time, or as narrow as they can be."""
+        split, box = self.get("split_preview"), self.get("grp_ctl")
+        self.placed = True
+        try:
+            width = int(self.look_of_window().get("controls_width", 0))
+        except (TypeError, ValueError):
+            width = 0
+        width = max(width, box.minimumSizeHint().width())
+        split.setSizes([max(1, split.width() - split.handleWidth() - width), width])
+
+    def show_controls(self, on):
+        box, btn = self.get("grp_ctl"), self.get("btn_ctl_panel")
+        if box is None:
+            return
+        box.setVisible(bool(on))
+        if btn is not None:
+            btn.setText("Hide camera controls" if on else "Show camera controls")
+
+    def on_ctl_panel(self):
+        on = self.get("grp_ctl").isHidden()
+        self.keep_later.stop()
+        self.keep_bar()                              # (the bar may have been moved just now)
+        self.show_controls(on)
+        self.keep_look(controls_hidden=not on)
+        if on:
+            self.place_bar()
+
     # ---- the picture
     def picture(self):
         lbl = self.get("lbl_picture")
@@ -831,11 +887,32 @@ class PreviewPage(EnginePage):
         if lbl is not None:
             lbl.setPixmap(QPixmap())
             lbl.setText(text)
+            lbl.setAlignment(Qt.AlignCenter)
+            lbl.setStyleSheet(self.look)
+            self.fit_picture()
+
+    def fit_picture(self, size=None):
+        """The picture area is as wide as the panel and exactly as high as the picture needs. `size` is that of the
+        picture shown; without one, what the preview will have."""
+        lbl, eng = self.picture(), self.engine()
+        if size is None and eng is not None and hasattr(eng, "_box_size") and eng.main_cam() is not None:
+            size = eng._preview_dims()
+        if size:
+            self.shape = size
+        w, h = self.shape
+        high = max(lbl.minimumHeight(), -(-lbl.width() * h // w))
+        if lbl.maximumHeight() != high:
+            lbl.setMaximumHeight(high)
 
     def show_frame(self, img):
         lbl = self.picture()
         if lbl is None:
             return
+        if (img.width(), img.height()) != self.shape:
+            self.fit_picture((img.width(), img.height()))
+        if lbl.pixmap().isNull():                    # until now there was a message
+            lbl.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+            lbl.setStyleSheet("background: transparent;")
         pm = QPixmap.fromImage(img)
         if lbl.width() > 8 and lbl.height() > 8:
             pm = pm.scaled(lbl.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
@@ -851,7 +928,14 @@ class PreviewPage(EnginePage):
             lbl.setVisible(bool(text))
 
     def eventFilter(self, obj, ev):
+        if ev.type() == QEvent.Show and not self.placed and obj is self.get("split_preview"):
+            self.place_bar()
+        if ev.type() in (QEvent.Resize, QEvent.LayoutRequest) and obj is self.get("grp_ctl"):
+            high = obj.heightForWidth(obj.width())   # a QSplitter does not ask how high the wrapped texts are
+            if high > 0 and obj.minimumHeight() != high:
+                obj.setMinimumHeight(high)
         if obj is self.picture() and ev.type() == QEvent.Resize and self.engine() is not None:
+            self.fit_picture(self.shape)
             self.engine().box_resized(ev.size().width(), ev.size().height())
         return False
 
@@ -954,6 +1038,9 @@ class PreviewPage(EnginePage):
             eng._restart_preview()
 
     def refresh(self):
+        lbl = self.picture()
+        if lbl is not None and lbl.pixmap().isNull():
+            self.fit_picture()                    # a setting may have changed the proportions of the picture
         keep = {k: self.get("val_" + k) for k in self.SKIP_VAL}
         saved = {k: (w.text() if w is not None else None) for k, w in keep.items()}
         super().refresh()

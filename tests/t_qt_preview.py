@@ -12,7 +12,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "qt"))
 try:
-    from PySide6.QtCore import QTimer
+    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtGui import QImage
     from PySide6.QtWidgets import QApplication
 except ImportError:
     print("SKIP: PySide6 is not installed")
@@ -263,6 +264,75 @@ state = (1, [(("DP-3", "V", "P", "S"), [mode(4096, 2160, False), mode(3840, 2160
              (("HDMI-1", "V", "P", "S"), [mode(1920, 1080, False)], {})], [], {})
 check("5m the answer of GNOME is read: the mode in use, no screen that is off", core.current_modes(state) == {"DP-3": (3840, 2160)},
       str(core.current_modes(state)))
+
+# ------------------------------------------------------------------ 6. the picture area is exactly as big as the picture
+w, _sizes = offered([Screen(1920, 1080, 1.0)])
+lbl, btn = w.preview.get("lbl_picture"), w.preview.get("btn_preview")
+
+
+def settle():
+    for _ in range(6):
+        app.processEvents()
+
+
+for size in ((1000, 1000), (1500, 1100), (1004, 760)):
+    w.resize(*size)
+    for sw, sh in ((1920, 1080), (1080, 1350)):  # the size of the shared screen
+        w.engine.last_screen = (sw, sh)
+        w.preview.show_text("Preview off")
+        settle()
+        high = lbl.width() * sh / sw             # a window that is not high enough for that limits it
+        check(f"6a {size}, screen {sw}x{sh}: without a picture the area has the proportions of the video",
+              abs(lbl.maximumHeight() - high) <= 3 and (abs(lbl.height() - high) <= 3 or (sh > sw and lbl.height() < high)), str(lbl.size()))
+    for pw, ph in ((640, 360), (640, 480), (640, 400)):
+        img = QImage(pw, ph, QImage.Format_RGB888)
+        w.preview.show_frame(img)
+        settle()
+        w.preview.show_frame(img)
+        pm = lbl.pixmap().size()
+        check(f"6b {size}, picture {pw}x{ph}: as wide as the panel, nothing around it", pm.width() == lbl.width() and 0 <= lbl.height() - pm.height() <= 1
+              and "#111111" not in lbl.styleSheet(), f"{pm} {lbl.size()}")
+        check(f"6c {size}, picture {pw}x{ph}: at the top, with the buttons right below", 0 <= btn.y() - lbl.geometry().bottom() <= 12 and lbl.y() < 20, f"{lbl.geometry()} {btn.geometry()}")
+w.resize(1500, 700)
+img = QImage(480, 600, QImage.Format_RGB888)
+w.preview.show_frame(img)
+settle()
+w.preview.show_frame(img)
+check("6e a tall picture in a low window: whole, at the left, nothing black around it", lbl.pixmap().height() == lbl.height() and lbl.pixmap().width() < lbl.width()
+      and "transparent" in lbl.styleSheet() and bool(lbl.alignment() & Qt.AlignLeft), f"{lbl.pixmap().size()} {lbl.size()}")
+pv, split, controls = w.preview, w.preview.get("split_preview"), w.preview.get("grp_ctl")
+w.resize(1400, 900)
+settle()
+before, wide = lbl.width(), split.sizes()[1]
+split.moveSplitter(split.sizes()[0] - 150, 1)
+settle()
+check("6f the bar between the picture and the camera controls resizes both", lbl.width() == before - 150 and split.sizes()[1] == wide + 150
+      and abs(lbl.maximumHeight() - lbl.width() * 600 / 480) <= 2, f"{before} {lbl.size()} {split.sizes()}")
+pv.get("btn_ctl_panel").click()
+settle()
+check("6g the button hides the camera controls: the picture has the whole width", controls.isHidden() and lbl.width() == split.width()
+      and pv.get("btn_ctl_panel").text().startswith("Show"), f"{lbl.width()} {split.width()}")
+w.close()
+w, _sizes = offered([Screen(1920, 1080, 1.0)])
+w.resize(1400, 900)
+settle()
+pv, split, controls, lbl = w.preview, w.preview.get("split_preview"), w.preview.get("grp_ctl"), w.preview.get("lbl_picture")
+check("6h that is remembered", controls.isHidden() and lbl.width() == split.width() and pv.get("btn_ctl_panel").text().startswith("Show"))
+pv.get("btn_ctl_panel").click()
+settle()
+check("6i the controls come back, as wide as before", not controls.isHidden() and split.sizes()[1] == wide + 150, f"{split.sizes()} {wide}")
+w.close()
+w, _sizes = offered([Screen(1920, 1080, 1.0)])
+w.resize(1400, 900)
+settle()
+split, lbl = w.preview.get("split_preview"), w.preview.get("lbl_picture")
+check("6j and so the next time", abs(split.sizes()[1] - wide - 150) <= 1, f"{split.sizes()} {wide}")
+w.resize(1600, 900)
+settle()
+check("6k a wider window makes the picture wider, not the controls", abs(split.sizes()[1] - wide - 150) <= 1, str(split.sizes()))
+w.preview.show_text("Preview off")
+check("6d a message has its dark background again", "#111111" in lbl.styleSheet() and lbl.text() == "Preview off")
+w.close()
 
 print("\n" + ("ALL QT PREVIEW PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
 sys.exit(1 if fails else 0)

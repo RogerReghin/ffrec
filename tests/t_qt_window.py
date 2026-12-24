@@ -219,5 +219,34 @@ os.environ.clear()
 os.environ.update(old_env)
 sys.argv = old_argv
 
+# ------------------------------------------------------------------ 8. every setting is saved, also those without a field
+core.list_cameras = lambda: [("CamA", "/dev/video0"), ("CamB", "/dev/video2"), ("CamC", "/dev/video4"), ("CamD", "/dev/video6")]
+PRES = tmp / "presets.json"
+saved = lambda name="P": json.loads(PRES.read_text())["presets"][name]
+four = {"hw": False, "device": "CamA", "layout": core.LAYOUT_PIP, "pip_grid": "5x5", "pos1": "full", "pos2": "0,4", "pos3": "1,4", "pos4": "0,4",
+        "xcams": json.dumps([{"on": True, "dev": d, "res": "Auto", "fps": "Auto"} for d in ("CamB", "CamC", "CamD")])}
+PRES.write_text(json.dumps({"current": "P", "presets": {"P": four, "Q": {"hw": False}}}))
+w = make()
+check("8a a place that two cameras have: the second one moves", w.cfg["pos4"] not in ("0,4", "1,4", "full"), w.cfg["pos4"])
+w.video.pos_btns[3]["2,2"].click()
+w.video.pos_btns[1]["3,0"].click()
+w.engine.v["image"].set('{"brightness": 12}')
+w.engine.v["portal_token"].set("TOKEN")
+w.close()
+got = saved()
+check("8b the places are in the preset after closing", [got.get(k) for k in core.POS_KEYS] == ["full", "3,0", "1,4", "2,2"], str([got.get(k) for k in core.POS_KEYS]))
+check("8c and the image adjustments and the permission to share the screen", got.get("image") == '{"brightness": 12}' and got.get("portal_token") == "TOKEN")
+check("8d no setting is left out", not [k for k in core.DEFAULTS if k not in got], str([k for k in core.DEFAULTS if k not in got]))
+w = make()
+check("8e they are there the next time", [w.cfg[k] for k in core.POS_KEYS] == ["full", "3,0", "1,4", "2,2"] and w.video.pos_btns[3]["2,2"].styleSheet() != "")
+w.video.pos_btns[3]["4,0"].click()
+w.load_preset("Q")
+check("8f another preset has its own", w.cfg["portal_token"] == "" and w.cfg["image"] == "{}" and w.cfg["pos4"] == "0,2", f"{w.cfg['pos4']}")
+w.load_preset("P")
+check("8g and back: the last place chosen", w.cfg["pos4"] == "4,0" and w.cfg["portal_token"] == "TOKEN", w.cfg["pos4"])
+w.video.save()
+check("8h the Video tab saves them as well when it is alone", saved()["pos4"] == "4,0")
+w.close()
+
 print("\n" + ("ALL QT WINDOW PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
 sys.exit(1 if fails else 0)

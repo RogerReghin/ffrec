@@ -83,7 +83,7 @@ SCEN = {
     "screen_x11": {"hw": False, "device": "Screen X", "res": "1280x720", "audio": True},
     "screen_and_cam": {"hw": False, "device": "Screen X", "layout": "Picture-in-picture",
                        "xcams": XC({"on": True, "dev": "CamA", "res": "640x480", "fps": "30"})},
-    "one_clock": {"hw": False, "device": "Screen X", "layout": "Picture-in-picture", "audio": True, "auto_sync": True, "mic_delay": 70,
+    "one_clock": {"hw": False, "device": "Screen X", "layout": "Picture-in-picture", "audio": True, "auto_sync": True, "mic_delay": 70, "vdelay2": 90,
                   "xcams": XC({"on": True, "dev": "CamA", "res": "640x480", "fps": "30"})},
     "linked_mic": {"hw": False, "device": "Screen X", "layout": "Background image", "bg_image": str(bg), "audio": True, "auto_sync": True,
                    "aud1": "System sound", "aud2": "Microphone 1", "xcams": XC({"on": True, "dev": "CamA", "res": "640x480", "fps": "30"}),

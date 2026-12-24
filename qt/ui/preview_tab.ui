@@ -2,9 +2,30 @@
 <ui version="4.0">
  <class>PreviewTab</class>
  <widget class="QWidget" name="PreviewTab">
-  <layout class="QHBoxLayout" name="layout_root">
+  <layout class="QVBoxLayout" name="layout_root" stretch="0,1">
    <item>
-    <layout class="QVBoxLayout" name="col_left">
+    <layout class="QHBoxLayout" name="row_top">
+     <item>
+      <spacer name="spacer_top"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="btn_ctl_panel">
+       <property name="text"><string>Hide camera controls</string></property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QSplitter" name="split_preview">
+     <property name="orientation"><enum>Qt::Horizontal</enum></property>
+     <property name="handleWidth"><number>15</number></property>
+     <property name="childrenCollapsible"><bool>false</bool></property>
+     <widget class="QWidget" name="panel_left">
+    <layout class="QVBoxLayout" name="col_left" stretch="1,0,0,0,0">
+     <property name="leftMargin"><number>0</number></property>
+     <property name="topMargin"><number>0</number></property>
+     <property name="rightMargin"><number>0</number></property>
+     <property name="bottomMargin"><number>0</number></property>
      <item>
       <widget class="QLabel" name="lbl_picture">
        <property name="text"><string>Preview off</string></property>
@@ -59,9 +80,11 @@
        <property name="wordWrap"><bool>true</bool></property>
       </widget>
      </item>
+     <item>
+      <spacer name="spacer_left"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>0</height></size></property></spacer>
+     </item>
     </layout>
-   </item>
-   <item>
+     </widget>
     <widget class="QGroupBox" name="grp_ctl">
      <property name="title"><string>Camera controls</string></property>
      <layout class="QGridLayout" name="grid_ctl" columnstretch="0,1,0">
@@ -313,6 +336,7 @@
        <spacer name="spacer_ctl"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>40</height></size></property></spacer>
       </item>
      </layout>
+    </widget>
     </widget>
    </item>
   </layout>

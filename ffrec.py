@@ -6,7 +6,7 @@ qt/host.py joins the two. Started as a program, this file opens the window.
 Requirements (Ubuntu / Zorin), when it is not the AppImage: see README.md.
 """
 
-APP_VERSION = "v1.65.3"
+APP_VERSION = "v1.65.4"
 
 import glob
 import json
@@ -1155,9 +1155,10 @@ def rewrite_inputs(cmd):
 CLOCK = "@clock"   # in a command: the moment that is second 0 of the recording, known when it starts
 
 
-def one_clock(cmd):
+def one_clock(cmd, delays=()):
     """Put the inputs of a recording on one clock. Cameras, microphones and X11 screens give every frame the
     time of day; without this, ffmpeg starts each of them at 0, although they open one after the other.
+    `delays` are seconds to hold back each input, for a command that does not have them yet.
     Returns (command, {number of the input: its source}); see set_clock."""
     out, seg, timed, n = [], [], {}, 0
     head = cmd.index("-hide_banner") + 1
@@ -1175,11 +1176,14 @@ def one_clock(cmd):
         if not real and ("://" in src or "-stream_loop" in seg or fmt in SOURCE_DEVICES):
             seg += ["-use_wallclock_as_timestamps", "1"]              # it has a time of its own: use the arrival
             real = True
+        more = delays[n] if n < len(delays) else 0.0
+        if more and not real:
+            seg += ["-itsoffset", f"{more:.3f}"]
         if real:
-            held = 0.0
+            held = more
             if "-itsoffset" in seg:
                 k = seg.index("-itsoffset")
-                held = float(seg[k + 1])
+                held += float(seg[k + 1])
                 del seg[k:k + 2]
             seg += ["-itsoffset", f"{CLOCK}{held:+.3f}"]
             if fmt == "v4l2" and "-ts" not in seg:
@@ -4346,7 +4350,10 @@ class Recorder:
         return cmd + ["-filter_complex", ";".join(fc), "-map", "[vp]", "-f", "rawvideo", "pipe:1"] + extra
 
     def build_preview_command(self):
-        return rewrite_inputs(self._build_preview_command_raw())
+        cmd = rewrite_inputs(self._build_preview_command_raw())
+        if self.v["auto_sync"].get() and self.extra_cams() and cmd.count("-i") > 1:     # as in a recording: see build_command
+            cmd = one_clock(cmd, [self._vdelay(i) for i in self._ctl_ids()])[0]
+        return cmd
 
     def _build_preview_command_raw(self):
         """Standalone live preview: a cheap camera mode with the same aspect ratio."""

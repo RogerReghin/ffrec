@@ -108,6 +108,11 @@ QMenu::item:selected { background: @accent@; color: white; }
 QMenu::item:disabled { color: @off_text@; }
 QMenu::right-arrow { image: url(@icons@/right.png); width: 9px; height: 9px; }
 
+QSplitter::handle:horizontal { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 transparent,
+    stop:0.42 transparent, stop:0.43 @border@, stop:0.57 @border@, stop:0.58 transparent, stop:1 transparent); }
+QSplitter::handle:horizontal:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 transparent,
+    stop:0.42 transparent, stop:0.43 @accent@, stop:0.57 @accent@, stop:0.58 transparent, stop:1 transparent); }
+
 QScrollArea { border: none; background: transparent; }
 QScrollArea > QWidget > QWidget { background: transparent; }
 QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }

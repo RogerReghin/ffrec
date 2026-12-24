@@ -3,6 +3,22 @@
 Every version is one commit; `git diff vA..vB` (by commit) shows the exact changes.
 Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 
+## v1.65.4
+- Fixed: in the live preview the screen and the cameras were out of sync, by the time each camera took to open. They are now on one
+  clock, as in a recording, in the joined picture and in the detached windows. The switch is the same ("Keep all pictures and
+  sounds in sync automatically", Audio tab). The Delay of each camera now also counts in the preview.
+- The picture on the Preview tab is at the top left, as wide as the panel and as high as its proportions need. There is no black
+  area around it any more, and the buttons are right below it.
+- New: a bar between the picture and the camera controls, to drag, and the button "Hide camera controls" at the top, which gives the
+  picture the whole width. Both are remembered, the same for every preset. A wider window
+  now makes the picture wider, not the controls.
+- Fixed: some settings were never saved in the preset. They were lost when ffrec was closed or another preset was loaded:
+  - the place of each camera in the picture-in-picture grid (when the old place was also that of another camera, the camera went to
+    a free corner at every start);
+  - the image adjustments (brightness, contrast…) of Camera 1;
+  - the permission to share the screen on Wayland, so that the desktop asked again.
+- Tests: `t_qt_previewsync.py` measures the sync of the preview with simulated devices.
+
 ## v1.65.3
 - New: "Also record each sound in its own track" (Audio tab), for editing. The first track of the file is the mix, as before, and
   after it comes a named track for each recorded sound: every microphone and the system sound.

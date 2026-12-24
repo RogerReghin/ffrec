@@ -683,11 +683,14 @@ class Window(QMainWindow):
         self.nav.set_icons_only(bool(on))
         self.btn_menu.tell()
         if save:
-            try:
-                self._look_file().parent.mkdir(parents=True, exist_ok=True)
-                self._look_file().write_text(json.dumps({**self._look(), "icons_only": bool(on)}), encoding="utf-8")
-            except OSError as e:
-                self.log(f"Could not save the look of the window: {e}")
+            self.keep_look(icons_only=bool(on))
+
+    def keep_look(self, **new):
+        try:
+            self._look_file().parent.mkdir(parents=True, exist_ok=True)
+            self._look_file().write_text(json.dumps({**self._look(), **new}), encoding="utf-8")
+        except OSError as e:
+            self.log(f"Could not save the look of the window: {e}")
 
     # ---- the log
     def secrets(self):
@@ -773,8 +776,9 @@ class Window(QMainWindow):
             ev.ignore()
 
     def save_current(self, quiet=True):
-        """Everything the settings tabs show goes into the current preset, in one write."""
-        changes = {}
+        """Every setting goes into the current preset, in one write. Most of them are what the tabs show; the others
+        (the picture-in-picture places, the permission to share the screen...) are only in cfg."""
+        changes = {k: self.cfg[k] for k in self.core.DEFAULTS if k in self.cfg}
         for pg in self.settings_pages():
             changes.update(pg.changes())
         store = self.core.load_store()

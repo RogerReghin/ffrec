@@ -4,7 +4,10 @@ Last updated 2026-12-24. Update this file when something here changes.
 
 ## Versions
 
-- **v1.65.3**, on `main`: every recorded sound also in its own track, after the mix (`sound_tracks`, `_with_own_tracks`).
+- **v1.65.4**, on `main`: the live preview is on one clock too (`build_preview_command`), and its picture fills the width of the panel without
+  black around it (`fit_picture` in `qt/pages_video.py`), beside a resize bar and a button that hides the camera controls. Settings without a
+  field (picture-in-picture places, image adjustments, screen permission) were never saved: `save_current` now writes them all.
+- v1.65.3, on `main`: every recorded sound also in its own track, after the mix (`sound_tracks`, `_with_own_tracks`).
 - v1.65.2, on `main`: one clock for all the sources of a recording with a screen or several cameras (`one_clock` and `set_clock` in
   `ffrec.py`), and a Delay for the system sound. Only the sounds that the Sound boxes of the cameras in use ask for are recorded (`sounds_in_use`).
   Not built: a Calibrate button that measures the delay of each camera and microphone with a flash and a beep. The real devices
@@ -35,6 +38,9 @@ Last updated 2026-12-24. Update this file when something here changes.
   with a camera that opens in 0.1 or 1.2 s, with ffmpeg 6.1 and 8.1.
 - v1.65.3, with simulated devices that each play a tone: what is in every sound track of real files (mp4, mkv, webm, m4a), in every
   kind of layout.
+- v1.65.4: `t_qt_previewsync.py`, with simulated devices: camera and screen within 60 ms in the preview (250 to 460 ms before, more
+  with a slower camera), the detached windows within 40 ms of each other.
+- On Zorin OS 18, v1.65.4: all 31 tests passed, with the six screen cases.
 - On Zorin OS 18, v1.65.3: all 30 tests passed, with the six screen cases, and a recording with real devices was checked.
 - On Zorin OS 18, v1.65.2: all 29 tests passed, with the six screen cases. Real devices: screen, camera, microphone and system sound in sync.
 - On Zorin OS 18, v1.65.1: all 28 tests passed, with the six screen cases.
@@ -49,6 +55,7 @@ Last updated 2026-12-24. Update this file when something here changes.
 ## To check on the real machine
 
 - A real recording with a real camera and microphone.
+- v1.65.4: the sync of the live preview, joined and with detached windows; that Wayland does not ask again what to share.
 - v1.65.1: a Wayland share of the 4K screen with a video playing: no frames dropped in the log, and a smooth recording;
   the sound of the screen in sync; full screen with unredirection off (GNOME bug, see `README.md`).
 - v1.64.0: a recording of only sound with real microphones, and one with the system sound.
