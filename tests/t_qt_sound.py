@@ -324,6 +324,34 @@ cmd = w.engine.build_command(str(tmp / "o.mp4"))
 check("4o the sync of the microphone mix uses a microphone, not the system sound", [b for _p, _a, b in w.engine._sync_plan] == [3, 2], str(w.engine._sync_plan))
 w.close()
 
+# a selected microphone is recorded only when a camera in use has it in its Sound box
+def recorded(w):
+    cmd = list(map(str, w.engine.build_command(str(tmp / "o.mp4"))))
+    return [b for a, b in zip(cmd, cmd[1:]) if a == "-i" and b in ("srcB", "srcC", "mon")]
+
+
+two = dict(audio=True, asource="srcC", xmics=mics((True, 100)), xcams=cams(True), template="linked")
+for lay in (core.LAYOUT_BG, core.LAYOUT_PIP, core.LAYOUT_SIDE, core.LAYOUT_SEP):
+    for one, second, want in (("System sound", "Microphone 1", ["srcC", "mon"]), ("None", "Microphone 2", ["srcB"]), ("None", "None", []),
+                              ("Microphone 1", "Microphone 2", ["srcC", "srcB"]), ("None", MICS, ["srcC", "srcB"]),
+                              ("None", MICS_SYS, ["srcC", "mon", "srcB"]), ("None", "Mix of all sources", ["srcC", "srcB"])):
+        w = make(layout=lay, aud1=one, aud2=second, **two)
+        got = recorded(w)
+        check(f"4p {lay}, Sound '{one}' and '{second}': only these are recorded", got == want, f"{got} {want}")
+        w.close()
+w = make(audio=True, asource="srcC", xmics=mics((True, 100)), aud1="Microphone 2")
+check("4q one camera: the same", recorded(w) == ["srcB"], str(recorded(w)))
+w.video.get("cfg_aud1").setCurrentIndex(0)
+check("4r None: no sound", recorded(w) == [] and "-an" in w.engine.build_command("o.mp4") and not w.engine.any_sound())
+w.engine._log_audio_sources()
+check("4s the log says it", "not recorded" in w.log_lines[-2] and "Microphone 1, Microphone 2" in w.log_lines[-2] and "no sound" in w.log_lines[-1], str(w.log_lines[-2:]))
+w.close()
+w = make(layout=core.LAYOUT_SIDE, aud1="None", aud2="Microphone 1", **two)
+ok, kinds = record(w, 1), [t for t, _c in streams(VIDEOS / "linked.mp4")[0]]
+check("4t it is recorded, and the log names the microphone that is not", ok and sorted(kinds) == ["audio", "video"]
+      and any("not recorded" in x and x.endswith("Microphone 2.") for x in w.log_lines), f"{kinds} {w.log_lines[-6:]}")
+w.close()
+
 # ------------------------------------------------------------------ 5. the sync, with any microphone and any number of cameras
 w = make(xmics=mics((True, 100)))
 ap = w.pages["audio"]
@@ -366,39 +394,35 @@ w.close()
 
 w = make(audio=True, xmics=mics((True, 100)), xcams=cams(True), layout=core.LAYOUT_TRACKS, auto_sync=True, template="sync3", container="mkv",
          aud1=core.DEFAULT_MIC, aud2="Mic B")
-e = w.engine
-real_starts = e._maybe_fix_sync
-e._maybe_fix_sync = late
+w.engine._clock_t0 = time.time()                 # the stand-in for the devices starts ffmpeg without the clock
 record(w, 2)
-pump(10, lambda: e.fixing is None and any("Sync fixed" in x for x in w.log_lines))
-before = [a for a in w.spawned[-1] if str(a).startswith("title=")]
-got = streams(VIDEOS / "sync3.mkv")
-check("5h separate tracks: the correction keeps every track", any("Sync fixed" in x for x in w.log_lines)
-      and [t for t, _c in got[0]].count("video") == 2 and len(got[0]) == len(before), f"{got} {before} {w.log_lines[-3:]}")
+check("5h separate tracks: one clock, nothing to correct afterwards", pump(10, lambda: any("one clock" in x for x in w.log_lines))
+      and not any("Sync fixed" in x or "Internal error" in x for x in w.log_lines), str(w.log_lines[-4:]))
+want, got = [a for a in w.spawned[-1] if str(a).startswith("title=")], streams(VIDEOS / "sync3.mkv")
+check("5h and every track is in the file", [t for t, _c in got[0]].count("video") == 2 and len(got[0]) == len(want), f"{got} {want}")
 w.close()
 
-# a shared Wayland screen: its frames carry no time, so its start is the moment GStreamer's clock started
-for name, more in (("one picture", {}), ("a background picture", {"layout": core.LAYOUT_BG, "bg_image": str(picture), "xcams": cams(True)})):
-    w = make(audio=True, aud1="System sound", auto_sync=True, **more)
+# with a screen or several cameras every source is put on one clock while it is recorded
+for name, more, kinds in (("one picture", {}, ["mic", "sys"]),
+                          ("a background picture", {"layout": core.LAYOUT_BG, "bg_image": str(picture), "xcams": cams(True), "vdelay2": 40}, ["cam", "mic", "sys"])):
+    w = make(audio=True, aud1=MICS_SYS, auto_sync=True, mic_delay=300, mon_delay=150, **more)
     e = w.engine
     e._kind_of = lambda i: "camera" if i else "wayland"
     e.src_kind = lambda: "wayland"
     e.last_screen, e._keepalive = (1280, 720), True
     cmd = list(map(str, e.build_command(str(tmp / "o.mkv"))))
-    sources = [cmd[i + 1] for i, a in enumerate(cmd) if a == "-i"]
-    (path, vid, aud), = e._sync_plan
-    check(f"5i {name}: the screen is compared with its own sound, not with the microphone", (vid, sources[vid], sources[aud]) == (0, "pipe:0", core.default_monitor()),
-          f"{e._sync_plan} {sources}")
-    done = []
-    e._fix_worker = lambda job: done.append(round(job["delta"], 3))
-    Path(path).write_bytes(b"x")
-    e._screen_t0, e._starts = 1000.0, {0: 0.0, 1: 1000.6, aud: 1000.85}
+    held = [a for a in cmd if a.startswith(core.CLOCK)]
+    check(f"5i {name}: every source but the screen is on the clock, with its own Delay", held == [f"{core.CLOCK}+{ {'cam': .04, 'mic': .3, 'sys': .15}[k]:.3f}" for k in kinds]
+          and "-copyts" in cmd and "-itsoffset" not in cmd[:cmd.index("pipe:0")], str(cmd[:60]))
+    check(f"5j {name}: the clock is filled in", core.set_clock(held, 1000.0)[-1] == "-999.850000")
+    e._clock_t0, e._starts = 1000.0, {n: 1000.5 for n in e._timed}
     e._maybe_fix_sync()
-    check(f"5j {name}: the correction is the time between them", pump(5, lambda: done == [0.85]), str(done) + str(w.log_lines[-3:]))
-    check(f"5k {name}: the log gives the Delay for a camera inside the picture", any("Camera 2 started 600 ms after the screen" in x for x in w.log_lines) == bool(more),
-          str(w.log_lines[-3:]))
-    e.fixing = None
+    check(f"5k {name}: the log gives the times and the file is not changed", e.fixing is None and "system sound 500 ms" in w.log_lines[-2] and "Microphone 1 300 ms, System sound 150 ms" in w.log_lines[-1]
+          and ("camera 2 500 ms" in w.log_lines[-2]) == bool(more), str(w.log_lines[-2:]))
     w.close()
+w = make(audio=True, auto_sync=True)
+check("5l one camera with its sound is corrected afterwards, as before", not any(core.CLOCK in str(a) for a in w.engine.build_command(str(tmp / "o.mkv"))) and w.engine._sync_plan)
+w.close()
 
 # ------------------------------------------------------------------ 6. preview windows stay open during a recording
 w = make(xcams=cams(True), template="locked")

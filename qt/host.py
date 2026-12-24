@@ -380,6 +380,7 @@ class Host(QObject):
         self.zcheck = self.fixing = self.twopass = self.post_final = self.postjob = None
         self.live_server = None
         self._starts, self._cur_in = {}, None
+        self._timed, self._clock_t0, self._screen_t0 = {}, None, None   # recordings on one clock
         self._noise_seen = self._noise_noted = False
         self.frame_reader = None
         self._photo = None

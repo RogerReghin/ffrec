@@ -6,7 +6,7 @@ qt/host.py joins the two. Started as a program, this file opens the window.
 Requirements (Ubuntu / Zorin), when it is not the AppImage: see README.md.
 """
 
-APP_VERSION = "v1.65.1"
+APP_VERSION = "v1.65.2"
 
 import glob
 import json
@@ -170,8 +170,9 @@ DEFAULTS = {
     "mic_gain": 100,    # percent
     "mon_gain": 100,    # percent
     "mic_delay": 0,     # ms: delay of microphone 1
+    "mon_delay": 0,     # ms: delay of the system sound
     "audio_delay": 0,   # ms: positive delays the audio, negative delays the video
-    "auto_sync": False, # measure the audio/video offset and fix it after recording
+    "auto_sync": False, # put all sources on one clock (one camera: fix the sound after recording)
     "layout": "Side by side",  # how several cameras share the picture (or separate files)
     "box_s1": "Solid", "box_s2": "Solid", "box_s3": "Solid", "box_s4": "Solid",
     "box_c1": "#ffffff", "box_c2": "#ffffff", "box_c3": "#ffffff", "box_c4": "#ffffff",
@@ -1150,6 +1151,50 @@ def rewrite_inputs(cmd):
     return out
 
 
+CLOCK = "@clock"   # in a command: the moment that is second 0 of the recording, known when it starts
+
+
+def one_clock(cmd):
+    """Put the inputs of a recording on one clock. Cameras, microphones and X11 screens give every frame the
+    time of day; without this, ffmpeg starts each of them at 0, although they open one after the other.
+    Returns (command, {number of the input: its source}); see set_clock."""
+    out, seg, timed, n = [], [], {}, 0
+    head = cmd.index("-hide_banner") + 1
+    i = head
+    while i < len(cmd):
+        if cmd[i] != "-i":
+            if cmd[i] in ("-filter_complex", "-map", "-af", "-vf"):   # the inputs end here
+                break
+            seg.append(cmd[i])
+            i += 1
+            continue
+        src = str(cmd[i + 1])
+        fmt = seg[seg.index("-f") + 1] if "-f" in seg else ""
+        real = fmt in ("v4l2", "pulse", "x11grab") or "-use_wallclock_as_timestamps" in seg
+        if not real and ("://" in src or "-stream_loop" in seg or fmt in SOURCE_DEVICES):
+            seg += ["-use_wallclock_as_timestamps", "1"]              # it has a time of its own: use the arrival
+            real = True
+        if real:
+            held = 0.0
+            if "-itsoffset" in seg:
+                k = seg.index("-itsoffset")
+                held = float(seg[k + 1])
+                del seg[k:k + 2]
+            seg += ["-itsoffset", f"{CLOCK}{held:+.3f}"]
+            if fmt == "v4l2" and "-ts" not in seg:
+                seg += ["-ts", "mono2abs"]
+            timed[n] = src
+        out += seg + ["-i", src]
+        seg, n = [], n + 1
+        i += 2
+    return cmd[:head] + ["-copyts"] + out + seg + cmd[i:], timed
+
+
+def set_clock(cmd, t0):
+    """The command of one_clock with t0 (the time of day) as second 0."""
+    return [f"{float(a[len(CLOCK):]) - t0:.6f}" if str(a).startswith(CLOCK) else a for a in cmd]
+
+
 def natural_key(text):
     """Alphabetical order that ignores case and puts 'Cam 2' before 'Cam 10'."""
     return [int(t) if t.isdigit() else t.casefold() for t in re.split(r"(\d+)", str(text))]
@@ -1732,7 +1777,21 @@ class Recorder:
 
     def any_sound(self):
         """Is at least one microphone, or the system sound, recorded?"""
-        return bool(self.v["audio"].get() or self.v["monitor"].get() or any(r["on"].get() for r in self.xmic))
+        return bool(self.sounds_in_use())
+
+    def sounds_ticked(self):
+        """Keys of the sounds selected on the Audio tab: 'mic', 'sys', 'x0'..."""
+        return (["mic"] if self.v["audio"].get() else []) + (["sys"] if self.v["monitor"].get() else []) + [
+            f"x{i}" for i, r in enumerate(self.xmic) if r["on"].get()]
+
+    def sounds_in_use(self):
+        """The selected sounds that are recorded: those that the Sound box of a camera in use asks for. All of them
+        when only sound is recorded, because there is no Sound box then."""
+        keys, ids = self.sounds_ticked(), self._ctl_ids()
+        if not ids:
+            return keys
+        want = {AUDIO_KEYMAP.get(self.v[AUD_KEYS[min(i, 3)]].get()) for i in ids}
+        return [k for k in keys if k in want or "mix" in want or ("mics" in want and k != "sys")]
 
     def src_kind(self):
         """'camera', 'x11' (ffmpeg x11grab) or 'wayland' (PipeWire portal) for the main source."""
@@ -1912,10 +1971,10 @@ class Recorder:
         return out
 
     def extra_mics(self):
-        """[(pulse source, gain 0..2)] of the enabled additional microphones."""
-        out = []
-        for row in self.xmic:
-            if not row["on"].get():
+        """[(pulse source, gain 0..2)] of the additional microphones that are recorded."""
+        out, used = [], self.sounds_in_use()
+        for i, row in enumerate(self.xmic):
+            if f"x{i}" not in used:
                 continue
             try:
                 gain = max(0, min(200, int(row["gain"].get()))) / 100
@@ -1927,7 +1986,8 @@ class Recorder:
 
     def audio_plan(self, v, ids, n, separate, tracks, test, any_audio, akeys):
         """Which sound goes where: a list of source keys ('mix', 'mics', 'mic', 'sys', 'x0'..) for every
-        output file ([[...]] for one file). A joined picture always gets the mix; with separate files
+        output file ([[...]] for one file). A joined picture gets the mix of the sounds that its cameras
+        ask for (akeys has only those, see sounds_in_use); with separate files
         every file gets what its camera's Audio choice says, and with video tracks every camera
         whose choice is not None adds a sound track."""
         self._plan_cams = []
@@ -1965,17 +2025,17 @@ class Recorder:
         return f"Camera {cam + 1} sound ({what.get(key, key)})"
 
     @staticmethod
-    def _mic_delay_s(v):
+    def _mic_delay_s(v, key="mic_delay"):
         try:
-            return max(0, min(5000, int(v["mic_delay"]))) / 1000.0
+            return max(0, min(5000, int(v[key]))) / 1000.0
         except (TypeError, ValueError):
             return 0.0
 
     def extra_mic_delays(self):
-        """Seconds each enabled additional microphone is held back (same order as extra_mics)."""
-        out = []
-        for row in self.xmic:
-            if not row["on"].get():
+        """Seconds each of these microphones is held back (same order as extra_mics)."""
+        out, used = [], self.sounds_in_use()
+        for i, row in enumerate(self.xmic):
+            if f"x{i}" not in used:
                 continue
             try:
                 out.append(max(0, min(5000, int(row["delay"].get()))) / 1000.0)
@@ -2199,9 +2259,10 @@ class Recorder:
         cams = {1: self.v["device"].get() if self.v["cam1_on"].get() else ""}
         for k, row in enumerate(self.xcam):
             cams[k + 2] = row["dev"].get() if row["on"].get() else ""
-        mics = {1: self.v["asource"].get() if self.v["audio"].get() else ""}
+        used = self.sounds_in_use()
+        mics = {1: self.v["asource"].get() if "mic" in used else ""}
         for k, row in enumerate(self.xmic):
-            mics[k + 2] = row["src"].get() if row["on"].get() else ""
+            mics[k + 2] = row["src"].get() if f"x{k}" in used else ""
         for n in range(1, 5):
             t[f"cam{n}"] = clean_part(cams.get(n, ""))
             t[f"mic{n}"] = clean_part(mics.get(n, ""))
@@ -2987,7 +3048,12 @@ class Recorder:
     def _spawn(self, cmd, **kw):
         """Start ffmpeg. For a Wayland screen, also start the GStreamer process that feeds it."""
         feed, self.feed = self.feed, None
+        clocked = any(str(a).startswith(CLOCK) for a in cmd)
         if not feed:
+            self._screen_t0 = None
+            if clocked:
+                self._clock_t0 = time.time()
+                cmd = set_clock(cmd, self._clock_t0)
             return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, **kw)
         self._screen_t0 = None
         if self._feed_size:  # the size the command was built for (see _video_input)
@@ -3003,6 +3069,14 @@ class Recorder:
         finally:
             os.close(feed["out"])
         self._feeder = g
+        threading.Thread(target=self._feeder_clock, args=(g,), daemon=True).start()
+        if clocked:                    # second 0 is the first frame of the screen
+            self._clock_t0 = time.time()
+            if self._keepalive:
+                while self._screen_t0 is None and g.poll() is None and time.time() - self._clock_t0 < 5:
+                    time.sleep(0.005)
+                self._clock_t0 = self._screen_t0 or time.time()
+            cmd = set_clock(cmd, self._clock_t0)
         try:
             p = subprocess.Popen(cmd, stdin=frames, **kw)
         except OSError:
@@ -3011,7 +3085,6 @@ class Recorder:
             raise
         finally:
             os.close(frames)
-        threading.Thread(target=self._feeder_clock, args=(g,), daemon=True).start()
         try:
             os.close(feed["fd"])  # the feeder has its own copy
         except OSError:
@@ -3192,8 +3265,8 @@ class Recorder:
                     want = int(self.main_mode()[1])
                 except ValueError:
                     want = 30
-                info = {"res": self._res_label(), "fps": want, "mic": bool(self.v["audio"].get() or self.extra_mics()),
-                        "mon": bool(self.v["monitor"].get())}
+                used = self.sounds_in_use()
+                info = {"res": self._res_label(), "fps": want, "mic": any(k != "sys" for k in used), "mon": "sys" in used}
                 info["audio"] = info["mic"] or info["mon"]
             pw, ph = self._preview_dims()
         finally:
@@ -3324,6 +3397,8 @@ class Recorder:
             v["layout"] = LAYOUT_SIDE
             v["stream_on"] = v["hls_on"] = v["dash_on"] = v["whip_on"] = v["vcam_on"] = False
         v["res"], v["fps"] = self.main_mode()
+        used = self.sounds_in_use()              # a selected sound that no camera asks for is not recorded
+        v["audio"], v["monitor"] = "mic" in used, "sys" in used
         # what really encodes, and settings that have to fit together (webm, hardware limits)
         v["vcam_dev"] = self._vcam_node() if hasattr(self, "vcam_map") else v["vcam_dev"]
         v["hw_raw"] = bool(v["hw"])
@@ -3583,12 +3658,10 @@ class Recorder:
         if v["audio"]:
             adel.append(self._mic_delay_s(v))
         if v["monitor"]:
-            adel.append(0.0)
+            adel.append(self._mic_delay_s(v, "mon_delay"))
         asrc += self.extra_mics()
         adel += self.extra_mic_delays()
-        akeys = (["mic"] if v["audio"] else []) + (["sys"] if v["monitor"] else []) + [
-            f"x{i}" for i, r in enumerate(self.xmic) if r["on"].get()]  # same order as asrc
-        return asrc, adel, akeys
+        return asrc, adel, self.sounds_in_use()       # (in the same order as asrc)
 
     def _sound_graph(self, v, asrc, akeys, base, plan, test=False):
         """Filter chains from the sound inputs (the first one is input number `base`) to what `plan` asks for (see
@@ -3692,7 +3765,6 @@ class Recorder:
             cmd += ["-vaapi_device", v["vaapi_device"]]
         delay = max(-5000, min(5000, int(v["audio_delay"]))) / 1000.0
         v_off = ["-itsoffset", f"{-delay:.3f}"] if delay < 0 else []
-        a_off = ["-itsoffset", f"{delay:.3f}"] if delay > 0 else []
         asrc, adel, akeys = self._sound_sources(v)
         any_audio = bool(asrc)
         ts_opts = ["-ts", "mono2abs"] if (any_audio and v["auto_sync"]) else []
@@ -3849,8 +3921,6 @@ class Recorder:
             return o + (audio_encoder_args(v) if outs else ["-an"])
 
         def first_input(key):                      # the sound input whose start counts for the sync
-            if key == "mix" and kind == "wayland" and "sys" in akeys:
-                return base + akeys.index("sys")   # with a screen, its own sound has to fit
             if key == "mics":
                 return base + next(j for j, a in enumerate(akeys) if a != "sys")
             return base + (0 if key == "mix" else akeys.index(key))
@@ -3922,7 +3992,12 @@ class Recorder:
         return cmd
 
     def build_command(self, out_path, preview=False, test=False):
-        return rewrite_inputs(self._build_command_raw(out_path, preview, test))
+        cmd = rewrite_inputs(self._build_command_raw(out_path, preview, test))
+        self._timed = {}
+        if (not test and self.v["auto_sync"].get() and self.main_cam() is not None
+                and (self.src_kind() != "camera" or self.extra_cams())):
+            cmd, self._timed = one_clock(cmd)
+        return cmd     # (one camera with its sound is corrected afterwards: see _maybe_fix_sync)
 
     def _build_command_raw(self, out_path, preview=False, test=False):
         """Recording command. preview=True adds a second, tiny raw-video output on stdout for the
@@ -3946,7 +4021,6 @@ class Recorder:
         delay = max(-5000, min(5000, int(v["audio_delay"]))) / 1000.0
         v_hold = max(0.0, -delay) + self._vdelay(main)  # the audio delay (negative) + the Delay box
         v_off = ["-itsoffset", f"{v_hold:.3f}"] if v_hold > 0 else []
-        a_off = ["-itsoffset", f"{delay:.3f}"] if delay > 0 else []
         # absolute camera timestamps make the camera's start time comparable with the audio's
         mic, mon = bool(v["audio"]), bool(v["monitor"])  # independent: none, either, or both
         any_audio = mic or mon
@@ -3965,7 +4039,9 @@ class Recorder:
                         (["-itsoffset", f"{tot:.3f}"] if tot > 0 else []) +
                         ["-f", "pulse", "-i", self.mic_source()])
             if mon:  # the system sound: the monitor of the default output
-                cmd += (["-thread_queue_size", "1024"] + a_off +
+                tot = max(0.0, delay) + self._mic_delay_s(v, "mon_delay")
+                cmd += (["-thread_queue_size", "1024"] +
+                        (["-itsoffset", f"{tot:.3f}"] if tot > 0 else []) +
                         ["-f", "pulse", "-i", default_monitor()])
             g_mic = max(0, min(200, int(v["mic_gain"]))) / 100
             g_mon = max(0, min(200, int(v["mon_gain"]))) / 100
@@ -4002,7 +4078,7 @@ class Recorder:
         else:
             cmd.append(out_path)
             if any_audio:
-                self._sync_plan = [(out_path, 0, 2 if mix and kind == "wayland" else 1)]   # the sound of the screen, if any
+                self._sync_plan = [(out_path, 0, 1)]
         if preview:
             pw, ph = self._preview_dims()
             pz = self._view_filter()
@@ -4671,14 +4747,18 @@ class Recorder:
 
     def _log_audio_sources(self):
         """Say which device each microphone really is, and warn when it is muted or at 0%."""
-        if not self.v["audio"].get() and not any(r["on"].get() for r in self.xmic):
-            return
-        labels = []
-        if self.v["audio"].get():
-            labels.append(("Microphone 1", self.v["asource"].get()))
-        for k, r in enumerate(self.xmic):
-            if r["on"].get():
-                labels.append((f"Microphone {k + 2}", r["src"].get()))
+        used, labels, unused = self.sounds_in_use(), [], []
+        rows = [("mic", self.v["asource"])] + [(f"x{k}", r["src"]) for k, r in enumerate(self.xmic)]
+        for n, (key, src) in enumerate(rows, start=1):
+            if key in used:
+                labels.append((f"Microphone {n}", src.get()))
+            elif key in self.sounds_ticked():
+                unused.append(f"Microphone {n}")
+        if unused:
+            self._log("Sound: not recorded, because no camera in use has it in its Sound box (Video tab): "
+                      + ", ".join(unused) + ".")
+            if not used:
+                self._log("⚠ This recording has no sound.")
         for who, label in labels:
             src = self.mic_map.get(label, label)
             info = source_info(src)
@@ -4718,7 +4798,7 @@ class Recorder:
             self.lbl_status.config(text="Idle")
             self.lbl_saved.config(text="Saved: " + shorten(os.path.basename(self.out_path)))
             self._log(f"Finished ({elapsed:.0f}s). Saved to {self.out_path}")
-            if self.v["audio"].get() or any(r["on"].get() for r in self.xmic):
+            if any(k != "sys" for k in self.sounds_in_use()):
                 self._check_silence(self.out_path)
             for extra in self._out_extras:
                 if os.path.exists(extra):
@@ -4796,15 +4876,17 @@ class Recorder:
 
     def _maybe_fix_sync(self):
         """Compare when ffmpeg got the first picture and the first sound. This is logged, and
-        corrected afterwards (without re-encoding) when the auto-correct switch is on."""
+        corrected afterwards (without re-encoding) when the auto-correct switch is on. A recording with
+        a screen or several cameras is already on one clock: only the times are logged."""
+        if self._timed:
+            self._report_clock()
+            return
         if self.rec_sound_only or not (self.any_sound() and self.v["auto_sync"].get()):
             return
         jobs = []
         for path, vid, aud in self._sync_plan:     # one file, or one for every camera that has sound
             who = f" ({os.path.basename(path)})" if len(self._sync_plan) > 1 else ""
             v0, a0 = self._starts.get(vid), self._starts.get(aud)
-            if vid == 0 and self._screen_t0 and self._keepalive:
-                v0 = self._screen_t0       # frames of a Wayland screen carry no time: ffmpeg says 0
             if v0 is None or a0 is None:
                 self._log(f"Sync check{who}: ffmpeg did not report the start time of the inputs.")
                 continue
@@ -4815,12 +4897,6 @@ class Recorder:
             self._log(f"Sync check{who}: the audio started {delta * 1000:+.0f} ms after the video.")
             if abs(delta) >= 0.02 and os.path.exists(path):
                 jobs.append((path, delta))
-        if self._screen_t0 and self._keepalive and self.v["layout"].get() not in SPLIT_LAYOUTS:
-            for k, i in enumerate(self._ctl_ids()):   # inside a joined picture nothing can be moved afterwards
-                late = self._starts.get(k, 0) - self._screen_t0
-                if k and 0.05 <= late <= 5:
-                    self._log(f"Camera {i + 1} started {late * 1000:.0f} ms after the screen: that is the Delay which "
-                              "lines it up with the screen.")
         if not jobs:
             return
         self.fixing = {"done": False, "path": jobs[0][0], "delta": jobs[0][1], "jobs": jobs}
@@ -4828,6 +4904,28 @@ class Recorder:
         self._set_open_enabled(False)
         self.lbl_status.config(text="Fixing audio/video sync…")
         threading.Thread(target=self._fix_worker, args=(self.fixing,), daemon=True).start()
+
+    def _report_clock(self):
+        """Log when each source of a recording on one clock really started."""
+        ids, parts, bad = self._ctl_ids(), [], []
+        monitor = default_monitor()
+        for n, src in self._timed.items():
+            name = (("screen" if self._kind_of(ids[n]) != "camera" else f"camera {ids[n] + 1}") if n < len(ids)
+                    else "system sound" if src == monitor else "microphone")
+            late = self._starts.get(n, 0) - self._clock_t0
+            if abs(late) > 60:
+                bad.append(name)
+            else:
+                parts.append(f"{name} {late * 1000:.0f} ms")
+        self._log("Sync: all sources are on one clock. They started after: " + ", ".join(parts) + ".")
+        v = self._values()
+        held = [(f"Camera {i + 1}", self._vdelay(i)) for i in ids]
+        held += [(n, self._mic_delay_s(v, k)) for n, k, on in (("Microphone 1", "mic_delay", "audio"), ("System sound", "mon_delay", "monitor")) if v[on]]
+        held = [f"{n} {s * 1000:.0f} ms" for n, s in held if s]
+        if held:
+            self._log("Sync: delays set by hand, added to that: " + ", ".join(held) + ". Set them to 0 if they were for the start times.")
+        if bad:
+            self._log("Sync: no start time from ffmpeg for: " + ", ".join(bad) + ".")
 
     def _fix_worker(self, job):
         done = [fix_sync(path, delta) for path, delta in job["jobs"]]

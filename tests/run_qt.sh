@@ -57,6 +57,7 @@ run terminal   60 "$PY $ROOT/t_qt_terminal.py"
 run systems   120 "$PY $ROOT/t_qt_systems.py"
 wait
 JOBS=1                                           # the screen cases one by one: they watch the clock
+run sync      120 "$PY $ROOT/t_qt_sync.py"
 if [ -n "$XV" ]; then
   for c in manual feeder stall reselect x11kill; do run screen_$c 200 "$XV $PY $ROOT/t_qt_screen.py $c"; done
   # the tray case brings its own tray, so it needs a session bus where the desktop's tray is not running

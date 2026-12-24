@@ -65,9 +65,12 @@ v["layout"].set(ffrec.LAYOUT_SEP); a.update()
 # --- tracks: one audio track per camera that has sound, titled
 v["layout"].set(ffrec.LAYOUT_TRACKS); a.update()
 
-# --- joined layouts keep the single mix
+# --- joined layouts have a single mix, of the sounds chosen for the cameras
 v["layout"].set(ffrec.LAYOUT_PIP); a.update()
 for k in ffrec.AUD_KEYS: v[k].set("None")
+c = a.build_command(T_DIR + "/t42/none.mp4")
+check("joined layout, no camera with a sound: no sound", "pulse" not in c and "-an" in c)
+v["aud1"].set("Microphone 1"); v["aud2"].set("Microphone 2"); a.update()
 p = T_DIR + "/t42/pip.mp4"; v["container"].set("mp4"); a.update()
 r, outs = run_real(p)
 au = [s for s in streams(p) if s["codec_type"] == "audio"] if r.returncode == 0 else []

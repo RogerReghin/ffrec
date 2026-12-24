@@ -3,6 +3,20 @@
 Every version is one commit; `git diff vA..vB` (by commit) shows the exact changes.
 Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 
+## v1.65.2
+- New: with a screen or several cameras, every picture and sound is put on one clock while it is recorded, so each of them is in
+  sync, however long a device takes to open. Before, one correction was made for the whole file after the recording, which could not
+  fit every source. It works for the live outputs too. The switch is the same (Audio tab, "Keep all pictures and sounds in sync
+  automatically"). One camera with its sound is still corrected after the recording.
+- **Set the delays to 0 that you had set by hand to line up a camera or a microphone.** They are still added. The log lists them,
+  and the time after which each source started.
+- New: a Delay for the system sound.
+- Fixed: a joined picture (or one camera) recorded every microphone ticked on the Audio tab, whatever the Sound boxes of the
+  cameras said. Now only the sounds chosen for the cameras in use are recorded, in the live outputs too. The other microphones are
+  not opened, and the log names them. If no camera has a sound chosen, the recording has no sound, and the log says so. "Mix of
+  all sources", the choice of Camera 1 in new presets, records every ticked microphone as before.
+- Tests: `t_qt_sync.py` measures the sync in real recordings with simulated devices.
+
 ## v1.65.1
 - Fixed: recordings of a shared Wayland screen were choppy on a big screen. All the frames of the screen were converted on one
   processor core, which cannot keep up with a 4K screen at 60 Hz. Now the frames that are not needed are left out first, and the

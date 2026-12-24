@@ -43,7 +43,7 @@ ROWS = {("video", 0): [["btn_addnet", "btn_rescan"], sum(CAM.values(), []), ["cf
         ("video", 2): [[f"cfg_{k}{n}" for k in ("shape", "round", "box_s", "box_c", "bsize") for n in (1, 2, 3, 4)]],
         ("video", 3): [["cfg_codec", "cfg_preset", "cfg_hwapi", "cfg_rc", "cfg_quality", "cfg_vkbps", "cfg_container"]],
         ("preview", 0): [["btn_preview", "btn_detach"], ["btn_zreset", "btn_zcheck"], ["btn_image", "btn_test"]],
-        ("audio", 0): [["cfg_acodec", "cfg_abitrate", "cfg_audio_delay"], ["cfg_mic_delay", "cfg_mic2_delay"]],
+        ("audio", 0): [["cfg_acodec", "cfg_abitrate", "cfg_audio_delay"], ["cfg_mon_delay", "cfg_mic_delay", "cfg_mic2_delay"]],
         ("effects", 0): [["btn_fx_" + b for b in ("add", "presets", "remove", "up", "down", "reset", "clear")]],
         ("effects", 1): [["btn_atest", "btn_aplay_o", "btn_aplay_e", "btn_astop"]],
         ("output", 0): [["cfg_stream_kbps", "cfg_stream_res"], ["cfg_hls_time", "cfg_serve_port", "cfg_stop_delay"],

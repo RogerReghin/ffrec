@@ -4,7 +4,11 @@ Last updated 2026-12-24. Update this file when something here changes.
 
 ## Versions
 
-- **v1.65.1**: a shared Wayland screen of 4K is read fast enough, and a background picture no longer forces 25 fps,
+- **v1.65.2**: one clock for all the sources of a recording with a screen or several cameras (`one_clock` and `set_clock` in
+  `ffrec.py`), and a Delay for the system sound. Only the sounds that the Sound boxes of the cameras in use ask for are recorded (`sounds_in_use`).
+  Not built: a Calibrate button that measures the delay of each camera and microphone with a flash and a beep. The real devices
+  were in sync without it.
+- v1.65.1: a shared Wayland screen of 4K is read fast enough, and a background picture no longer forces 25 fps,
   and the automatic sync correction works with these screens.
 - v1.65.0, step 1 of `PORTING.md`: the code that belongs to Linux is in `systems/linux.py`; the single-file program is gone.
   Next: step 2, Windows.
@@ -18,13 +22,18 @@ Last updated 2026-12-24. Update this file when something here changes.
 
 ## Tested
 
-- The ffmpeg commands of 72 presets (288 commands) are the same as those of v1.63.0, but for the options of AV1 with VBR and CBR.
+- The ffmpeg commands of 72 presets (288 commands) are the same as those of v1.63.0, but for the options of AV1 with VBR and CBR,
+  and in v1.65.2 the sound of 9 of them, which had a microphone that no camera uses.
 - No check of the old Tk suite went from passing to failing when its recording checks ran on the code after the removal.
 - v1.65.0: the 22 tests that run outside Zorin, and three of the six screen cases. Every function that moved is the same as in
   v1.64.1, and both versions find the same on real cameras, microphones and screens.
 - v1.65.1, with a simulated 4K screen at 60 Hz, a background picture and VAAPI, in real time: v1.65.0 lost 44 frames in 9 s and
   fell behind, v1.65.1 lost none. The picture of the new screen reader is the same, byte for byte.
 - v1.65.1, sync with simulated sources and ffmpeg 6.1: the sound was 245 and 742 ms early, and is 27 ms late after the correction.
+- v1.65.2: `t_qt_sync.py`, with simulated devices: sound within 15 ms and camera within 35 ms of the screen (one frame is 33 ms),
+  with a camera that opens in 0.1 or 1.2 s, with ffmpeg 6.1 and 8.1.
+- On Zorin OS 18, v1.65.2: all 29 tests passed, with the six screen cases. Real devices: screen, camera, microphone and system sound in sync.
+- On Zorin OS 18, v1.65.1: all 28 tests passed, with the six screen cases.
 - On Zorin OS 18, v1.65.1, real devices: recordings are smooth, camera and microphone in sync, full screen works with unredirection
   off. The sound of the screen is still 100 to 200 ms early.
 - On Zorin OS 18, v1.65.0: all 28 tests passed, with the six screen cases.
@@ -36,6 +45,7 @@ Last updated 2026-12-24. Update this file when something here changes.
 ## To check on the real machine
 
 - A real recording with a real camera and microphone.
+- v1.65.2: several microphones ticked and only one of them chosen for a camera: the recording has only that one.
 - v1.65.1: a Wayland share of the 4K screen with a video playing: no frames dropped in the log, and a smooth recording;
   the sound of the screen in sync; full screen with unredirection off (GNOME bug, see `README.md`).
 - v1.64.0: a recording of only sound with real microphones, and one with the system sound.

@@ -738,7 +738,7 @@ class Window(QMainWindow):
 
     # what cannot be changed while ffmpeg runs
     LOCKED = {"video": None,                     # the whole tab
-              "audio": ("mic_gain", "mic_delay", "audio", "monitor", "mon_gain", "audio_delay", "auto_sync",
+              "audio": ("mic_gain", "mic_delay", "audio", "monitor", "mon_gain", "mon_delay", "audio_delay", "auto_sync",
                         "asource", "abitrate", "acodec", "mic2", "mic3", "mic4"),
               "output": ("stream", "hls", "dash", "whip", "vcam", "serve", "one_encode", "two_pass")}
 

@@ -319,7 +319,7 @@
        </item>
        <item>
         <widget class="QLabel" name="lbl_sound_help">
-         <property name="text"><string>Sound per camera: with Separate files each file gets the sound chosen for its camera; with Video tracks (mkv) every camera with a sound adds a titled audio track. A joined picture (or one camera) has one sound track: the microphones ticked in the Audio tab, plus the system sound when a camera chooses it. The two mixes of selected microphones follow the Audio tab: change the microphone there and nothing has to be changed here.</string></property>
+         <property name="text"><string>Sound per camera: with Separate files each file gets the sound chosen for its camera; with Video tracks (mkv) every camera with a sound adds a titled audio track. A joined picture (or one camera) has one sound track: the mix of the sounds chosen for its cameras. A microphone that is ticked in the Audio tab but that no camera uses is not recorded. The two mixes of selected microphones follow the Audio tab: change the microphone there and nothing has to be changed here.</string></property>
          <property name="wordWrap"><bool>true</bool></property>
          <property name="styleSheet"><string notr="true">color: gray;</string></property>
         </widget>

@@ -119,6 +119,7 @@ runs these, several at the same time (needs PySide6 and ffmpeg; with `xvfb-run` 
 | `t_qt_sizes.py` | Controls of one group have the same height and width, with a normal and a bigger font; the flat style, light and dark. |
 | `t_qt_navbar.py` | The bar on the left: every entry shows its tab, icons only or with names, remembered, keyboard, low window. |
 | `t_qt_systems.py` | The modules in `systems/`: what they give to `ffrec.py`, the programs they start, the files of a package. |
+| `t_qt_sync.py` | The sync of screen, camera and sound, measured in real recordings with simulated devices. |
 | `t_qt_terminal.py` | The ffmpeg helpers do not touch the terminal (a background job that does is frozen). |
 | `t_qt_window.py` | What the window does for the recording code: borders chosen by hand, background size, camera windows, errors in the log. |
 | `t_qt_commands.py` | The ffmpeg commands for 72 presets are those of `commands.json`, written by the last version with the Tk window. |
