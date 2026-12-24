@@ -23,8 +23,8 @@ from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QComboBox, QLabel, QMessageBox, QSlider,
                                QWidget)
 
-from qtbase import IMAGE_UI, regional, widget_set
-from windows import ImageDialog, LabelAdapter, PictureWindow
+from qtbase import AREA_UI, IMAGE_UI, regional, widget_set
+from windows import AreaDialog, ImageDialog, LabelAdapter, PictureWindow
 
 # Settings that are not in `Host.v`: they are lists, see `xcam`, `xmic` and `cams`.
 NOT_VARS = ("xmics", "xcams", "camcfg")
@@ -362,6 +362,8 @@ class Host(QObject):
         self._tray_t0 = self._tray_label_t = 0.0
         self._keepalive = False
         self._token_backup = None
+        self._whole = False                      # True while a picture of the whole screen is taken, to select an area on
+        self._whole_done = self.area_win = None
         self.feed = None
         self.last_screen = None
         self._screens_seen = None
@@ -707,7 +709,7 @@ class Host(QObject):
     def preview_state(self):
         """Every setting that changes the picture of the live preview."""
         c = self.core
-        keys = (("cam1_on", "device", "res", "fps", "layout", "pip_grid", "preview_all", "fx_bypass", "vfx") + c.BG_KEYS
+        keys = (("cam1_on", "device", "area", "res", "fps", "layout", "pip_grid", "preview_all", "fx_bypass", "vfx") + c.BG_KEYS
                 + c.BOX_KEYS + c.BOXS_KEYS + c.POS_KEYS + c.SHAPE_KEYS + c.ROUND_KEYS + c.BSIZE_KEYS
                 + c.MX_KEYS + c.MY_KEYS)
         view = ("zoom_mode", "zoom_digital", "pan_x", "pan_y", "flip_h", "flip_v")
@@ -880,6 +882,52 @@ class Host(QObject):
         if restart:
             self._cam_windows_changed()
 
+    # a part of the screen
+    def set_area(self, area):
+        """Capture only area (x, y, w, h), or the whole screen (None). The resolution becomes Auto, the size of the
+        area; the whole screen gets the resolution back that it had before."""
+        if self.proc:
+            self._log("Select area: it cannot change during a recording.")
+            return
+        had = bool(self.v["area"].get())
+        if area is None and not had:
+            return
+        if area is not None and not had:
+            self.v["area_res"].set(self.v["res"].get())
+        self.v["area"].set(",".join(str(int(n)) for n in area) if area else "")
+        self.v["res"].set(self.core.AUTO if area else self.v["area_res"].get() or self.core.AUTO)
+        if not area:
+            self.v["area_res"].set("")
+        self._detect_modes()
+        self.window.refresh_all()
+        self.settings_changed()
+
+    def open_area_dialog(self):
+        if self.area_win is not None:
+            self.area_win.widget.raise_()
+            self.area_win.widget.activateWindow()
+            return
+        self.grab_screen(self._area_picture)
+
+    def _area_picture(self, w, h, rgb):
+        """The picture of the screen arrived: show it in the dialog, or say why there is none."""
+        self.window.refresh_all()
+        if not w:
+            self._set_result("error", "✖ " + rgb)
+            self._log("Select area: " + rgb)
+            if self.area_win is not None:
+                self.area_win.picture_failed(rgb)
+            return
+        img = QImage(rgb, w, h, w * 3, QImage.Format_RGB888).copy()
+        if self.area_win is None:
+            dlg = AreaDialog(self.core, self, self.window.ui_dir / AREA_UI.name, self.window)
+            for msg in dlg.problems:
+                self._log("area_dialog.ui: " + msg)
+            self.area_win = dlg
+            dlg.widget.setParent(self.window, Qt.Dialog)
+            dlg.widget.show()
+        self.area_win.show_picture(img, *self.whole_screen()[:2])
+
     # the image adjustments
     def open_image_dialog(self):
         if self.img_win is not None:
@@ -935,6 +983,8 @@ class Host(QObject):
             self._attach_preview()
         for i in list(self.cam_win):
             self._close_cam_window(i, restart=False)
+        if self.area_win is not None:
+            self.area_win.widget.close()
         self._tray_stop()
         self._stop_live_server()
         return True

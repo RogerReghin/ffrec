@@ -3,6 +3,19 @@
 Every version is one commit; `git diff vA..vB` (by commit) shows the exact changes.
 Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 
+## v1.65.5
+- New: "Select area…" (Preview tab, beside "Choose what to share…") records only a rectangle of the screen or of the shared window.
+  - The rectangle is drawn on a still picture of the screen, or typed (X, Y, Width, Height), with a free or a fixed shape (16:9,
+    9:16, 4:3, 1:1). "New picture in 3 s" gives time to bring another window to the front. "Whole screen" turns the area off.
+  - It works on X11 and Wayland, for a screen used as Camera 1, in the preview, the recording and the live outputs, with every layout.
+  - Selecting an area sets the Resolution to Auto, which is the size of the area. The area is saved in the preset.
+  - It cannot be changed during a recording. An area that no longer fits the screen is moved or made smaller, and the log says so.
+    "Choose what to share…" turns it off.
+- The sync switch on the Audio tab is now called "Keep video and audio sources in sync automatically", and it is on by default.
+  A preset that was saved with it off keeps it off. With several cameras it can also be set when no sound is recorded.
+- The Sound of Camera 1 is "Mix of selected microphones" by default (it was "Mix of all sources"). Saved presets keep their choice.
+- A Wayland window or area is cut out before its colors are converted, which takes less processor time.
+
 ## v1.65.4
 - Fixed: in the live preview the screen and the cameras were out of sync, by the time each camera took to open. They are now on one
   clock, as in a recording, in the joined picture and in the detached windows. The switch is the same ("Keep all pictures and

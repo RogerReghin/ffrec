@@ -52,7 +52,11 @@ core.source_info = lambda src: {"name": src, "mute": False, "volume": 100}
 
 
 def fake_inputs(cmd):
-    """Swap every camera and microphone for a synthetic source, with the options in front of it."""
+    """Swap every camera and microphone for a synthetic source, with the options in front of it. A command on one clock
+    stays on it: the stand-ins begin at 0, so the time of day is added, which real devices give by themselves."""
+    def clock():
+        at = opts[opts.index("-itsoffset") + 1] if "-itsoffset" in opts else ""
+        return ["-itsoffset", f"{core.CLOCK}{float(at[len(core.CLOCK):]) + time.time():+.3f}"] if at.startswith(core.CLOCK) else []
     out, opts = [], []
     skip = {"-thread_queue_size", "-itsoffset", "-input_format", "-video_size", "-framerate", "-ts", "-f"}
     i = cmd.index("-nostdin") + 1 if "-nostdin" in cmd else 1
@@ -63,10 +67,10 @@ def fake_inputs(cmd):
             i += 2
         elif cmd[i] == "-i" and "v4l2" in opts:
             size, rate = opts[opts.index("-video_size") + 1], opts[opts.index("-framerate") + 1]
-            out += ["-re", "-f", "lavfi", "-i", f"testsrc=size={size}:rate={rate}"]
+            out += [*clock(), "-re", "-f", "lavfi", "-i", f"testsrc=size={size}:rate={rate}"]
             opts, i = [], i + 2
         elif cmd[i] == "-i" and "pulse" in opts:
-            out += ["-re", "-f", "lavfi", "-i", f"sine=frequency={300 + 100 * k}:sample_rate=48000"]
+            out += [*clock(), "-re", "-f", "lavfi", "-i", f"sine=frequency={300 + 100 * k}:sample_rate=48000"]
             opts, i, k = [], i + 2, k + 1
         else:
             out += opts + [cmd[i]]
@@ -92,9 +96,12 @@ def pump(seconds, until=None):
     return until() if until else None
 
 
+SYNC = "tracks" in sys.argv[1:]      # (on by default in ffrec; here it is on for the sound tracks and where a test says so)
+
+
 def make(**preset):
     base = {"folder": str(VIDEOS), "hw": False, "stop_delay": 0, "res": "640x480", "fps": "30", "device": "/dev/video0",
-            "template": "rec_{res}", "auto_sync": False, "audio": False}
+            "template": "rec_{res}", "auto_sync": SYNC, "audio": False}
     base.update(preset)
     PRES.write_text(json.dumps({"current": "P", "presets": {"P": base}}))
     w = q.Window(core, q.DEFAULT_UI_DIR, "P", watch=False)
@@ -203,6 +210,9 @@ def own_tracks():
             ("files", "mp4", {"layout": core.LAYOUT_SEP, "aud1": MICS, "aud2": "Microphone 2"}, [("Mix", {300, 400}), MIC1, ("Microphone 2: Mic B", {400})])):
         w = make(**{**both, "template": "own_" + name, **more})
         ok = record(w, 1.5) and pump(15, lambda: (VIDEOS / f"own_{name}.{ext}").exists() and w.engine.postjob is None)
+        length = streams(VIDEOS / f"own_{name}.{ext}")[1]
+        check(f"4u2 {name}: on one clock, and as long as it was recorded", 0.7 < length < 4 and (not w.engine.extra_cams() or
+              any("all sources are on one clock" in x for x in w.log_lines)) and not any("Internal error" in x for x in w.log_lines), f"{length} {w.log_lines[-4:]}")
         got = tones(VIDEOS / f"own_{name}.{ext}")
         if name == "one":
             got = [(None, x) for _n, x in got]           # ffmpeg gives an mp4 track a name of its own
@@ -502,6 +512,13 @@ for name, more, kinds in (("one picture", {}, ["mic", "sys"]),
     check(f"5k {name}: the log gives the times and the file is not changed", e.fixing is None and "system sound 500 ms" in w.log_lines[-2] and "Microphone 1 300 ms, System sound 150 ms" in w.log_lines[-1]
           and ("camera 2 500 ms" in w.log_lines[-2]) == bool(more), str(w.log_lines[-2:]))
     w.close()
+w = make(audio=True, xmics=mics((True, 100)))
+check("5e0 the sound of Camera 1 is the mix of the selected microphones by default", w.cfg["aud1"] == MICS
+      and w.video.get("cfg_aud1").currentText() == MICS and w.engine.sounds_in_use() == ["mic", "x0"])
+w.close()
+w = make(xcams=cams(True))
+check("5e two cameras without sound: the sync switch works, for the pictures", w.audio.get("cfg_auto_sync").isEnabled())
+w.close()
 w = make(audio=True, auto_sync=True)
 check("5l one camera with its sound is corrected afterwards, as before", not any(core.CLOCK in str(a) for a in w.engine.build_command(str(tmp / "o.mkv"))) and w.engine._sync_plan)
 w.close()

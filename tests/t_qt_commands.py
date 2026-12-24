@@ -91,6 +91,8 @@ SCEN = {
     "own_tracks": {"hw": False, "layout": "Side by side", "audio": True, "sound_tracks": True, "duck_on": True, "aud1": core.AUD_MICS_SYS,
                    "xcams": XC({"on": True, "dev": "CamB", "res": "Auto", "fps": "Auto"}), "xmics": XC({"on": True, "src": "Mic B", "gain": 50, "delay": 0}),
                    "stream_on": True, "stream_url": "rtmp://a.example/live", "stream_key": "K"},
+    "area": {"hw": False, "device": "Screen X", "area": "320,180,1280,720", "layout": "Picture-in-picture", "audio": True, "auto_sync": True,
+             "xcams": XC({"on": True, "dev": "CamA", "res": "640x480", "fps": "30"})},
     "sound_effects": {"hw": False, "audio": True, "afx": json.dumps({"mic": [{"f": k, "on": True, "p": {}} for k in list(core.AFX)[:4]],
                                                                    "master": [{"f": list(core.AFX)[-1], "on": True, "p": {}}]})},
     "every_picture_effect": {"hw": False, "vfx": json.dumps({"0": [{"f": k, "on": True, "p": {}} for k in core.VFX if k not in ("lut", "logo", "chroma")]})},
@@ -128,7 +130,7 @@ def plain(arg):
 
 
 def commands(name, preset):
-    base = {"folder": str(tmp), "hw": False}
+    base = {"folder": str(tmp), "hw": False, "auto_sync": False, "aud1": "Mix of all sources"}    # (other defaults since v1.65.5)
     base.update(preset)
     (tmp / "presets.json").write_text(json.dumps({"current": "P", "presets": {"P": base}}))
     w = q.Window(core, q.DEFAULT_UI_DIR, "P", watch=False)

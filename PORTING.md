@@ -20,7 +20,7 @@ Run ffrec on Windows and macOS as well as Linux, from the same code, without cha
   camera test commands all go through it. The `-f v4l2` and `-f pulse` in the commands can be translated there.
 - These commands do not go through it: `grab_zoom_frame()` (in `systems/`), and the sound test (`test_input()` in
   `qt/pages_fx.py`, run by `audio_record()`).
-- `tests/commands.json` has the ffmpeg commands of 72 presets. They must stay identical on Linux.
+- `tests/commands.json` has the ffmpeg commands of 76 presets. They must stay identical on Linux.
 
 ## What each system needs
 

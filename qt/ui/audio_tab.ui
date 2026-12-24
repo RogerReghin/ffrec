@@ -91,7 +91,7 @@
       </item>
       <item row="2" column="0" colspan="4">
        <widget class="QCheckBox" name="cfg_auto_sync">
-        <property name="text"><string>Keep all pictures and sounds in sync automatically</string></property>
+        <property name="text"><string>Keep video and audio sources in sync automatically</string></property>
        </widget>
       </item>
       <item row="3" column="0" colspan="4">

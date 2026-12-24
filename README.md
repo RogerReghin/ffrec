@@ -10,7 +10,7 @@ made on Zorin OS 18 (Ubuntu 24.04, GNOME on Wayland) with a USB webcam, and keep
 ## What it does
 
 - **Sources:** V4L2 cameras (MJPEG, or YUYV/NV12 for cameras such as phone-webcam apps and HDMI
-  capture cards), screens and windows (X11 or Wayland through the PipeWire portal), test pictures,
+  capture cards), screens, windows and a selected area of them (X11 or Wayland through the PipeWire portal), test pictures,
   network cameras and video files, and capture cards that ffmpeg can detect.
 - **Up to four cameras at once**, joined (side by side, stacked, grid, picture-in-picture,
   background image), written as separate files, or as separate video tracks. Per-camera zoom

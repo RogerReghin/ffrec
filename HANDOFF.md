@@ -4,7 +4,10 @@ Last updated 2026-12-24. Update this file when something here changes.
 
 ## Versions
 
-- **v1.65.4**, on `main`: the live preview is on one clock too (`build_preview_command`), and its picture fills the width of the panel without
+- **v1.65.5**: only a rectangle of the screen is recorded (`area` in the preset, `screen_area` and `fit_area` in `ffrec.py`, `AreaDialog` in
+  `qt/windows.py`). It is drawn on a still picture (`grab_screen`), because a Wayland program cannot draw over the desktop.
+  `auto_sync` is on by default, and Camera 1 has the mix of the selected microphones.
+- v1.65.4, on `main`: the live preview is on one clock too (`build_preview_command`), and its picture fills the width of the panel without
   black around it (`fit_picture` in `qt/pages_video.py`), beside a resize bar and a button that hides the camera controls. Settings without a
   field (picture-in-picture places, image adjustments, screen permission) were never saved: `save_current` now writes them all.
 - v1.65.3, on `main`: every recorded sound also in its own track, after the mix (`sound_tracks`, `_with_own_tracks`).
@@ -26,7 +29,7 @@ Last updated 2026-12-24. Update this file when something here changes.
 
 ## Tested
 
-- The ffmpeg commands of 72 presets (288 commands) are the same as those of v1.63.0, but for the options of AV1 with VBR and CBR,
+- The ffmpeg commands of 72 presets (288 commands; 76 presets today) are the same as those of v1.63.0, but for the options of AV1 with VBR and CBR,
   and in v1.65.2 the sound of 9 of them, which had a microphone that no camera uses.
 - No check of the old Tk suite went from passing to failing when its recording checks ran on the code after the removal.
 - v1.65.0: the 22 tests that run outside Zorin, and three of the six screen cases. Every function that moved is the same as in
@@ -40,6 +43,7 @@ Last updated 2026-12-24. Update this file when something here changes.
   kind of layout.
 - v1.65.4: `t_qt_previewsync.py`, with simulated devices: camera and screen within 60 ms in the preview (250 to 460 ms before, more
   with a slower camera), the detached windows within 40 ms of each other.
+- v1.65.5: `t_qt_area.py`, with a simulated Wayland share: the recording and the preview show exactly the selected part. X11 only by its command.
 - On Zorin OS 18, v1.65.4: all 31 tests passed, with the six screen cases.
 - On Zorin OS 18, v1.65.3: all 30 tests passed, with the six screen cases, and a recording with real devices was checked.
 - On Zorin OS 18, v1.65.2: all 29 tests passed, with the six screen cases. Real devices: screen, camera, microphone and system sound in sync.
@@ -55,6 +59,7 @@ Last updated 2026-12-24. Update this file when something here changes.
 ## To check on the real machine
 
 - A real recording with a real camera and microphone.
+- v1.65.5: an area of a real Wayland screen and of a shared window: the right part, sharp, also after a restart of ffrec.
 - v1.65.4: the sync of the live preview, joined and with detached windows; that Wayland does not ask again what to share.
 - v1.65.1: a Wayland share of the 4K screen with a video playing: no frames dropped in the log, and a smooth recording;
   the sound of the screen in sync; full screen with unredirection off (GNOME bug, see `README.md`).

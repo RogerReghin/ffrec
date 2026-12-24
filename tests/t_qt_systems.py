@@ -129,7 +129,7 @@ if PySide6:
 feed = {"fd": 5, "node": 1, "out": 2, "w": 640, "h": 360, "crop": (0, 0, 320, 180)}
 c = linux.feeder_cmd(feed, 30)
 check("5a frames that are not needed go before the conversion", c.index("videorate") < c.index("video/x-raw,framerate=30/1")
-      < c.index("videoconvert") < c.index("videocrop") < c.index("videoscale"), " ".join(c))
+      < c.index("videocrop") < c.index("videoconvert") < c.index("videoscale"), " ".join(c))
 n = min(4, os.cpu_count() or 1)
 check("5b converting and scaling use more cores", all(c[c.index(k) + 1] == f"n-threads={n}" for k in ("videoconvert", "videoscale")))
 

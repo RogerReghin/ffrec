@@ -724,10 +724,11 @@ def feeder_cmd(feed, fps):
     # needed go before the conversion, and the conversion uses more cores.
     threads = f"n-threads={min(4, os.cpu_count() or 1)}"
     q = ["queue", "max-size-buffers=4", "max-size-bytes=0", "max-size-time=0"]
-    cmd += ["!"] + q + ["!", "videorate", "!", f"video/x-raw,framerate={fps}/1", "!", "videoconvert", threads, "!"]
+    cmd += ["!"] + q + ["!", "videorate", "!", f"video/x-raw,framerate={fps}/1", "!"]
     l, t, r, b = feed.get("crop") or (0, 0, 0, 0)
-    if l or t or r or b:  # only the window itself, not the empty frame around it
-        cmd += ["videocrop", f"left={l}", f"top={t}", f"right={r}", f"bottom={b}", "!"]
+    if l or t or r or b:  # only the window itself, not the empty frame around it, or the selected area
+        cmd += ["videocrop", f"left={l}", f"top={t}", f"right={r}", f"bottom={b}", "!"]     # first: the rest is not converted
+    cmd += ["videoconvert", threads, "!"]
     cmd += ["videoscale", threads, "!",
             f"video/x-raw,format=I420,width={feed['w']},height={feed['h']},framerate={fps}/1",
             "!"] + q + ["!", "fdsink", f"fd={feed['out']}"]

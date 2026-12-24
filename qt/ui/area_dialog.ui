@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>AreaDialog</class>
+ <widget class="QDialog" name="AreaDialog">
+  <property name="windowTitle"><string>Select the area to capture</string></property>
+  <property name="geometry"><rect><x>0</x><y>0</y><width>980</width><height>680</height></rect></property>
+  <layout class="QVBoxLayout" name="layout_area" stretch="0,1,0,0">
+   <item>
+    <widget class="QLabel" name="lbl_area_hint">
+     <property name="text"><string>Drag a rectangle on the picture of the screen. Drag inside it to move it, or its edges and corners to resize it.</string></property>
+     <property name="wordWrap"><bool>true</bool></property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QWidget" name="host_area">
+     <property name="minimumSize"><size><width>480</width><height>270</height></size></property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="row_area">
+     <item><widget class="QLabel" name="label_area_shape"><property name="text"><string>Shape</string></property></widget></item>
+     <item><widget class="QComboBox" name="cb_area_shape"/></item>
+     <item><widget class="QLabel" name="label_area_x"><property name="text"><string>X</string></property></widget></item>
+     <item><widget class="QSpinBox" name="spin_area_x"><property name="singleStep"><number>2</number></property></widget></item>
+     <item><widget class="QLabel" name="label_area_y"><property name="text"><string>Y</string></property></widget></item>
+     <item><widget class="QSpinBox" name="spin_area_y"><property name="singleStep"><number>2</number></property></widget></item>
+     <item><widget class="QLabel" name="label_area_w"><property name="text"><string>Width</string></property></widget></item>
+     <item><widget class="QSpinBox" name="spin_area_w"><property name="singleStep"><number>8</number></property></widget></item>
+     <item><widget class="QLabel" name="label_area_h"><property name="text"><string>Height</string></property></widget></item>
+     <item><widget class="QSpinBox" name="spin_area_h"><property name="singleStep"><number>2</number></property></widget></item>
+     <item><spacer name="spacer_area"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property></spacer></item>
+    </layout>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="row_area_btn">
+     <item><widget class="QPushButton" name="btn_area_again"><property name="text"><string>New picture in 3 s</string></property></widget></item>
+     <item><spacer name="spacer_area_btn"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property></spacer></item>
+     <item><widget class="QPushButton" name="btn_area_whole"><property name="text"><string>Whole screen</string></property></widget></item>
+     <item><widget class="QPushButton" name="btn_area_cancel"><property name="text"><string>Cancel</string></property></widget></item>
+     <item><widget class="QPushButton" name="btn_area_use"><property name="text"><string>Use this area</string></property></widget></item>
+    </layout>
+   </item>
+  </layout>
+ </widget>
+</ui>

@@ -18,6 +18,7 @@ import ffrec_qt
 
 qapp = QApplication.instance() or QApplication([])
 ffrec = ffrec_qt.load_core()
+ffrec.DEFAULTS["auto_sync"] = False              # these tests run the commands by themselves, without the clock that ffrec sets
 T_DIR = tempfile.mkdtemp(prefix="ffrec_engine_")
 MODES = {"1920x1080": [30, 15], "1280x720": [30], "640x480": [30]}
 ffrec.list_cameras = lambda: [("CamA", "/dev/video0"), ("CamB", "/dev/video2"), ("CamC", "/dev/video4"), ("CamD", "/dev/video6")]

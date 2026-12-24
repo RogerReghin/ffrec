@@ -132,16 +132,17 @@ check("5h another camera keeps its own zoom in camcfg", n >= 2 and bool(cc) and 
 pv.get("cb_ctl").setCurrentIndex(0)
 check("5i going back shows camera 1's value", pv.get("cfg_zoom_digital").value() == 100)
 called = []
-for name in ("test_camera", "toggle_preview", "toggle_detach", "check_zoom", "open_image_dialog", "reselect_screen"):
+for name in ("test_camera", "toggle_preview", "toggle_detach", "check_zoom", "open_image_dialog", "reselect_screen", "open_area_dialog"):
     setattr(win.engine, name, lambda n=name: called.append(n))
 for btn in ("btn_test", "btn_preview", "btn_detach", "btn_image"):
     pv.get(btn).click()
 pv.on_zcheck()          # (disabled for this camera: it has no hardware zoom)
 pv.on_reselect()        # (hidden: the source is not a Wayland screen)
-check("5j every button of the tab calls the recording code", called == ["test_camera", "toggle_preview", "toggle_detach", "open_image_dialog", "check_zoom", "reselect_screen"], str(called))
-check("5j2 Check zoom is off and Choose is hidden for this camera", not pv.get("btn_zcheck").isEnabled() and pv.get("btn_reselect").isHidden())
+pv.on_area()            # (hidden: the source is not a screen)
+check("5j every button of the tab calls the recording code", called == ["test_camera", "toggle_preview", "toggle_detach", "open_image_dialog", "check_zoom", "reselect_screen", "open_area_dialog"], str(called))
+check("5j2 Check zoom is off and Choose is hidden for this camera", not pv.get("btn_zcheck").isEnabled() and pv.get("btn_reselect").isHidden() and pv.get("btn_area").isHidden())
 win.effects.get("btn_fx_prev").click()
-check("5k the Effects tab's preview button starts the same preview", called[-1] == "toggle_preview" and len(called) == 7, str(called))
+check("5k the Effects tab's preview button starts the same preview", called[-1] == "toggle_preview" and len(called) == 8, str(called))
 
 # ------------------------------------------------ Effects
 win.cfg["vfx"] = "{}"

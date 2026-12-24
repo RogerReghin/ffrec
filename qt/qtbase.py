@@ -28,6 +28,7 @@ PREVIEW_UI = DEFAULT_UI_DIR / "preview_tab.ui"
 EFFECTS_UI = DEFAULT_UI_DIR / "effects_tab.ui"
 CONTROLS_UI = DEFAULT_UI_DIR / "controls_bar.ui"
 IMAGE_UI = DEFAULT_UI_DIR / "image_dialog.ui"
+AREA_UI = DEFAULT_UI_DIR / "area_dialog.ui"
 
 
 def load_core(path=None):

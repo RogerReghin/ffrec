@@ -188,17 +188,14 @@ class VideoPage(EnginePage):
 
     # ---- resolution and fps
     def screen_size(self, path):
-        """(w, h) of a screen source. A Wayland source has no size in its name: it is the size of what was
+        """(w, h) of a screen source, or of the area selected on it. A Wayland source has no size in its name: it is the size of what was
         shared last, or of the screen before anything was shared (ffrec's screen_geom)."""
-        m = re.match(r"screen:x11:(\d+)x(\d+)", str(path))
-        if m:
+        eng, m = self.engine(), re.match(r"screen:x11:(\d+)x(\d+)", str(path))
+        if m and (eng is None or eng.cam_path() != path):
             return int(m.group(1)), int(m.group(2))
-        eng = self.engine()
         if eng is None:
             return 1920, 1080
-        if eng.feed and eng.feed.get("w"):
-            return eng.feed["w"], eng.feed["h"]
-        return tuple(eng.last_screen or eng.screen_pixels())
+        return tuple(eng.screen_geom()[:2])
 
     def is_screen(self, path):
         return str(path).startswith("screen:")
@@ -996,6 +993,9 @@ class PreviewPage(EnginePage):
     def on_reselect(self):
         self.run("reselect_screen", "Choosing what to share")
 
+    def on_area(self):
+        self.run("open_area_dialog", "Selecting an area")
+
     def on_test(self):
         self.run("test_camera", "The camera test")
 
@@ -1068,6 +1068,17 @@ class PreviewPage(EnginePage):
         if wd is not None:
             screen = eng is not None and eng.src_kind() == "wayland" and self.ctl == 0
             wd.setVisible(screen)
+        screen = eng is not None and eng.src_kind() != "camera" and eng.main_cam() == 0 and self.ctl == 0
+        for name in ("btn_area", "lbl_area_note"):
+            wd = self.get(name)
+            if wd is not None:
+                wd.setVisible(screen)
+        if screen:
+            area = eng.screen_area(*eng.whole_screen()[:2])
+            self.say("lbl_area_note", f"Only an area is captured: {eng.area_text(area)}." if area else "")
+            if not area and self.get("lbl_area_note") is not None:
+                self.get("lbl_area_note").hide()
+            self.enable("btn_area", not (eng.proc or eng.test_proc or eng._feed_job))
 
     def enable(self, name, on):
         wd = self.get(name)

@@ -18,7 +18,7 @@ Designer without touching this code. A few naming rules connect the file to ffre
   txt_log         the log (a QPlainTextEdit; Log tab, required).
 
 Tabs: ui/preview_tab.ui, video_tab.ui, audio_tab.ui, effects_tab.ui, output_tab.ui, log_tab.ui and
-presets_tab.ui; the bar at the bottom: ui/controls_bar.ui; the dialog: ui/image_dialog.ui.
+presets_tab.ui; the bar at the bottom: ui/controls_bar.ui; the dialogs: ui/image_dialog.ui and ui/area_dialog.ui.
 Recording, preview, tests and tools are in ../ffrec.py and run through host.py.
 
 The logic is the real ffrec.py (file names, output plan, muxer checks, presets): this file only
@@ -248,7 +248,7 @@ class AudioPage(SettingsPage):
         mic, sound, picture = bool(self.cfg.get("audio")), self.any_sound(), bool(self.camera_ids())
         for name, on in (("cfg_asource", mic), ("cfg_abitrate", sound), ("cfg_sound_tracks", sound), ("cfg_audio_sys", not picture),
                          ("cfg_mic_gain", mic), ("val_mic_gain", mic), ("cfg_mic_delay", mic),
-                         ("cfg_audio_delay", sound and picture), ("cfg_auto_sync", sound and picture)):
+                         ("cfg_audio_delay", sound and picture), ("cfg_auto_sync", picture and (sound or len(self.camera_ids()) > 1))):
             self.enable(name, on)
         for n, row in zip((2, 3, 4), self._xmics()):
             for f in ("src", "gain", "delay"):

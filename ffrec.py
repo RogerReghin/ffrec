@@ -6,7 +6,7 @@ qt/host.py joins the two. Started as a program, this file opens the window.
 Requirements (Ubuntu / Zorin), when it is not the AppImage: see README.md.
 """
 
-APP_VERSION = "v1.65.4"
+APP_VERSION = "v1.65.5"
 
 import glob
 import json
@@ -155,6 +155,8 @@ DEFAULTS = {
     "zoom_digital": 1.0,
     "zoom_hw": -1,
     "tray_hide": True,   # hide the window to the system tray while recording the desktop
+    "area": "",         # only this part of the screen (or shared window): "x,y,w,h" in its pixels
+    "area_res": "",     # the resolution that was chosen before there was an area
     "portal_token": "",  # lets the Wayland screen-sharing permission be remembered
     "image": "{}",      # JSON: image controls the user changed (brightness, ...) -> value
     "autofocus": True,  # camera auto-focus on/off
@@ -173,7 +175,7 @@ DEFAULTS = {
     "mon_delay": 0,     # ms: delay of the system sound
     "audio_delay": 0,   # ms: positive delays the audio, negative delays the video
     "sound_tracks": False,  # after the mix, also a track for each of its sounds
-    "auto_sync": False, # put all sources on one clock (one camera: fix the sound after recording)
+    "auto_sync": True,  # put all sources on one clock (one camera: fix the sound after recording)
     "layout": "Side by side",  # how several cameras share the picture (or separate files)
     "box_s1": "Solid", "box_s2": "Solid", "box_s3": "Solid", "box_s4": "Solid",
     "box_c1": "#ffffff", "box_c2": "#ffffff", "box_c3": "#ffffff", "box_c4": "#ffffff",
@@ -183,7 +185,7 @@ DEFAULTS = {
     "bsize1": "Auto", "bsize2": "Auto", "bsize3": "Auto", "bsize4": "Auto",  # border thickness, px
     "mx1": 0, "mx2": 0, "mx3": 0, "mx4": 0,  # inset moved inside its place, % of its room there
     "my1": 0, "my2": 0, "my3": 0, "my4": 0,
-    "aud1": "Mix of all sources", "aud2": "None", "aud3": "None", "aud4": "None",  # sound per camera
+    "aud1": "Mix of selected microphones", "aud2": "None", "aud3": "None", "aud4": "None",  # sound per camera
     "vdelay1": 0, "vdelay2": 0, "vdelay3": 0, "vdelay4": 0,  # ms a video source is held back
     "box_touched": "",  # boxes (1-4) whose style or colour the user chose by hand
     "pip_grid": "3x3",  # the places grid: 2x2, 3x3, 4x4 or 5x5
@@ -1386,6 +1388,29 @@ def screen_sizes(w, h):
     return list(dict.fromkeys(sizes))
 
 
+AREA_MIN = 128            # pixels: smaller pictures are refused by some hardware encoders
+
+
+def fit_area(rect, W, H, ratio=None):
+    """(x, y, w, h) made to fit a screen of W x H: inside it, not too small, with a width in 8s (Wayland frames need
+    that) and the rest even. `ratio` = w / h, when the shape is fixed."""
+    x, y, w, h = (int(round(float(v))) for v in rect)
+    w, h = max(AREA_MIN, min(W, w)), max(AREA_MIN, min(H, h))
+    if ratio:
+        w = max(w, AREA_MIN * ratio)
+        w = min(w, W, H * ratio)
+        h = w / ratio
+    w = max(8, int(w) // 8 * 8)
+    h = max(2, min(H, int(round(w / ratio)) if ratio else int(h)) // 2 * 2)
+    return max(0, min(W - w, x)) // 2 * 2, max(0, min(H - h, y)) // 2 * 2, w, h
+
+
+def read_area(text):
+    """The setting "area" as four numbers, or None."""
+    m = re.fullmatch(r"(\d+),(\d+),(\d+),(\d+)", str(text or ""))
+    return tuple(int(v) for v in m.groups()) if m else None
+
+
 def _even(x):
     return max(2, int(x) // 2 * 2)
 
@@ -1808,17 +1833,29 @@ class Recorder:
         return "camera"
 
     def screen_geom(self):
-        """(w, h, x, y) of the screen area being captured."""
+        """(w, h, x, y) of the part of the screen being captured."""
+        if self.src_kind() == "wayland" and self.feed and self.feed.get("w"):
+            return (self.feed["w"], self.feed["h"], 0, 0)        # cut out already, see _feed_ready
+        w, h, x, y = self.whole_screen()
+        area = self.screen_area(w, h)
+        return (area[2], area[3], x + area[0], y + area[1]) if area else (w, h, x, y)
+
+    def whole_screen(self):
+        """(w, h, x, y) of the screen, or of the window that is shared (what an area is a part of)."""
         p = self.cam_path()
         if p.startswith("screen:x11:"):
             m = re.match(r"(\d+)x(\d+)\+(-?\d+)\+(-?\d+)", p[len("screen:x11:"):])
             if m:
                 return tuple(int(g) for g in m.groups())
-        if self.feed and self.feed.get("w"):
-            return (self.feed["w"], self.feed["h"], 0, 0)
-        if self.last_screen:
-            return (self.last_screen[0], self.last_screen[1], 0, 0)
-        return (*self.screen_pixels(), 0, 0)
+        return (*(self.last_screen or self.screen_pixels()), 0, 0)
+
+    def screen_area(self, w, h):
+        """The selected area (x, y, w, h) as it fits a screen of w x h; None = the whole screen."""
+        area = read_area(self.v["area"].get())
+        if not area or self._whole:
+            return None
+        area = fit_area(area, w, h)
+        return None if area == (0, 0, w, h) else area
 
     def screen_out(self):
         """Even (w, h) of the recorded picture: the chosen width, with the screen's own shape."""
@@ -3018,6 +3055,66 @@ class Recorder:
         self._stop_preview()
         self._start_preview()
 
+    # ---- a part of the screen
+    @staticmethod
+    def area_text(area):
+        return f"{area[2]}x{area[3]} at {area[0]}, {area[1]}"
+
+    def _log_area(self, area):
+        if area:
+            self._log("Only an area of the screen is captured: " + self.area_text(area) + "."
+                      + ("" if area == read_area(self.v["area"].get()) else " (The selected area does not fit any more: it was moved or made smaller.)"))
+
+    def grab_screen(self, done):
+        """Get one picture of the whole screen (or shared window), the way a recording gets it, to select an area on.
+        done(w, h, rgb) is called when it is there, or done(0, 0, message) when it failed. False: not possible now."""
+        if self.proc or self.test_proc or self._feed_job or self._whole or self.src_kind() == "camera":
+            return False
+        self._whole, self._whole_done, was_on = True, done, bool(self.preview_proc)
+        self._stop_preview()
+
+        def go():
+            self._whole_done = None
+            try:
+                w, h = self.whole_screen()[:2]
+                src = self._video_input(PREVIEW_FPS)
+                pw, ph = self._feed_size if self.src_kind() == "wayland" else (w, h)
+                cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error"] + src + [
+                    "-vf", "select=gte(n\\,4)", "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]
+                p = self._spawn(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)      # (the first pictures can be empty)
+            except OSError as e:
+                self._whole = False
+                done(0, 0, str(e))
+                return
+            finally:
+                self.feed = None
+            got = {}
+
+            def read():
+                got["out"] = p.communicate()
+            t = threading.Thread(target=read, daemon=True)
+            t.start()
+            ends = time.time() + 15
+
+            def wait():
+                if t.is_alive() and time.time() < ends:
+                    self.after(50, wait)
+                    return
+                if p.poll() is None:
+                    p.kill()
+                self._release(p)
+                self._whole = False
+                rgb, err = got.get("out", (b"", b""))
+                if was_on:
+                    self._start_preview()
+                if len(rgb) == pw * ph * 3:
+                    done(pw, ph, rgb)
+                else:
+                    done(0, 0, "No picture of the screen arrived. " + err.decode("utf-8", "replace").strip()[-200:])
+            wait()
+        self._with_feed(go)
+        return True
+
     def _feed_worker(self, job, token):
         try:
             if not shutil.which("gst-launch-1.0"):
@@ -3056,6 +3153,9 @@ class Recorder:
         if job.get("error"):
             if backup:  # cancelled: keep what was shared before
                 self.v["portal_token"].set(backup)
+            self._whole, done, self._whole_done = False, self._whole_done, None
+            if done:                             # the picture to select an area on
+                done(0, 0, job["error"])
             self._log("Screen capture: " + job["error"])
             self._set_result("error", "✖ " + job["error"])
             self.lbl_status.config(text="Idle")
@@ -3063,14 +3163,25 @@ class Recorder:
             return
         feed = job["feed"]
         self.feed = feed
-        self.last_screen = (feed["w"], feed["h"])
+        w, h = self.last_screen = (feed["w"], feed["h"])
+        window = any(feed.get("crop") or ())
+        if backup is not None and self.v["area"].get():
+            self._log("Something else can be shared now: the selected area is off.")
+            self.set_area(None)
+        area = self.screen_area(w, h)
+        if area:                                 # cut it out before the pictures reach ffmpeg
+            x, y, aw, ah = area
+            left, top, right, bottom = feed.get("crop") or (0, 0, 0, 0)
+            feed["crop"] = (left + x, top + y, right + w - x - aw, bottom + h - y - ah)
+            feed["w"], feed["h"] = aw, ah
         self._keepalive = bool(feed.get("keepalive"))
         if feed.get("token"):
             self.v["portal_token"].set(feed["token"])
         self.lbl_status.config(text="Idle")
-        self._log(f"Screen sharing granted: {feed['w']}x{feed['h']}"
-                  + (" (window, cut out of a bigger frame)" if any(feed.get("crop") or ()) else ""))
-        self._detect_modes()  # the real screen size is known now
+        self._log(f"Screen sharing granted: {w}x{h}" + (" (window, cut out of a bigger frame)" if window else ""))
+        self._log_area(area)
+        if not self._whole:
+            self._detect_modes()  # the real screen size is known now
         go()
 
     def _spawn(self, cmd, **kw):
@@ -4541,6 +4652,8 @@ class Recorder:
         self._prepare_camera()
         self._drain_lines()
         self.clear_log()  # every recording starts with a fresh log
+        if self.main_cam() == 0 and self.src_kind() != "camera":
+            self._log_area(self.screen_area(*self.whole_screen()[:2]))
         self._starts, self._cur_in, self._screen_t0 = {}, None, None
         self._enc_hist, self._rec_t0, self._lag_min, self._stop_target = [], time.time(), None, None
         self._noise_seen = self._noise_noted = False
