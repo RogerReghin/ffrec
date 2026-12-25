@@ -6,7 +6,7 @@ qt/host.py joins the two. Started as a program, this file opens the window.
 Requirements (Ubuntu / Zorin), when it is not the AppImage: see README.md.
 """
 
-APP_VERSION = "v1.65.7"
+APP_VERSION = "v1.65.8"
 
 import functools
 import array
@@ -1199,7 +1199,8 @@ def probe_source(url):
     ew, eh = _even(round(w * sar)), _even(h)
     return {"w": ew, "h": eh, "fps": fps if 1 <= fps <= 240 else 30.0, "exact": (ew, eh) == (w, h) and abs(sar - 1) < 0.001,
             "sar": sar, "audio": any(x.get("codec_type") == "audio" for x in kinds), "start": start,
-            "blocks": bool(re.match("hls|dash", str(got.get("format", {}).get("format_name"))))}
+            "blocks": bool(re.match("hls|dash", str(got.get("format", {}).get("format_name")))),
+            "still": bool(re.search("_pipe$|^image2", str(got.get("format", {}).get("format_name"))))}      # a picture
 
 
 def in_blocks(url):
@@ -2004,10 +2005,15 @@ def layout_stack(layout, n, cells, W, H, positions=None, fps=30, grid=3, offsets
     gap %, number of the input that holds the background picture or None) for LAYOUT_BG."""
     ins = "".join(f"[c{i}]" for i in range(n))
     if layout == LAYOUT_BG:
-        arr, mg, gp, idx = bg or (BG_ARRANGEMENTS[1], 4, 1, None)
+        arr, mg, gp, idx, *video = bg or (BG_ARRANGEMENTS[1], 4, 1, None)
         out = []
         if idx is None:
             out.append(f"color=c=black:s={_even(W)}x{_even(H)}:r={fps}[bg]")
+        elif video and video[0]:                # a video: made as large as needed to cover everything, and cut
+            vw, vh = video[0]
+            k = max(_even(W) / vw, _even(H) / vh)
+            out.append(f"[{idx}:v]fps={fps},scale={max(_even(W), _even(math.ceil(vw * k)))}:{max(_even(H), _even(math.ceil(vh * k)))},"
+                       f"crop={_even(W)}:{_even(H)},format=yuv420p,setsar=1[bg]")
         else:  # a still picture: one frame, repeated. ffmpeg calls every picture a video of 25 fps, and the
             # joined video takes the rate of its background: fps= gives it the right one
             out.append(f"[{idx}:v]scale={_even(W)}:{_even(H)}:force_original_aspect_ratio=increase,"
@@ -3819,6 +3825,7 @@ class Recorder:
         """The command with one more output for each video file or network camera that is used with its own sound; see
         _start_players. `multi`: the command holds the sources back by their Delay."""
         self._player_pipes, n, ids, more = [], -1, self._ctl_ids(), []
+        held = max(0, -int(self._values()["audio_delay"])) / 1000.0 if recording else 0      # the pictures are later: see _build_multi
         for k in [k for k, a in enumerate(cmd) if a == "-i"]:
             n += 1
             src = cmd[k + 1]
@@ -3834,7 +3841,8 @@ class Recorder:
                 else:
                     more.append(k)
                 fill = "aresample=async=1" + ("" if is_network(self._path_of(i)[4:]) else ":min_hard_comp=0.005")     # see _sound_graph
-                self._player_pipes.append((r, w, (self._vdelay(i) if multi else 0) + self._sdelay(i) + wait))
+                self._player_pipes.append((r, w, (self._vdelay(i) if multi else 0) + self._sdelay(i) + wait + held))
+                ids = [x for x in ids if x != i]            # (the same file can also be the background)
                 cmd = cmd + ["-map", f"{n}:a:0", "-af", f"{fill},{AHEAD}", "-ac", "2", "-ar", str(SoundPlayer.RATE), "-f", "s16le", f"pipe:{w}"]
         for k in reversed(more):
             cmd = cmd[:k] + ["-thread_type", "slice"] + cmd[k:]
@@ -4272,8 +4280,8 @@ class Recorder:
         return plan
 
     def _bg_params(self, idx=None):
-        """(arrangement, margin %, gap %, input number of the background picture) of the
-        background layout."""
+        """(arrangement, margin %, gap %, input number of the background picture, its size when it is a
+        video) of the background layout."""
         try:
             mg = max(0, min(20, int(self.v["bg_margin"].get())))
         except ValueError:
@@ -4282,7 +4290,7 @@ class Recorder:
             gp = max(0, min(10, int(self.v["bg_gap"].get())))
         except ValueError:
             gp = 1
-        return (self.v["bg_arr"].get(), mg, gp, idx)
+        return (self.v["bg_arr"].get(), mg, gp, idx, self._bg_video() if idx is not None else None)
 
     def _bg_size(self):
         """(w, h) of the recorded picture in the background layout."""
@@ -4304,6 +4312,16 @@ class Recorder:
         """Path of the background picture, or None (black background)."""
         path = os.path.expanduser(str(self.v["bg_image"].get()).strip())
         return path if path and os.path.isfile(path) else None
+
+    def _bg_video(self):
+        """(width, height) of the background when it is a video, not a picture."""
+        path = self._bg_file()
+        info = media_info("url:" + path) if path else None
+        return (info["w"], info["h"]) if info and not info.get("still") else None
+
+    def _bg_input(self):
+        """ffmpeg input of the background; a video starts again at its end."""
+        return (["-thread_queue_size", "1024", "-stream_loop", "-1", "-re"] if self._bg_video() else []) + ["-i", self._bg_file()]
 
     def _compose_graph(self, pres, cells, layout, W, H, fps, ids, positions, all_fps=False,
                        srcs=None, ref_w=None, bg_idx=None):
@@ -4435,8 +4453,11 @@ class Recorder:
             if is_own(akeys[j]) and not is_network(self._path_of(int(akeys[j][1:]))[4:]):
                 # a file has a few ms without sound where it starts again: fill them each time, not when they add up to 0.1 s
                 chain = ["aresample=async=1:first_pts=0:min_hard_comp=0.005"]
-            if is_own(akeys[j]) and self._sdelay(int(akeys[j][1:])):
-                chain.insert(-1, f"asetpts=PTS+({self._sdelay(int(akeys[j][1:])):.3f})/TB")
+            if is_own(akeys[j]):
+                # its own delay and the one of all sounds. (Below 0 the pictures are held back, and this sound comes with one.)
+                moved = self._sdelay(int(akeys[j][1:])) + max(-5000, min(5000, int(v["audio_delay"]))) / 1000.0
+                if abs(moved) > 0.0005:
+                    chain.insert(-1, f"asetpts=PTS+({moved:.3f})/TB")
             if mic_fx and is_mic(akeys[j]):
                 chain.append(mic_fx)
             if own:                           # its own track is taken before the ducking
@@ -4572,7 +4593,7 @@ class Recorder:
         bg_idx = None
         if bgl and not separate and self._bg_file():
             bg_idx = n  # the background picture is the input after the cameras
-            cmd += ["-i", self._bg_file()]
+            cmd += self._bg_input()
         # ---- audio inputs
         base = n + (1 if bg_idx is not None else 0)
         for (src, _g), d in zip(asrc, adel):
@@ -5068,7 +5089,7 @@ class Recorder:
         bg_idx = None
         if layout == LAYOUT_BG and self._bg_file():
             bg_idx = n
-            cmd += ["-i", self._bg_file()]
+            cmd += self._bg_input()
         pres = [self._cam_view(ids[k]) for k in range(n)]
         srcs = [src0] + [tuple(int(x) for x in rec_modes[k][0].split("x")) for k in range(n - 1)]
         fc = self._compose_graph(pres, cells, layout, pw, ph, self.preview_fps(), ids, positions,

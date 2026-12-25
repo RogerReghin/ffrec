@@ -13,7 +13,7 @@ made on Zorin OS 18 (Ubuntu 24.04, GNOME on Wayland) with a USB webcam, and keep
   capture cards), screens, windows and a selected area of them (X11 or Wayland through the PipeWire portal), test pictures,
   network cameras and video files, and capture cards that ffmpeg can detect.
 - **Up to four cameras at once**, joined (side by side, stacked, grid, picture-in-picture,
-  background image), written as separate files, or as separate video tracks. Per-camera zoom
+  background picture or video), written as separate files, or as separate video tracks. Per-camera zoom
   (camera's own or digital), pan/tilt, flip, crop, borders and shapes, and a test button for each.
 - **Sound:** up to four microphones plus the system sound, per-source volume, a mixer per camera,
   each sound in its own track as well, ducking, and sound effects (high/low pass, noise reduction, gate, compressor, limiter, EQ, loudness).

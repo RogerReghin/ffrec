@@ -3,6 +3,12 @@
 Every version is one commit; `git diff vA..vB` (by commit) shows the exact changes.
 Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 
+## v1.65.8
+- The background of the "Background image" layout can also be a video. It starts again at its end, is cut at the edges when its shape is
+  different, like a picture, and is not heard.
+- "Audio delay (ms)" on the Audio tab now also moves the own sound of network cameras and video files, like every other sound. It is added to
+  their "Sound delay (ms)". A preset that has both now has that sound later (or earlier) than before.
+
 ## v1.65.7
 - New on the Preview tab: "Preview FPS". Auto is 10 pictures per second, as before; the others are the rates of the main camera at the
   shape of its resolution (or 5 to 60 for a screen). The preview then opens a camera mode that is fast enough. It is saved in the preset.

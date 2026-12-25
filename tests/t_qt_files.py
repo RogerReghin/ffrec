@@ -21,6 +21,7 @@ except ImportError:
     print("SKIP: PySide6 is not installed")
     sys.exit(0)
 import ffrec_qt as q
+import pages_video
 
 fails = []
 
@@ -273,9 +274,11 @@ def lists_and_preview():
         close(w)
 
 
+MIC = {"audio": True, "aud1": core.AUD_MICS}
+
+
 def recordings():
     # ------------------------------------------------------------------ 4. real recordings
-    MIC = {"audio": True, "aud1": core.AUD_MICS}
     OWN = {"aud2": core.AUD_OWN}
     half = "crop=iw/4:ih/4:iw*5/8:ih*3/8"
     w = make({"layout": core.LAYOUT_SIDE, "template": "joined", **MIC, **OWN}, **second(clip))
@@ -333,6 +336,43 @@ def recordings():
     close(w)
 
 
+def background():
+    """A video behind the cameras: it goes on when it starts again, in the preview and in recordings, and is not heard."""
+    corner = "crop=iw/16:ih/16:0:0"
+    for name, path, cfg in (("one camera", clip, {"xcams": "[]"}), ("two cameras", clip, {"xcams": json.dumps([{"on": True, "dev": "CamB", "res": "Auto", "fps": "Auto"}])}),
+                            ("times that start at 5000 s", ts, {"xcams": json.dumps([{"on": True, "dev": "CamB", "res": "Auto", "fps": "Auto"}])})):
+        w = make({"layout": core.LAYOUT_BG, "bg_image": str(path), "bg_size": "1280x720", "bg_margin": 10, "preview_fps": "30", "template": "bg", **MIC, **cfg})
+        w.show_tab("preview")
+        pv, seen = w.preview, []
+        show = pv.show_frame
+        pv.show_frame = lambda img, show=show, seen=seen: (seen.append((time.time(), img.pixelColor(8, 8).lightness())), show(img))[1]
+        pv.get("btn_preview").click()
+        pump(8, lambda: len(seen) > 2)
+        del seen[:]
+        pump(4.6)
+        gaps = [b[0] - a[0] for a, b in zip(seen, seen[1:])] or [99]
+        back = sum(b[1] < a[1] - 60 for a, b in zip(seen, seen[1:]))
+        check(f"7a preview, {name}: the background moves and starts again", max(gaps) < 0.6 and back in (2, 3) and len({y for _t, y in seen}) > 12, f"gap {max(gaps):.2f} starts {back} {w.log_lines[-3:]}")
+        w.engine._stop_preview()
+        out = record(w, 6)
+        jumps, still = loops(video(out, corner))
+        dur, st = float(info(out)["format"]["duration"]), info(out)["streams"]
+        check(f"7b recording, {name}: also there, without a hang", len(jumps) >= 2 and still <= 0.3 and all(abs(b - a - 2) < 0.2 for a, b in zip(jumps, jumps[1:])), f"{jumps} still {still}")
+        check("7c the camera is in front, all the time", set(video(out, "crop=iw/16:ih/16:iw*5/16:ih/2")[5:]) <= set(range(118, 140)), str(sorted(set(video(out, "crop=iw/16:ih/16:iw*5/16:ih/2")[5:]))[:9]))
+        check("7d complete, at the size that was chosen, only with the microphone", 5.5 < dur and abs(dur - w.took) < 1.2 and (st[0]["width"], st[0]["height"], st[0]["r_frame_rate"]) == (1280, 720, "30/1")
+              and tones(out) == {300}, f"{dur} {w.took:.1f} {tones(out)}")
+        close(w)
+    w = make({"layout": core.LAYOUT_BG, "xcams": "[]"})
+    old, pages_video.QFileDialog = pages_video.QFileDialog, type("D", (), {"getOpenFileName": staticmethod(lambda *a, **k: (str(phone), ""))})
+    w.video.on_bg_browse()
+    pages_video.QFileDialog = old
+    check("7e a video of a phone, chosen in the window: its size as it is seen", w.cfg["bg_image"] == str(phone) and w.engine._bg_video() == (180, 320), str(w.engine._bg_video()))
+    cmd = " ".join(w.engine.build_command(str(tmp / "o.mp4")))
+    W, H = map(int, w.cfg["bg_size"].split("x"))
+    check("7f it covers everything, cut above and below", f"scale={W}:{W * 16 // 9 // 2 * 2}" in cmd.replace(f"{W}:{W * 16 // 9 // 2 * 2 + 2}", f"{W}:{W * 16 // 9 // 2 * 2}") and f"crop={W}:{H}" in cmd, cmd)
+    close(w)
+
+
 def network():
     """A live camera (HLS) that sends 2 seconds at once, every 2 seconds, with a flash and a beep in each."""
     hls, began, wait = tmp / "hls", [], [0]
@@ -387,7 +427,8 @@ def network():
         close(w)
 
     for name, cfg, late in (("alone", one, 0), ("beside a camera", two, 0), ("beside a camera, sound 300 ms later", {**two, "sdelay2": 300}, 0.3), ("beside a camera, sound 200 ms earlier", {**two, "sdelay2": -200}, -0.2),
-                            ("alone, sound 300 ms later", {**one, "sdelay1": 300}, 0.3)):
+                            ("alone, sound 300 ms later", {**one, "sdelay1": 300}, 0.3),
+                            ("beside a camera, all sounds 200 ms later", {**two, "audio_delay": 200}, 0.2), ("alone, all 200 ms earlier and this one 100 later", {**one, "audio_delay": -200, "sdelay1": 100}, -0.1)):
         began.clear()
         w = make({"template": "net", **cfg})
         out = record(w, 7)
@@ -528,6 +569,6 @@ while data := sys.stdin.buffer.read(1920):         # 10 ms
     close(w)
 
 
-(listening if "listen" in sys.argv else network if "net" in sys.argv else recordings if "rec" in sys.argv else lists_and_preview)()
+(listening if "listen" in sys.argv else network if "net" in sys.argv else background if "bg" in sys.argv else recordings if "rec" in sys.argv else lists_and_preview)()
 print("\n" + ("ALL QT FILES PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
 sys.exit(1 if fails else 0)

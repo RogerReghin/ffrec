@@ -484,11 +484,12 @@
          <layout class="QGridLayout" name="grid_bg" columnstretch="0,1,0">
           <item row="0" column="0">
            <widget class="QLabel" name="label_bg_image">
-            <property name="text"><string>Background image</string></property>
+            <property name="text"><string>Picture or video</string></property>
            </widget>
           </item>
           <item row="0" column="1">
            <widget class="QLineEdit" name="cfg_bg_image">
+            <property name="toolTip"><string>Behind the cameras. A video starts again at its end, and is not heard.</string></property>
            </widget>
           </item>
           <item row="0" column="2">

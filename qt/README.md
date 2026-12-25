@@ -121,7 +121,7 @@ runs these, several at the same time (needs PySide6 and ffmpeg; with `xvfb-run` 
 | `t_qt_sound.py tracks` | Every sound in its own track: what is in each track of real files, in every kind of layout. |
 | `t_qt_preview.py` | The running preview follows effects, settings and presets; closing the program closes the detached windows. |
 | `t_qt_sources.py` | Network cameras and video files: add, rename, change, delete, what the presets do; the status, with real servers on this computer that answer with errors; the rate of the preview. |
-| `t_qt_files.py` | Video files and network cameras as a camera: original size and FPS, own sound, the repeat in the preview. With the argument `rec`: real recordings; `net`: a live camera that sends its video in blocks, and the sound delay; `listen`: the sound that is played with the preview and during a recording. |
+| `t_qt_files.py` | Video files and network cameras as a camera: original size and FPS, own sound, the repeat in the preview. With the argument `rec`: real recordings; `net`: a live camera that sends its video in blocks, and the sound delay; `bg`: a video as the background; `listen`: the sound that is played with the preview and during a recording. |
 | `t_qt_sizes.py` | Controls of one group have the same height and width, with a normal and a bigger font; the flat style, light and dark. |
 | `t_qt_navbar.py` | The bar on the left: every entry shows its tab, icons only or with names, remembered, keyboard, low window. |
 | `t_qt_systems.py` | The modules in `systems/`: what they give to `ffrec.py`, the programs they start, the files of a package. |

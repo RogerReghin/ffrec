@@ -79,6 +79,7 @@
         </item>
         <item>
          <widget class="QSpinBox" name="cfg_audio_delay">
+          <property name="toolTip"><string>For all sounds of a recording with a picture, added to the delay of each one. Below 0, the pictures are later.</string></property>
           <property name="minimum"><number>-2000</number></property>
           <property name="maximum"><number>2000</number></property>
           <property name="singleStep"><number>10</number></property>

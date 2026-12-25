@@ -577,7 +577,8 @@ class VideoPage(SourceList, EnginePage):
 
     # ---- buttons of the Layout tab
     def on_bg_browse(self):
-        path, _f = QFileDialog.getOpenFileName(self.widget, "Background image", self.cfg.get("bg_image", ""),
+        path, _f = QFileDialog.getOpenFileName(self.widget, "Background picture or video", self.cfg.get("bg_image", ""),
+                                               "Pictures and videos (*.png *.jpg *.jpeg *.bmp *.webp *.mp4 *.mkv *.mov *.webm *.avi *.m4v *.gif);;"
                                                "Pictures (*.png *.jpg *.jpeg *.bmp *.webp);;All files (*)")
         if path and "bg_image" in self.bound:
             self.bound["bg_image"].setText(path)
@@ -585,11 +586,12 @@ class VideoPage(SourceList, EnginePage):
 
     def fit_to_background(self, path):
         """A new background picture: record in the next larger size of the list."""
-        wh = self.core.image_size(path)
+        info = self.core.media_info("url:" + path)
+        wh = (info["w"], info["h"]) if info and not info.get("still") else self.core.image_size(path)
         if wh and "bg_size" in self.bound:
             size = self.core.pick_bg_size(*wh)
             self.set_value("bg_size", size)
-            self.log(f"Background image {wh[0]}x{wh[1]}: video size set to {size}.")
+            self.log(f"Background {wh[0]}x{wh[1]}: video size set to {size}.")
 
     def on_bg_clear(self):
         if "bg_image" in self.bound:

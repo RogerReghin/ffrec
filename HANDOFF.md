@@ -4,7 +4,8 @@ Last updated 2026-12-25. Update this file when something here changes.
 
 ## Versions
 
-- **v1.65.7**: the rate of the preview (`preview_fps`, `pick_preview_mode`), and the page Other Sources of the Video tab (`qt/sources.py`;
+- **v1.65.8**: a video as the background (`_bg_video` and `_bg_input` in `ffrec.py`), and `audio_delay` for own sounds (`_sound_graph`).
+- v1.65.7, on `main`: the rate of the preview (`preview_fps`, `pick_preview_mode`), and the page Other Sources of the Video tab (`qt/sources.py`;
   `change_source` and `follow_source` in `ffrec.py` keep the presets right when a source is renamed, changed or deleted; `source_status` is
   its Status column).
 - v1.65.6, on `main`: the sound test has three buttons, and the Compare box of the sound effects (`afx_bypass`) is gone.
@@ -74,6 +75,7 @@ Last updated 2026-12-25. Update this file when something here changes.
 
 ## To check on the real machine
 
+- v1.65.8: a real camera, encoded by the graphics card, in front of a background video, also one of 4K.
 - A real recording with a real camera and microphone.
 - v1.65.7: "Listen to network cameras and video files" with real speakers and headphones, also when they are unplugged.
 - v1.65.7: the preview at 30 and 60 FPS with a real camera and a shared screen, also during a recording (it has the FPS of the recording), and a real network camera (size, sound, sync).
