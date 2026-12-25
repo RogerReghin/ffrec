@@ -29,7 +29,7 @@ def check(name, cond, extra=""):
         fails.append(name)
 
 
-W, H, FPS, RATE, SECONDS = 320, 240, 30, 8000, 7
+W, H, FPS, RATE, SECONDS = 320, 240, 30, 8000, 9
 tmp = Path(tempfile.mkdtemp(prefix="ffrec_sync_"))
 
 

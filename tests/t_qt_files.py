@@ -1,0 +1,533 @@
+"""Video files as cameras: they start again at their end (preview and recording), their own sound, and their own size and
+FPS. The files are made up; every other source is a simulated camera that runs in real time. The recordings are real
+(t_qt_files.py rec)."""
+import array
+import http.server
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "qt"))
+try:
+    from PySide6.QtWidgets import QApplication
+except ImportError:
+    print("SKIP: PySide6 is not installed")
+    sys.exit(0)
+import ffrec_qt as q
+
+fails = []
+
+
+def check(name, cond, extra=""):
+    print(("ok   " if cond else "FAIL ") + name + (f"  [{extra}]" if (extra and not cond) else ""))
+    if not cond:
+        fails.append(name)
+
+
+def pump(seconds, until=None):
+    end = time.time() + seconds
+    while time.time() < end:
+        app.processEvents()
+        if until is not None and until():
+            return True
+        time.sleep(0.002)
+    return until() if until else None
+
+
+def ff(*args):
+    subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", *map(str, args)], check=True)
+
+
+app = QApplication.instance() or QApplication([])
+core = q.load_core()
+tmp = Path(tempfile.mkdtemp(prefix="ffrec_qt_files_"))
+PRES = tmp / "presets.json"
+q.use_presets_file(core, PRES)
+core.INPUTS_FILE = str(tmp / "inputs.json")
+core.list_cameras = lambda: [("CamA", "/dev/video0")] + [(x["label"], "url:" + x["url"]) for x in core.load_custom_inputs()]
+core.list_screens = lambda *a, **k: []
+core.detect_modes = lambda d: {"640x360": [30, 15], "320x180": [30]}
+core.list_microphones = lambda: [(core.DEFAULT_MIC, "default")]
+core.detect_caps = lambda dev, screen=False: {"hw_zoom": None, "hw_pan": {"pan_x": None, "pan_y": None}, "hw_flip": {"flip_h": False, "flip_v": False},
+                                              "hw_af": None, "hw_focus": None}
+
+# Every file is 2 s long: its brightness rises, and it has a tone of 880 Hz (a beep of 0.2 s at 0.5 s in "beep").
+GREY = "color=black:s={}:r={}:d=2,format=yuv420p,geq=lum='30+N*{}':cb=128:cr=128"
+clip, ts, mute, beep, phone, flat = (tmp / n for n in ("clip.mp4", "late.ts", "mute.mp4", "beep.mp4", "phone.mp4", "flat.mp4"))
+TONE = ["-f", "lavfi", "-i", "sine=f=880:d=2"]
+V = ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"]
+ff("-f", "lavfi", "-i", GREY.format("320x180", 25, 4), *TONE, *V, "-c:a", "aac", clip)
+ff("-i", clip, "-c", "copy", "-output_ts_offset", 5000, ts)
+ff("-i", clip, "-c", "copy", "-an", mute)
+ff("-f", "lavfi", "-i", "color=black:s=320x180:r=25:d=2,format=yuv420p,geq=lum='if(between(T,0.5,0.7),235,16)':cb=128:cr=128", "-f", "lavfi", "-i",
+   "aevalsrc='if(between(t,0.5,0.7),0.8*sin(2*PI*880*t),0)':d=2:s=48000", *V, "-c:a", "aac", beep)
+ff("-display_rotation", 90, "-i", clip, "-c", "copy", phone)
+ff("-f", "lavfi", "-i", "testsrc2=s=360x288:r=30000/1001:d=2,setsar=16/15", *V, flat)
+core.save_custom_inputs([{"label": "File: " + p.name, "url": str(p)} for p in (clip, ts, mute, beep, phone, flat)])
+
+
+def fake(cmd):
+    """The command with a simulated camera and microphone, which give the time of day like the real ones. (They keep their pace by
+    themselves: with -re and the time of day, ffmpeg reads them as fast as it can, in bursts with silence between.)"""
+    out, seg, start = [], [], cmd.index("-hide_banner") + 1
+    for a in map(str, cmd[start:]):
+        seg.append(a)
+        if len(seg) > 1 and seg[-2] == "-i":
+            fmt = seg[seg.index("-f") + 1] if "-f" in seg else ""
+            if fmt in ("v4l2", "pulse"):
+                size = seg[seg.index("-video_size") + 1] if "-video_size" in seg else ""
+                rate = seg[seg.index("-framerate") + 1] if "-framerate" in seg else ""
+                keep = [x for k in ("-thread_queue_size", "-itsoffset") if k in seg for x in (k, seg[seg.index(k) + 1])]
+                src = f"color=0x808080:s={size}:r={rate},realtime" if fmt == "v4l2" else "sine=f=300,arealtime"
+                seg = [x for x in seg if x in ("-nostdin", "-copyts")] + keep + ["-use_wallclock_as_timestamps", "1", "-f", "lavfi", "-i", src]
+            out += seg
+            seg = []
+    return cmd[:start] + out + seg
+
+
+def make(preset, **cfg):
+    base = {"folder": str(tmp / "rec"), "hw": False, "res": "640x360", "fps": "30", "audio": False, "device": "CamA", "preset": "ultrafast", "template": "r", "stop_delay": 0}
+    PRES.write_text(json.dumps({"current": "P", "presets": {"P": {**base, **preset, **cfg}}}))
+    w = q.Window(core, q.DEFAULT_UI_DIR, "P", watch=False)
+    w.engine.messagebox.silent = True
+    real = w.engine._spawn
+    w.cmds = []
+    w.engine._spawn = lambda cmd, **kw: (w.cmds.append(cmd), real(fake(cmd), **kw))[1]
+    w.show()
+    pump(0.2)
+    return w
+
+
+def second(p, **more):
+    return {"xcams": json.dumps([{"on": True, "dev": "File: " + p.name, "res": "Original", "fps": "Original", **more}])}
+
+
+def close(w):
+    w.engine._stop_preview()
+    w.close()
+    pump(0.05)
+
+
+def record(w, seconds):
+    e = w.engine
+    w.controls.get("btn_start").click()
+    if not pump(10, lambda: e.proc is not None):
+        return None
+    t0 = time.time()
+    pump(seconds)
+    e.stop()
+    pump(20, lambda: e.proc is None and not e.fixing)
+    w.took = time.time() - t0                   # (with the time that ffrec gives the encoder to catch up)
+    return Path(e.out_path)
+
+
+def info(path):
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)], capture_output=True, text=True)
+    return json.loads(r.stdout or "{}")
+
+
+def video(path, crop, track=0):
+    """The brightness of a part of every picture, 25 per second."""
+    return subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-map", f"0:v:{track}", "-vf", f"{crop},fps=25:start_time=0,scale=1:1:flags=area,format=gray",
+                           "-f", "rawvideo", "-"], capture_output=True).stdout
+
+
+def audio(path, track=0):
+    return array.array("h", subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-map", f"0:a:{track}", "-ac", "1", "-ar", "8000",
+                                            "-f", "s16le", "-"], capture_output=True).stdout)
+
+
+def tones(path, track=0):
+    """The frequencies (300: microphone, 880: file) in the middle of a sound track."""
+    import cmath
+    a = audio(path, track)
+    a = a[len(a) // 2:len(a) // 2 + 2000]
+    return {f for f in (300, 880) if a and abs(sum(x * cmath.exp(-2j * cmath.pi * f * i / 8000) for i, x in enumerate(a))) / len(a) > 150}
+
+
+def silence(path, track=0):
+    """The longest silence in a sound track after its first second, in s."""
+    a, longest, now = audio(path, track), 0, 0
+    for i in range(8000, len(a) - 80, 80):
+        now = now + 1 if max(map(abs, a[i:i + 80])) < 200 else 0
+        longest = max(longest, now)
+    return longest / 100 if len(a) > 12000 else 99
+
+
+def loops(ys):
+    """How often the brightness jumps back (the file starts again), and the longest time without a change, in s."""
+    jumps, still, longest = [], 0, 0
+    for i in range(1, len(ys)):
+        if ys[i] < ys[i - 1] - 60:
+            jumps.append(i / 25)
+        still = still + 1 if abs(ys[i] - ys[i - 1]) < 1 else 0
+        longest = max(longest, still)
+    return jumps, longest / 25
+
+
+
+def flash_and_beep(out, crop):
+    """Seconds from each flash of "beep" in a recording to its sound."""
+    ys, a = video(out, crop), audio(out)
+    light = [i / 25 for i in range(1, len(ys)) if ys[i] > 120 >= ys[i - 1]]
+    loud = [max(map(abs, a[i:i + 80]), default=0) > 4000 for i in range(0, len(a), 80)]
+    beeps = [i / 100 for i in range(1, len(loud)) if loud[i] and not any(loud[max(0, i - 30):i])]
+    return [round(min((b - x for b in beeps), key=abs, default=9), 2) for x in light], f"light {light} beeps {beeps}"
+
+
+def lists_and_preview():
+    # ------------------------------------------------------------------ 1. what a source is
+    near = lambda a, b: a and all(abs(a[k] - v) < 0.05 if isinstance(v, float) else a[k] == v for k, v in b.items())
+    si = lambda p: core.media_info("url:" + str(p))
+    check("1a size, FPS and sound are read", near(si(clip), {"w": 320, "h": 180, "fps": 25.0, "audio": True, "exact": True}) and si(mute)["audio"] is False, str(si(clip)))
+    check("1b a phone video that is turned", near(si(phone), {"w": 180, "h": 320}), str(si(phone)))
+    check("1c pixels that are not square, 29.97 FPS", near(si(flat), {"w": 384, "h": 288, "fps": 29.97, "exact": False}), str(si(flat)))
+    check("1d a missing file has no size, and does not stop anything", si(tmp / "no.mp4") is None and core.source_modes("url:/no.mp4"))
+
+    # ------------------------------------------------------------------ 2. the lists
+    w = make({}, xcams="[]")
+    v = w.video
+    texts = lambda n: [v.get(n).itemText(i) for i in range(v.get(n).count())]
+    v.get("cfg_device").setCurrentText("File: clip.mp4")
+    check("2a the original resolution and FPS come first and are chosen", texts("cfg_res")[0] == v.get("cfg_res").currentText() == "320x180 (original)"
+          and texts("cfg_fps")[0] == v.get("cfg_fps").currentText() == "25 (original)" and "25" not in texts("cfg_fps"), f"{texts('cfg_res')} {texts('cfg_fps')}")
+    check("2b the others can be chosen", {"1920x1080", "1280x720", "640x480"} <= set(texts("cfg_res")) and {"60", "30", "15"} <= set(texts("cfg_fps")))
+    check("2c the file name has the real numbers", "{res}" not in w.page.file_name() and w.cfg.__setitem__("template", "{res}_{fps}") is None
+          and w.page.file_name() == w.engine._file_name() == "320x180_25", f"{w.page.file_name()} {w.engine._file_name()}")
+    v.get("cfg_res").setCurrentText("640x480")
+    v.get("cfg_device").setCurrentText("File: flat.mp4")
+    check("2d another file starts with its own", v.get("cfg_res").currentText() == "384x288 (original)" and v.get("cfg_fps").currentText() == "29.97 (original)")
+    v.get("cfg_cam2_on").setChecked(True)
+    v.get("cfg_cam2_dev").setCurrentText("File: phone.mp4")
+    check("2e also as Camera 2", v.get("cfg_cam2_res").currentText() == "180x320 (original)" and v.get("cfg_cam2_fps").currentText() == "25 (original)", str(texts("cfg_cam2_res")))
+    check("2f its own sound is offered", "Sound of the video file" in texts("cfg_aud2") and "Sound of the video file" not in texts("cfg_aud1"), str(texts("cfg_aud1")))
+    now = lambda n: v.get(f"cfg_aud{n}").currentText()
+    check("2f2 and chosen; a file without sound keeps the microphones", now(2) == "Sound of the video file" and now(1) == core.AUD_MICS, f"{now(1)} {now(2)}")
+    v.get("cfg_device").setCurrentText("File: clip.mp4")
+    check("2f3 also for Camera 1", now(1) == "Sound of the video file", now(1))
+    v.get("cfg_device").setCurrentText("CamA")
+    check("2f4 a real camera there has the microphones again", now(1) == core.AUD_MICS, now(1))
+    v.get("cfg_aud2").setCurrentText("None")
+    v.get("cfg_cam2_res").setCurrentText("640x480")
+    check("2f5 another choice stays", now(2) == "None", now(2))
+    v.get("cfg_cam2_on").setChecked(False)
+    v.get("cfg_cam2_on").setChecked(True)
+    check("2f6 used again: with its own sound", now(2) == "Sound of the video file", now(2))
+    check("2g and saved", (w.save_current(), json.loads(PRES.read_text())["presets"]["P"])[1]["aud2"] == core.AUD_OWN)
+    v.get("cfg_cam2_dev").setCurrentText("CamA")         # the same as Camera 1: the program takes another one
+    free = v.get("cfg_cam2_dev").currentText()
+    check("2g2 lists and sound are those of the source that the program took", free != "CamA" and (not free.startswith("File") or "(original)" in v.get("cfg_cam2_res").currentText()),
+          f"{free} {texts('cfg_cam2_res')} {now(2)}")
+    v.get("cfg_device").setCurrentText("File: flat.mp4")
+    v.get("cfg_cam2_dev").setCurrentText("CamA")
+    check("2h a real camera has none, and its own resolutions", w.cfg["aud2"] == "None" and "Sound of the video file" not in texts("cfg_aud2") and texts("cfg_cam2_res")[0] == "Auto"
+          and v.get("cfg_cam2_res").currentText() == "Auto", f"{w.cfg['aud2']} {texts('cfg_cam2_res')}")
+    close(w)
+    w = make({"aud2": core.AUD_OWN}, **second(clip))
+    check("2i loaded again: the same choices", w.video.get("cfg_aud2").currentText() == "Sound of the video file" and w.video.get("cfg_cam2_res").currentText() == "320x180 (original)")
+    close(w)
+
+    # a network camera that needs a second to answer
+    real_probe, core.probe_source = core.probe_source, lambda url: (time.sleep(1), {"w": 800, "h": 600, "fps": 20.0, "exact": True, "sar": 1.0, "audio": True, "start": 0.0})[1]
+    asked = []
+    slow = core.probe_source
+    core.probe_source = lambda url: (asked.append(url), slow(url))[1]
+    core.save_custom_inputs(core.load_custom_inputs() + [{"label": "Network: h", "url": "rtsp://h/s"}])
+    w = make({}, xcams=json.dumps([{"on": False, "dev": "Network: h", "res": "Original", "fps": "Original"}]))
+    v = w.video
+    pump(0.4)
+    check("2j a network camera that is not used is not connected to", asked == [])
+    t0 = time.time()
+    v.get("cfg_cam2_on").setChecked(True)
+    took = time.time() - t0
+    check("2k the window does not wait for it", took < 0.8 and v.get("cfg_cam2_res").currentText() == "Original", str(took))
+    check("2l its resolution appears when it answers", pump(4, lambda: v.get("cfg_cam2_res").currentText() == "800x600 (original)") and v.get("cfg_cam2_fps").currentText() == "20 (original)"
+          and v.get("cfg_aud2").currentText() == "Sound of the network camera" and len(asked) == 1, str(texts("cfg_cam2_res")))
+    close(w)
+    core.probe_source = real_probe
+    core.save_custom_inputs(core.load_custom_inputs()[:-1])
+
+    # ------------------------------------------------------------------ 3. the preview goes on at the end of the file
+    for name, path, cfg in (("beside a camera", clip, {}), ("with times that start at 5000 s", ts, {}), ("two files", clip, {"device": "File: mute.mp4", "res": "Original", "fps": "Original"}),
+                            ("held back by 0.5 s", clip, {"vdelay2": 500})):
+        w = make({"layout": core.LAYOUT_SIDE, "box_s2": "None", "box_s1": "None", **cfg}, **second(path))
+        w.show_tab("preview")
+        pv, seen = w.preview, []
+        show = pv.show_frame
+        pv.show_frame = lambda img, show=show, seen=seen: (seen.append((time.time(), img.pixelColor(img.width() * 3 // 4, img.height() // 2).lightness())), show(img))[1]
+        pv.get("btn_preview").click()
+        pump(8, lambda: len(seen) > 2)
+        del seen[:]
+        pump(5.2)
+        gaps = [b[0] - a[0] for a, b in zip(seen, seen[1:])] or [99]
+        back = sum(b[1] < a[1] - 60 for a, b in zip(seen, seen[1:]))
+        changes = len({y for _t, y in seen})
+        check(f"3 {name}: no hang, and the file starts again", max(gaps) < 0.6 and back in (2, 3) and changes > 12, f"gap {max(gaps):.2f} starts {back} levels {changes} {w.log_lines[-3:]}")
+        close(w)
+
+
+def recordings():
+    # ------------------------------------------------------------------ 4. real recordings
+    MIC = {"audio": True, "aud1": core.AUD_MICS}
+    OWN = {"aud2": core.AUD_OWN}
+    half = "crop=iw/4:ih/4:iw*5/8:ih*3/8"
+    w = make({"layout": core.LAYOUT_SIDE, "template": "joined", **MIC, **OWN}, **second(clip))
+    out = record(w, 7)
+    ys = video(out, half)
+    jumps, still = loops(ys)
+    dur = float(info(out)["format"]["duration"])
+    check("4a joined: the file repeats in the recording, without a hang", len(jumps) >= 3 and still <= 0.3 and all(abs(b - a - 2) < 0.2 for a, b in zip(jumps, jumps[1:])), f"{jumps} still {still}")
+    check("4b it is as long as it took", 7 <= dur + 0.5 and abs(dur - w.took) < 1, f"{dur} {w.took}")
+    check("4c with the microphone and the sound of the file", tones(out) == {300, 880}, str(tones(out)))
+    close(w)
+    w = make({"layout": core.LAYOUT_SEP, "template": "sep", "sound_tracks": True, **MIC, **OWN}, **second(clip))
+    out = record(w, 5)
+    two = out.with_name("sep_cam2.mp4")
+    jumps, still = loops(video(two, "crop=iw/4:ih/4"))
+    check("4d separate files: the file repeats in its own", len(jumps) >= 2 and still <= 0.3, f"{jumps} {still}")
+    check("4e each has its own sound", tones(out) == {300} and tones(two) == {880}, f"{tones(out)} {tones(two)}")
+    close(w)
+    w = make({"layout": core.LAYOUT_TRACKS, "template": "tracks", "container": "mkv", **MIC, **OWN}, **second(clip))
+    out = record(w, 3)
+    st = [s for s in info(out)["streams"] if s["codec_type"] == "audio"]
+    check("4f video tracks: a sound track for each", len(st) == 2 and tones(out, 0) == {300} and tones(out, 1) == {880} and st[1]["tags"].get("title") == "Camera 2 sound (its own)", str([s["tags"] for s in st]))
+    close(w)
+    w = make({"layout": core.LAYOUT_SIDE, "template": "own", "sound_tracks": True, **MIC, **OWN}, **second(clip))
+    out = record(w, 3)
+    check("4g joined, each sound also in its own track", [tones(out, t) for t in range(3)] == [{300, 880}, {300}, {880}], str([tones(out, t) for t in range(3)]))
+    check("4g2 the microphone and the file have no holes", silence(out, 1) < 0.05 and silence(out, 2) < 0.1, f"{silence(out, 1)} {silence(out, 2)}")
+    close(w)
+
+    # picture and sound of a file stay together, also after it started again
+    for name, cfg in (("alone", {"device": "File: beep.mp4", "res": "Original", "fps": "Original", "aud1": core.AUD_OWN, "xcams": "[]"}),
+                      ("joined with a camera", {"layout": core.LAYOUT_SIDE, **OWN, **second(beep)})):
+        w = make({"template": "beep", **cfg})
+        out = record(w, 6)
+        off, seen = flash_and_beep(out, half if "xcams" in cfg and cfg["xcams"] != "[]" else "crop=iw/4:ih/4")
+        check(f"4h {name}: the sound of the file fits its picture at every repeat", len(off) >= 3 and all(abs(x) < 0.09 for x in off), f"{off} {seen}")
+        print("     sound against picture, s:", [round(x, 3) for x in off])
+        close(w)
+
+    # ------------------------------------------------------------------ 5. another size and FPS
+    for name, path, res, fps, want, part in (("original", clip, "Original", "Original", (320, 180, "25/1"), ""), ("bigger", clip, "640x480", "Original", (640, 480, "25/1"), "top"),
+                                             ("FPS", clip, "Original", "50", (320, 180, "50/1"), ""), ("turned", phone, "640x480", "15", (640, 480, "15/1"), "side"),
+                                             ("not square", flat, "Original", "Original", (384, 288, "30000/1001"), "")):
+        w = make({"device": "File: " + path.name, "res": res, "fps": fps, "xcams": "[]", "template": "size"})
+        out = record(w, 1.5)
+        s = next(x for x in info(out)["streams"] if x["codec_type"] == "video")
+        got = (s["width"], s["height"], s["r_frame_rate"])
+        bar = {"": True, "top": max(video(out, "crop=iw:20:0:0")[5:] or b"\xff") < 20, "side": max(video(out, "crop=40:ih:0:0")[5:] or b"\xff") < 20}[part]
+        check(f"5 {name}: the recording has the chosen size and FPS, black beside another shape", got == want and bar, f"{got} {bar} {w.log_lines[-3:]}")
+        close(w)
+    w = make({"layout": core.LAYOUT_SEP, "template": "s2"}, **second(clip, res="1280x720", fps="Original"))
+    out = record(w, 1.5)
+    s = info(out.with_name("s2_cam2.mp4"))["streams"][0]
+    check("5b also for Camera 2", (s["width"], s["height"]) == (1280, 720), str(s.get("width")))
+    close(w)
+
+
+def network():
+    """A live camera (HLS) that sends 2 seconds at once, every 2 seconds, with a flash and a beep in each."""
+    hls, began, wait = tmp / "hls", [], [0]
+    hls.mkdir()
+    ff("-f", "lavfi", "-i", "color=black:s=320x180:r=25:d=60,format=yuv420p,geq=lum='if(between(mod(T,2),0.5,0.7),235,16)':cb=128:cr=128", "-f", "lavfi", "-i",
+       "aevalsrc='if(between(mod(t,2),0.5,0.7),0.8*sin(2*PI*880*t),0)':d=60:s=48000", *V, "-force_key_frames", "expr:gte(t,n_forced*2)", "-c:a", "aac", "-f", "hls", "-hls_time", 2, "-hls_list_size", 0, hls / "all.m3u8")
+    head, *parts = (hls / "all.m3u8").read_text().replace("#EXT-X-ENDLIST", "").split("#EXTINF")
+
+    class Web(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *a, **k):
+            super().__init__(*a, directory=str(hls), **k)
+
+        def do_GET(self):
+            if not self.path.startswith("/live"):
+                return super().do_GET()
+            if not began:
+                time.sleep(wait[0])
+            began[:] = began or [time.time()]
+            data = (head + "".join("#EXTINF" + x for x in parts[:4 + int((time.time() - began[0]) / 2)])).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/vnd.apple.mpegurl")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *a):
+            pass
+
+    web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Web)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{web.server_port}/live.m3u8"
+    core.save_custom_inputs(core.load_custom_inputs() + [{"label": "Live", "url": url}])
+    one = {"device": "Live", "res": "Original", "fps": "Original", "aud1": core.AUD_OWN, "xcams": "[]"}
+    two = {"layout": core.LAYOUT_SIDE, "aud2": core.AUD_OWN, "xcams": json.dumps([{"on": True, "dev": "Live", "res": "Original", "fps": "Original"}])}
+    half = "crop=iw/4:ih/4:iw*5/8:ih*3/8"
+    core.media_info("url:" + url)
+
+    for name, cfg in (("alone", one), ("beside a camera", two)):
+        began.clear()
+        w = make({"preview_fps": "30", "box_s1": "None", "box_s2": "None", **cfg})
+        w.show_tab("preview")
+        pv, seen = w.preview, []
+        show = pv.show_frame
+        pv.show_frame = lambda img, show=show, seen=seen: (seen.append((time.time(), img.pixelColor(img.width() * 3 // 4, img.height() // 2).lightness())), show(img))[1]
+        pv.get("btn_preview").click()
+        pump(12, lambda: len(seen) > 2)
+        pump(8)
+        flash = [b[0] for a, b in zip(seen, seen[1:]) if b[1] > 120 >= a[1]]
+        gaps, every = [b[0] - a[0] for a, b in zip(seen, seen[1:])] or [99], [b - a for a, b in zip(flash, flash[1:])]
+        check(f"8a preview {name}: at its own pace, not in bursts", max(gaps[5:]) < 0.5 and len(every) >= 2 and all(abs(x - 2) < 0.3 for x in every), f"gap {max(gaps):.2f} flashes {[round(x, 2) for x in every]}")
+        print(f"     preview {name}: longest gap {max(gaps[5:]):.2f} s, flashes every {[round(x, 2) for x in every]} s (2 is right)")
+        close(w)
+
+    for name, cfg, late in (("alone", one, 0), ("beside a camera", two, 0), ("beside a camera, sound 300 ms later", {**two, "sdelay2": 300}, 0.3), ("beside a camera, sound 200 ms earlier", {**two, "sdelay2": -200}, -0.2),
+                            ("alone, sound 300 ms later", {**one, "sdelay1": 300}, 0.3)):
+        began.clear()
+        w = make({"template": "net", **cfg})
+        out = record(w, 7)
+        off, seen = flash_and_beep(out, half if "layout" in cfg else "crop=iw/4:ih/4")
+        full = [x for x in off if abs(x - late) < 0.09]
+        check(f"8b recording {name}: the sound is where it should be", len(full) >= 2 and len(off) - len(full) <= (1 if late else 0), f"{off} {seen}")
+        print(f"     recording {name}: sound against picture {off} s")
+        close(w)
+    wait[0] = 2.5                                # a camera that takes long to answer
+    began.clear()
+    w = make({"template": "slow", **two})
+    out = record(w, 7)
+    length = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(out)], capture_output=True, text=True).stdout)
+    check("8f a camera that opens late: the recording is not behind when it ends", length > 6.5, f"{length} of {w.took:.1f}")
+    check("8g and Stop adds nothing", not w.engine._stop_extra and not w.engine._stop_waited and not any("behind" in x for x in w.log_lines), f"{w.took:.1f} {[x for x in w.log_lines if 'behind' in x]}")
+    check("8h only a recording reads ahead", "-readrate_initial_burst" in w.cmds[-1] and "-readrate_initial_burst" not in w.engine.build_preview_command())
+    print(f"     a camera that opens after 2.5 s: {length:.1f} s in the file of {w.took:.1f} s")
+    off, _seen = flash_and_beep(out, half)
+    check("8i with its sound in place", len(off) >= 2 and all(abs(x) < 0.09 for x in off[1:]), str(off))
+    close(w)
+    wait[0] = 0
+    w = make({**one, "xcams": json.dumps([{"on": True, "dev": "CamB", "res": "Auto", "fps": "Auto"}])})
+    v = w.video
+    check("8c the sound delay is only for a source with its own sound", v.get("cfg_sdelay1").isEnabled() and not v.get("cfg_sdelay2").isEnabled())
+    v.get("cfg_aud1").setCurrentText("None")
+    check("8d and off without it", not v.get("cfg_sdelay1").isEnabled())
+    v.get("cfg_sdelay1").setValue(-150)
+    check("8e it is saved", (w.save_current(), json.loads(PRES.read_text())["presets"]["P"]["sdelay1"])[1] == -150)
+    close(w)
+    web.shutdown()
+
+
+def listening():
+    """The sound of files and network cameras is played with the preview and during a recording. The sound card is a program that
+    plays at the speed of a real one, and writes down when each beep is heard."""
+    card = tmp / "card.py"
+    card.write_text("""import array, sys, time
+mode, out = sys.argv[1:3]
+said = open(out, "a", buffering=1)
+print("start", time.time(), file=said)
+if mode == "frozen":
+    time.sleep(60)
+sys.stdin.buffer.raw.read(1)
+t = time.time() + .06                              # it starts to play when it has 60 ms
+rest, loud = sys.stdin.buffer.read(3), False
+while data := sys.stdin.buffer.read(1920):         # 10 ms
+    t = max(t, time.time() - .05)
+    time.sleep(max(0, t - time.time()))
+    t += .01
+    high = max(map(abs, array.array("h", data)))
+    if (high > 800) != loud:
+        loud = high > 800
+        if loud:
+            print("beep", time.time(), high, file=said)
+    if mode == "fails" and loud:
+        sys.exit(1)
+""")
+    started, modes = [], {}
+
+    def fake_stream(device, rate):
+        log = Path(tempfile.mkstemp(dir=tmp)[1])
+        p = subprocess.Popen([sys.executable, str(card), modes.get(device, "ok"), str(log)], stdin=subprocess.PIPE, bufsize=0, pipesize=8192)
+        started.append((device, log, p))
+        return p
+
+    core.audio_stream = fake_stream
+    core.list_speakers = lambda: [("Headphones", "head"), ("HDMI", "hdmi")]
+    beeps = lambda k=-1: [(float(x.split()[1]), int(x.split()[2])) for x in started[k][1].read_text().splitlines() if x.startswith("beep")]
+    # the list of outputs, and what can be set
+    one = {"device": "File: beep.mp4", "res": "Original", "fps": "Original", "aud1": core.AUD_OWN, "xcams": "[]"}
+    two = {"layout": core.LAYOUT_SIDE, "aud2": core.AUD_OWN, "box_s1": "None", "box_s2": "None", **second(beep)}
+    w = make({**one, "listen_dev": "gone"})
+    pv = w.preview
+    names = [pv.get("cfg_listen_dev").itemText(i) for i in range(pv.get("cfg_listen_dev").count())]
+    check("9a the outputs are listed, also a saved one that is not connected", names == ["System default", "HDMI", "Headphones", "Not connected: gone"], str(names))
+    check("9b off by default, and then nothing else can be set", not w.cfg["listen"] and not any(pv.get(n).isEnabled() for n in ("cfg_listen_rec", "cfg_listen_dev", "cfg_listen_vol")))
+    pv.get("cfg_listen_dev").setCurrentText("Headphones")
+    pv.get("btn_preview").click()
+    pump(1.5)
+    check("9c off: nothing is played", started == [] and "s16le" not in w.cmds[-1])
+    pv.get("cfg_listen").setChecked(True)
+    check("9d ticked while the preview runs: it is played, on the chosen device", pump(6, lambda: started and len(beeps()) > 0) and started[0][0] == "head", str(started))
+    pv.get("cfg_listen_vol").setValue(20)
+    n = len(beeps())
+    pump(5, lambda: len(beeps()) >= n + 2)
+    lev = [h for _t, h in beeps()]
+    check("9e the volume changes at once, without a new preview", len(started) == 1 and lev[0] > 15000 and 3000 < lev[-1] < 7000, str(lev))
+    pv.get("cfg_listen_dev").setCurrentText("HDMI")
+    check("9f so does the device", pump(5, lambda: started[-1][0] == "hdmi" and len(beeps()) > 0) and len(w.cmds) == 2, f"{[x[0] for x in started]} {len(w.cmds)}")
+    pv.get("btn_preview").click()
+    check("9g the preview stops: so does the sound", pump(3, lambda: all(p.poll() is not None for _d, _l, p in started)))
+    w.save_current()
+    kept = json.loads(PRES.read_text())["presets"]["P"]
+    check("9h saved in the preset", (kept["listen"], kept["listen_vol"], kept["listen_dev"], kept["listen_rec"]) == (True, 20, "hdmi", False))
+    close(w)
+
+    # what is heard and what is seen
+    for name, cfg, late in (("a file", one, 0), ("a file beside a camera", two, 0), ("its sound 300 ms later", {**two, "sdelay2": 300}, .3), ("held back by 400 ms", {**two, "vdelay2": 400}, 0)):
+        del started[:]
+        w = make({"listen": True, "preview_fps": "30", **cfg})
+        w.show_tab("preview")
+        pv, seen = w.preview, []
+        show = pv.show_frame
+        pv.show_frame = lambda img, show=show, seen=seen: (seen.append((time.time(), img.pixelColor(img.width() * 3 // 4, img.height() // 2).lightness())), show(img))[1]
+        pv.get("btn_preview").click()
+        pump(9, lambda: started and len(beeps()) >= 4)
+        pump(0.5)
+        check(f"9i0 {name}: there is a picture at once", seen and seen[0][0] < beeps()[0][0] + 0.3, f"{seen[:1]} {beeps()[:1]}")
+        flash = [b[0] for a, b in zip(seen, seen[1:]) if b[1] > 120 >= a[1]]
+        off = [round(min((t - x for t, _h in beeps()), key=abs, default=9), 2) for x in flash[1:]]
+        check(f"9i {name}: it is heard when it is seen", len(off) >= 2 and all(-0.15 < x - late < 0.2 for x in off), f"{off}")
+        print(f"     heard after it is seen, {name}: {off} s")
+        close(w)
+
+    # during a recording: only when asked for, and nothing that a sound card does may harm the recording
+    half = "crop=iw/4:ih/4:iw*5/8:ih*3/8"
+    for name, mode, rec in (("off", "ok", False), ("on", "ok", True), ("on, the sound card is frozen", "frozen", True), ("on, the device fails", "fails", True)):
+        del started[:]
+        modes.update(head=mode)
+        w = make({"listen": True, "listen_rec": rec, "listen_dev": "head", "listen_vol": 20, "template": "heard", **two})
+        out = record(w, 6)
+        off, text = flash_and_beep(out, half)
+        dur = float(info(out)["format"]["duration"])
+        loud = max(map(abs, audio(out)))
+        check(f"9j recording, {name}: complete, with its sound at full volume and in sync", abs(dur - w.took) < 1.2 and len(off) >= 3 and all(abs(x) < 0.09 for x in off) and loud > 20000, f"{dur} {w.took:.1f} {loud} {text}")
+        heard = {"off": started == [], "on": started and len(beeps()) >= 2, "on, the sound card is frozen": len(started) >= 1}.get(name, len(started) >= 2 and started[1][0] == "default" and len(beeps(1)) >= 1)
+        check(f"9k recording, {name}: what is played", bool(heard), str([x[0] for x in started]))
+        if mode == "fails":
+            check("9l it is said in the log", any("cannot be played" in x for x in w.log_lines))
+        check(f"9m recording, {name}: nothing is left running", pump(3, lambda: all(p.poll() is not None for _d, _l, p in started)))
+        close(w)
+    w = make({**one, "listen": True, "listen_rec": True, "aud1": core.AUD_OWN, "xcams": json.dumps([{"on": True, "dev": "CamA", "res": "Auto", "fps": "Auto"}]), "aud2": "System sound"})
+    note = w.preview.get("lbl_listen_note")
+    w.show_tab("preview")
+    check("9n it warns when the system sound is recorded too", "twice" in note.text() and note.isVisible())
+    w.preview.get("cfg_listen_dev").setCurrentText("Headphones")
+    check("9o not when it is played somewhere else", note.text() == "" and not note.isVisible())
+    close(w)
+
+
+(listening if "listen" in sys.argv else network if "net" in sys.argv else recordings if "rec" in sys.argv else lists_and_preview)()
+print("\n" + ("ALL QT FILES PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
+sys.exit(1 if fails else 0)

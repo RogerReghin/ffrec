@@ -282,8 +282,9 @@ for size in ((1000, 1000), (1500, 1100), (1004, 760)):
         w.preview.show_text("Preview off")
         settle()
         high = lbl.width() * sh / sw             # a window that is not high enough for that limits it
+        near = max(3, high * 0.01)               # (the size of a preview is rounded to even numbers)
         check(f"6a {size}, screen {sw}x{sh}: without a picture the area has the proportions of the video",
-              abs(lbl.maximumHeight() - high) <= 3 and (abs(lbl.height() - high) <= 3 or (sh > sw and lbl.height() < high)), str(lbl.size()))
+              abs(lbl.maximumHeight() - high) <= near and (abs(lbl.height() - high) <= near or (sh > sw and lbl.height() < high)), str(lbl.size()))
     for pw, ph in ((640, 360), (640, 480), (640, 400)):
         img = QImage(pw, ph, QImage.Format_RGB888)
         w.preview.show_frame(img)
@@ -333,6 +334,16 @@ check("6k a wider window makes the picture wider, not the controls", abs(split.s
 w.preview.show_text("Preview off")
 check("6d a message has its dark background again", "#111111" in lbl.styleSheet() and lbl.text() == "Preview off")
 w.close()
+
+# every tab is there, whatever cameras the preset that is loaded first has (the Preview tab is made before the others)
+two = json.dumps([{"on": True, "dev": "CamB", "res": "Auto", "fps": "Auto"}])
+for name, preset in (("Camera 1", {}), ("only Camera 2", {"cam1_on": False, "xcams": two}), ("both", {"xcams": two}), ("no camera", {"cam1_on": False})):
+    w = make(preset)
+    w.nav.buttons["video"].click()
+    w.nav.buttons["preview"].click()
+    check(f"7 the Preview tab opens with {name}", len(w.pages) == len(w.TABS) and w.preview is not None and w.tabs.currentWidget() is w.preview.widget
+          and not any("Could not load" in x for x in w.log_lines), f"{list(w.pages)} {w.log_lines[-3:]}")
+    w.close()
 
 print("\n" + ("ALL QT PREVIEW PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
 sys.exit(1 if fails else 0)

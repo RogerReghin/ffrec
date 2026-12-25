@@ -65,7 +65,7 @@ def copy_tree(src, dst, ignore=None):
 elfs = []
 
 # ---- programs
-for exe in ("ffmpeg", "ffprobe", "v4l2-ctl", "pactl", "paplay", "xrandr", "gst-launch-1.0", "gst-inspect-1.0"):
+for exe in ("ffmpeg", "ffprobe", "v4l2-ctl", "pactl", "paplay", "pacat", "xrandr", "gst-launch-1.0", "gst-inspect-1.0"):
     p = shutil.which(exe, path="/usr/bin")
     shutil.copy2(p, f"{BIN}/{exe}")
     elfs.append(f"{BIN}/{exe}")

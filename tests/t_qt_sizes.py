@@ -36,12 +36,13 @@ core.list_screens = lambda *a, **k: []
 core.detect_modes = lambda d: {"1920x1080": [30], "640x480": [30]}
 core.list_microphones = lambda: [(core.DEFAULT_MIC, "default"), ("A microphone with a really very long name", "b")]
 KINDS = (QPushButton, QToolButton, QComboBox, QLineEdit, QAbstractSpinBox)
-CAM = {n: [f"cfg_{'cam%d_' % n if n > 1 else ''}{f}" for f in ("res", "fps")] + [f"cfg_vdelay{n}"]
-       for n in (1, 2, 3, 4)}
-ROWS = {("video", 0): [["btn_addnet", "btn_rescan"], sum(CAM.values(), []), ["cfg_device", "cfg_cam2_dev", "cfg_cam3_dev", "cfg_aud1", "cfg_aud2", "cfg_aud3", "cfg_aud4"]],
-        ("video", 1): [["btn_bg_browse", "btn_bg_clear"], ["cfg_bg_size", "cfg_bg_margin", "cfg_bg_gap"]],
-        ("video", 2): [[f"cfg_{k}{n}" for k in ("shape", "round", "box_s", "box_c", "bsize") for n in (1, 2, 3, 4)]],
-        ("video", 3): [["cfg_codec", "cfg_preset", "cfg_hwapi", "cfg_rc", "cfg_quality", "cfg_vkbps", "cfg_container"]],
+CAM = {n: [f"cfg_{'cam%d_' % n if n > 1 else ''}{f}" for f in ("res", "fps")] for n in (1, 2, 3, 4)}
+DELAYS = [f"cfg_{k}{n}" for n in (1, 2, 3, 4) for k in ("vdelay", "sdelay")]      # (number boxes: narrower than the lists)
+ROWS = {("video", 0): [["btn_manage_src", "btn_rescan"], sum(CAM.values(), []), DELAYS, ["cfg_device", "cfg_cam2_dev", "cfg_cam3_dev", "cfg_aud1", "cfg_aud2", "cfg_aud3", "cfg_aud4"]],
+        ("video", 1): [["btn_addnet", "btn_addfile"], ["btn_src_rename", "btn_src_edit", "btn_src_test", "btn_src_delete"]],
+        ("video", 2): [["btn_bg_browse", "btn_bg_clear"], ["cfg_bg_size", "cfg_bg_margin", "cfg_bg_gap"]],
+        ("video", 3): [[f"cfg_{k}{n}" for k in ("shape", "round", "box_s", "box_c", "bsize") for n in (1, 2, 3, 4)]],
+        ("video", 4): [["cfg_codec", "cfg_preset", "cfg_hwapi", "cfg_rc", "cfg_quality", "cfg_vkbps", "cfg_container"]],
         ("preview", 0): [["btn_preview", "btn_detach"], ["btn_zreset", "btn_zcheck"], ["btn_image", "btn_test"]],
         ("audio", 0): [["cfg_acodec", "cfg_abitrate", "cfg_audio_delay"], ["cfg_mon_delay", "cfg_mic_delay", "cfg_mic2_delay"]],
         ("effects", 0): [["btn_fx_" + b for b in ("add", "presets", "remove", "up", "down", "reset", "clear")]],
@@ -82,7 +83,7 @@ for family, scale in [(own, 1.0), (own, 1.35)] + [(n, 1.0) for n in others]:
             got = {n: named[n].width() if n in named else None for n in row}
             ok = None not in got.values() and max(got.values()) - min(got.values()) <= 2
             check(size + f"{key} {sub}: {row[0]} and {len(row) - 1} more have one width", ok, str(got))
-            if (key, sub, len(row)) in (("video", 0, 12), ("video", 2, 20)) and ok:
+            if (key, sub, len(row)) in (("video", 0, 8), ("video", 3, 20)) and ok:
                 least = {n: max(named[n].minimumWidth(), named[n].minimumSizeHint().width()) for n in row}
                 check(size + f"{key} {sub}: and stay so in any window width", len(set(least.values())) == 1, str(least))
         if ("cfg_device" in named):

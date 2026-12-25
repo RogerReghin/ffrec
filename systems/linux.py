@@ -15,10 +15,10 @@ from pathlib import Path
 from . import DEFAULT_MIC
 
 __all__ = [
-    "audio_play", "CAM_FORMAT", "current_modes", "default_monitor", "default_videos_dir", "desktop_modes",
+    "audio_play", "audio_stream", "CAM_FORMAT", "current_modes", "default_monitor", "default_videos_dir", "desktop_modes",
     "detect_caps", "detect_modes", "feeder_cmd", "feeder_started", "find_font", "gpu_present", "grab_zoom_frame", "HIDDEN_CAMS",
     "host_env", "HW_FLIP_CTRL_ALL", "HW_PAN_CTRL_ALL", "kernel_modes", "list_ctrls", "list_loopbacks",
-    "list_microphones", "list_screens", "_list_v4l2_cameras", "notify", "open_path", "probe_stream",
+    "list_microphones", "list_screens", "list_speakers", "_list_v4l2_cameras", "notify", "open_path", "probe_stream",
     "read_camera_control", "real_size", "ScreenPortal", "session_type", "set_camera_control", "show_in_folder",
     "source_info", "stop_ffmpeg", "TRAY_CODE", "user_temp_dir", "write_tray_icon"
 ]
@@ -177,12 +177,12 @@ def _list_v4l2_cameras():
             for name, bus, node in found]
 
 
-def _pactl_sources():
+def _pactl_sources(kind="source"):
     """[(description, source_name)] for every real input source PulseAudio/PipeWire knows
-    (monitors of speakers are left out)."""
+    (monitors of speakers are left out). With "sink": the outputs."""
     env = {**os.environ, "LC_ALL": "C"}  # pactl translates its output otherwise
     try:  # JSON output (pactl 16+) is the most reliable
-        r = subprocess.run(["pactl", "--format=json", "list", "sources"], capture_output=True,
+        r = subprocess.run(["pactl", "--format=json", "list", kind + "s"], capture_output=True,
                            text=True, timeout=5, env=env)
         if r.returncode == 0 and r.stdout.lstrip().startswith("["):
             found = []
@@ -194,13 +194,13 @@ def _pactl_sources():
     except Exception:
         pass
     try:  # older pactl: read the text listing
-        out = subprocess.run(["pactl", "list", "sources"], capture_output=True, text=True,
+        out = subprocess.run(["pactl", "list", kind + "s"], capture_output=True, text=True,
                              timeout=5, env=env).stdout
     except Exception:
         return []
     found, name, desc = [], None, None
-    for line in out.splitlines() + ["Source #end"]:
-        if line.startswith("Source #"):
+    for line in out.splitlines() + ["#end"]:
+        if line.startswith((kind.capitalize() + " #", "#end")):
             if name and not name.endswith(".monitor"):
                 found.append((desc or name, name))
             name = desc = None
@@ -271,6 +271,15 @@ def list_microphones():
         seen[label] = seen.get(label, 0) + 1
         mics.append((label if seen[label] == 1 else f"{label} ({seen[label]})", src))
     return mics
+
+
+def list_speakers():
+    """[(label, name)] of the devices that can play sound, without the one chosen in the system ("default")."""
+    out, seen = [], {}
+    for label, name in _pactl_sources("sink"):
+        seen[label] = seen.get(label, 0) + 1
+        out.append((label if seen[label] == 1 else f"{label} ({seen[label]})", name))
+    return out
 
 
 def detect_hw_zoom(device):
@@ -856,6 +865,22 @@ def audio_play(path):
             except OSError:
                 return None
     return None
+
+
+def audio_stream(device, rate):
+    """Start a program that plays what is written to its stdin (stereo, 16 bits) on a device of list_speakers or on
+    "default". Its pipe is short, so that little sound waits there. None: it cannot be started."""
+    to = [] if device in ("", "default") else [f"--device={device}"]
+    cmd = ["pacat", "--playback", "--raw", "--format=s16le", f"--rate={rate}", "--channels=2", "--latency-msec=60",
+           "--client-name=ffrec", "--stream-name=ffrec", *to]
+    if not shutil.which("pacat"):
+        cmd = ["ffmpeg", "-v", "error", "-f", "s16le", "-ar", str(rate), "-ac", "2", "-i", "pipe:0", "-f", "pulse", *(
+            ["-device", device] if to else []), "ffrec"]
+    try:
+        return subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, bufsize=0,
+                                pipesize=8192)
+    except OSError:
+        return None
 
 
 # ------------------------------------------------------------------ small things that ffrec asks of the system

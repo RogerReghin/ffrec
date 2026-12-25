@@ -72,6 +72,15 @@ def calls(fn, *args, out="", code=0, tools=True):
         return fn(*args), ran, started
 
 
+SINKS = 'Sink #1\n\tName: a.hdmi\n\tDescription: HDMI\nSink #2\n\tName: b.hdmi\n\tDescription: HDMI\n'
+got = calls(linux.list_speakers, out=SINKS)
+check("2s the outputs, two with one name", got[0] == [("HDMI", "a.hdmi"), ("HDMI (2)", "b.hdmi")] and got[1][0][-1] == "sinks", str(got))
+got = calls(linux.audio_stream, "a.hdmi", 48000)[2][0]
+check("2t sound is played on a device", got[0] == "pacat" and "--device=a.hdmi" in got and "--rate=48000" in got, str(got))
+got = calls(linux.audio_stream, "default", 48000)[2][0]
+check("2u or on the default one", not any(x.startswith("--device") for x in got), str(got))
+got = calls(linux.audio_stream, "a.hdmi", 48000, tools=False)[2][0]
+check("2v by ffmpeg when pacat is missing", got[0] == "ffmpeg" and got[-5:] == ["-f", "pulse", "-device", "a.hdmi", "ffrec"], str(got))
 got = calls(linux.set_camera_control, "/dev/video3", "zoom_absolute", 5)
 check("2a a camera control is set", got[1] == [["v4l2-ctl", "-d", "/dev/video3", "-c", "zoom_absolute=5"]] and got[0].returncode == 0, str(got))
 got = calls(linux.read_camera_control, "/dev/video3", "pan_absolute", out="pan_absolute: -3600\n")

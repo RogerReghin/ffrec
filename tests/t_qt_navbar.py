@@ -88,7 +88,7 @@ core.subprocess.Popen = real
 check("1n a click on it opens the project page in the desktop's browser", len(started) == 1 and
       started[0][0] == ["xdg-open", "https://github.com/RogerReghin/ffrec"] and "env" in started[0][1], str(started))
 check("1b the old tabs at the top are gone", not w.tabs.tabBar().isVisible())
-check("1c the tabs inside the Video tab are still tabs", w.video.widget.findChildren(QTabWidget)[0].tabBar().count() == 4)
+check("1c the tabs inside the Video tab are still tabs", w.video.widget.findChildren(QTabWidget)[0].tabBar().count() == 5)
 check("1d the first tab is marked at the start", nav.selected() == "preview" == shown(w))
 check("1e no button has the keyboard frame at the start", not w.btn_menu.hasFocus() and not any(b.hasFocus() for b in nav.buttons.values()))
 for key in reversed(KEYS):

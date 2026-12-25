@@ -345,9 +345,11 @@ class Host(QObject):
         self._main_box = core.PREVIEW_MAX
         self._pv_win = self._pv_label_d = None
         self.cam_win, self._cam_taps, self._cam_readers, self._cam_sizes = {}, {}, {}, {}
+        self._players, self._player_pipes = [], []   # the sound that is played (SoundPlayer)
         self._enc_hist, self._rec_t0, self._lag_min, self._stop_target = [], 0.0, None, None
         self._cam_photos, self._box_after, self._modes_cache, self._out_extras = {}, None, {}, []
         self.proc = self.out_path = self.last_saved = None
+        self._fps_of = (None, None)                  # see recorded_fps
         self.start_time = 0.0
         self.stopping = False
         self.lines = queue.Queue()
@@ -434,7 +436,10 @@ class Host(QObject):
         for p in self.window.pages.values():
             if hasattr(p, "extra_defaults"):
                 return p
-        raise RuntimeError("no settings page")
+        first = getattr(self.window, "building", None)        # the first tab is being made: it knows the settings already
+        if first is None:
+            raise RuntimeError("no settings page")
+        return first
 
     def extras(self, kind):
         return self.settings_page().extras(kind)
@@ -709,9 +714,11 @@ class Host(QObject):
     def preview_state(self):
         """Every setting that changes the picture of the live preview."""
         c = self.core
-        keys = (("cam1_on", "device", "area", "res", "fps", "layout", "pip_grid", "preview_all", "fx_bypass", "vfx") + c.BG_KEYS
+        keys = (("cam1_on", "device", "area", "res", "fps", "layout", "pip_grid", "preview_fps", "preview_all", "fx_bypass", "vfx") + c.BG_KEYS
                 + c.BOX_KEYS + c.BOXS_KEYS + c.POS_KEYS + c.SHAPE_KEYS + c.ROUND_KEYS + c.BSIZE_KEYS
                 + c.MX_KEYS + c.MY_KEYS)
+        if self.v["listen"].get():               # also what is heard
+            keys += ("listen",) + c.AUD_KEYS + c.SDELAY_KEYS + c.VDELAY_KEYS
         view = ("zoom_mode", "zoom_digital", "pan_x", "pan_y", "flip_h", "flip_v")
         return ([self.v[k].get() for k in keys], [r for r in self.extras("cam") if r["on"]],
                 [[cam["cfg"][k] for k in view] for cam in self.cams])
@@ -751,6 +758,13 @@ class Host(QObject):
         if pv is not None:
             pv.show_result(level, text)
 
+    def recorded_fps(self):
+        """The rate of the recording or camera test that runs, or None. The preview has the same one, see preview_fps."""
+        p = self.proc or self.test_proc
+        if p is not self._fps_of[0]:             # (asked for every picture: not looked up each time)
+            self._fps_of = (p, self.main_mode()[1] if p else None)
+        return self._fps_of[1]
+
     def _tick_preview(self):
         r = self.frame_reader
         if r:
@@ -765,7 +779,7 @@ class Host(QObject):
                     if pv is not None:
                         pv.show_frame(img)
         self._tick_cam_windows()
-        self.after(70, self._tick_preview)
+        self.after(max(5, min(70, 700 // self.preview_fps(self.recorded_fps()))), self._tick_preview)     # more often than pictures arrive
 
     def _tick_cam_windows(self):
         for i, rd in list(self._cam_readers.items()):

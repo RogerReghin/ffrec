@@ -53,24 +53,95 @@
         </widget>
        </item>
        <item>
+        <widget class="QLabel" name="label_preview_fps">
+         <property name="text"><string>Preview FPS</string></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QComboBox" name="cfg_preview_fps">
+         <property name="toolTip"><string>Pictures per second of the preview, not of the recording. A higher number is smoother and uses more CPU. While recording, the preview has the FPS of the recording.</string></property>
+         <property name="editable"><bool>false</bool></property>
+        </widget>
+       </item>
+       <item>
         <spacer name="spacer_pb"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
        </item>
       </layout>
      </item>
      <item>
-      <layout class="QHBoxLayout" name="row_preview_opt">
+      <layout class="QVBoxLayout" name="col_preview_opt">
+       <item>
+        <widget class="QCheckBox" name="cfg_preview_all">
+         <property name="text"><string>Show all cameras (when recording video in separate files / tracks)</string></property>
+        </widget>
+       </item>
        <item>
         <widget class="QCheckBox" name="cfg_rec_preview">
          <property name="text"><string>Show preview while recording</string></property>
         </widget>
        </item>
        <item>
-        <widget class="QCheckBox" name="cfg_preview_all">
-         <property name="text"><string>Show all cameras (separate files / tracks)</string></property>
-        </widget>
+        <layout class="QHBoxLayout" name="line_listen">
+         <item>
+          <widget class="QCheckBox" name="cfg_listen">
+           <property name="text"><string>Listen to network cameras and video files</string></property>
+           <property name="toolTip"><string>Plays the sound of every camera whose Sound is its own (Video tab, Sources), together with the preview</string></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QCheckBox" name="cfg_listen_rec">
+           <property name="text"><string>Also while recording</string></property>
+           <property name="toolTip"><string>Use headphones when you record a microphone: it also hears the speakers</string></property>
+          </widget>
+         </item>
+         <item>
+          <spacer name="spacer_listen"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property></spacer>
+         </item>
+        </layout>
        </item>
        <item>
-        <spacer name="spacer_po"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+        <layout class="QHBoxLayout" name="line_listen_dev" stretch="0,2,0,1,0">
+         <item>
+          <widget class="QLabel" name="label_listen_dev">
+           <property name="text"><string>Play on</string></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QComboBox" name="cfg_listen_dev">
+           <property name="editable"><bool>false</bool></property>
+           <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
+           <property name="minimumContentsLength"><number>12</number></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QLabel" name="label_listen_vol">
+           <property name="text"><string>Volume</string></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QSlider" name="cfg_listen_vol">
+           <property name="toolTip"><string>Only of what you hear, not of the recording</string></property>
+           <property name="minimum"><number>0</number></property>
+           <property name="maximum"><number>100</number></property>
+           <property name="singleStep"><number>5</number></property>
+           <property name="pageStep"><number>5</number></property>
+           <property name="value"><number>100</number></property>
+           <property name="orientation"><enum>Qt::Horizontal</enum></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QLabel" name="val_listen_vol">
+           <property name="text"><string>100%</string></property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <widget class="QLabel" name="lbl_listen_note">
+         <property name="text"><string></string></property>
+         <property name="wordWrap"><bool>true</bool></property>
+         <property name="styleSheet"><string notr="true">color: gray;</string></property>
+        </widget>
        </item>
       </layout>
      </item>

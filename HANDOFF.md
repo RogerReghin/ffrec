@@ -4,7 +4,10 @@ Last updated 2026-12-25. Update this file when something here changes.
 
 ## Versions
 
-- **v1.65.6**, on `main`: the sound test has three buttons, and the Compare box of the sound effects (`afx_bypass`) is gone.
+- **v1.65.7**: the rate of the preview (`preview_fps`, `pick_preview_mode`), and the page Other Sources of the Video tab (`qt/sources.py`;
+  `change_source` and `follow_source` in `ffrec.py` keep the presets right when a source is renamed, changed or deleted; `source_status` is
+  its Status column).
+- v1.65.6, on `main`: the sound test has three buttons, and the Compare box of the sound effects (`afx_bypass`) is gone.
 - v1.65.5, on `main`: only a rectangle of the screen is recorded (`area` in the preset, `screen_area` and `fit_area` in `ffrec.py`, `AreaDialog` in
   `qt/windows.py`). It is drawn on a still picture (`grab_screen`), because a Wayland program cannot draw over the desktop.
   `auto_sync` is on by default, and Camera 1 has the mix of the selected microphones.
@@ -47,6 +50,16 @@ Last updated 2026-12-25. Update this file when something here changes.
   with a slower camera), the detached windows within 40 ms of each other.
 - v1.65.5: `t_qt_area.py`, with a simulated Wayland share: the recording and the preview show exactly the selected part. X11 only by its command.
 - v1.65.5, the AppImage with its own Python, Qt and ffmpeg: 24 tests passed; the sync tests, the simulated share and the screen cases cannot run there.
+- v1.65.7: `t_qt_files.py`, real recordings with made-up video files and a simulated camera and microphone: files repeat without a stop, and
+  their sound is less than 0.09 s from their picture at every repeat.
+- v1.65.7: `t_qt_files.py listen`, a made-up sound card: what is heard is within 0.1 s of the picture, and a recording is complete when the card
+  freezes or fails (`SoundPlayer` and `_add_players` in `ffrec.py`, `audio_stream` in `systems/linux.py`).
+- v1.65.7: a simulated camera with two real HLS streams was about 2 s behind for the whole recording; now 0.2 s (`read_ahead` in `ffrec.py`). With
+  `-copyts`, ffmpeg's `time=` counts from the first picture, so it does not show such a delay: look at the times of the pictures (`showinfo`).
+- v1.65.7: `t_qt_files.py net`, a made-up live camera (HLS) that sends 2 s at once: `in_blocks` and `from_zero` in `ffrec.py` play it at its own pace.
+  The longest gap in the preview went from 2 s to 0.05 s, and its sound is 0.02 s from its picture in a recording.
+- v1.65.7: `t_qt_sources.py`, with a made-up video file as the camera: at 30 FPS, 27 pictures per second reach the window (14 at most before).
+- On Zorin OS 18, v1.65.6: all 32 tests passed, with the six screen cases, and the sound test was tried with a real microphone.
 - On Zorin OS 18, v1.65.4: all 31 tests passed, with the six screen cases.
 - On Zorin OS 18, v1.65.3: all 30 tests passed, with the six screen cases, and a recording with real devices was checked.
 - On Zorin OS 18, v1.65.2: all 29 tests passed, with the six screen cases. Real devices: screen, camera, microphone and system sound in sync.
@@ -62,6 +75,8 @@ Last updated 2026-12-25. Update this file when something here changes.
 ## To check on the real machine
 
 - A real recording with a real camera and microphone.
+- v1.65.7: "Listen to network cameras and video files" with real speakers and headphones, also when they are unplugged.
+- v1.65.7: the preview at 30 and 60 FPS with a real camera and a shared screen, also during a recording (it has the FPS of the recording), and a real network camera (size, sound, sync).
 - v1.65.5: an area of a real Wayland screen and of a shared window: the right part, sharp, also after a restart of ffrec.
 - v1.65.4: the sync of the live preview, joined and with detached windows; that Wayland does not ask again what to share.
 - v1.65.1: a Wayland share of the 4K screen with a video playing: no frames dropped in the log, and a smooth recording;

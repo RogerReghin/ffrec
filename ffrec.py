@@ -6,8 +6,11 @@ qt/host.py joins the two. Started as a program, this file opens the window.
 Requirements (Ubuntu / Zorin), when it is not the AppImage: see README.md.
 """
 
-APP_VERSION = "v1.65.6"
+APP_VERSION = "v1.65.7"
 
+import functools
+import array
+import base64
 import glob
 import json
 import math
@@ -21,15 +24,16 @@ import tempfile
 import threading
 import queue
 import time
+import urllib.parse
 from datetime import datetime
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:                        # qt/ and the tests load this file from other folders
     sys.path.append(_HERE)
 from systems import (  # noqa: E402,F401         (the tests replace some of these with made-up devices)
-    DEFAULT_MIC, audio_play, CAM_FORMAT, current_modes, default_monitor, default_videos_dir, desktop_modes,
+    DEFAULT_MIC, audio_play, audio_stream, CAM_FORMAT, current_modes, default_monitor, default_videos_dir, desktop_modes,
     detect_caps, detect_modes, feeder_cmd, feeder_started, find_font, gpu_present, grab_zoom_frame, HIDDEN_CAMS, host_env,
-    HW_FLIP_CTRL_ALL, HW_PAN_CTRL_ALL, kernel_modes, list_ctrls, list_loopbacks, list_microphones, list_screens,
+    HW_FLIP_CTRL_ALL, HW_PAN_CTRL_ALL, kernel_modes, list_ctrls, list_loopbacks, list_microphones, list_screens, list_speakers,
     _list_v4l2_cameras, notify, open_path, probe_stream, read_camera_control, real_size, ScreenPortal, session_type,
     set_camera_control, show_in_folder, source_info, stop_ffmpeg, TRAY_CODE, user_temp_dir, write_tray_icon)
 
@@ -144,6 +148,11 @@ DEFAULTS = {
     "container": "mp4",
     "stop_delay": 5,
     "rec_preview": True,
+    "preview_fps": "Auto",     # pictures per second of the preview; Auto: PREVIEW_FPS
+    "listen": False,           # play the own sound of video files and network cameras with the preview
+    "listen_rec": False,       # ...and during a recording
+    "listen_vol": 100,         # percent, only of what is played
+    "listen_dev": "default",   # the device that plays it
     "preview_all": False,      # separate files / tracks: show every camera in the preview
     "stream_on": False,        # also stream live while recording
     "stream_url": "",          # rtmp://, rtmps://, srt:// or rtsp:// address
@@ -186,6 +195,7 @@ DEFAULTS = {
     "my1": 0, "my2": 0, "my3": 0, "my4": 0,
     "aud1": "Mix of selected microphones", "aud2": "None", "aud3": "None", "aud4": "None",  # sound per camera
     "vdelay1": 0, "vdelay2": 0, "vdelay3": 0, "vdelay4": 0,  # ms a video source is held back
+    "sdelay1": 0, "sdelay2": 0, "sdelay3": 0, "sdelay4": 0,  # ms its own sound is moved against its picture (-: earlier)
     "box_touched": "",  # boxes (1-4) whose style or colour the user chose by hand
     "pip_grid": "3x3",  # the places grid: 2x2, 3x3, 4x4 or 5x5
     "bg_image": "",     # background layout: the picture behind the cameras ('' = black)
@@ -985,10 +995,22 @@ def dash_member(folder, seg_time=2, window=6):
 
 AUD_MICS = "Mix of selected microphones"                          # these two follow what is ticked on the Audio tab
 AUD_MICS_SYS = "Mix of selected microphones + system sounds"
+AUD_OWN = "Sound of this source"                                  # of a video file or a network camera
 AUDIO_CHOICES = ("None", "Mix of all sources", AUD_MICS, AUD_MICS_SYS, "Microphone 1", "Microphone 2", "Microphone 3",
-                 "Microphone 4", "System sound")
+                 "Microphone 4", "System sound", AUD_OWN)
 AUDIO_KEYMAP = {"None": None, "Mix of all sources": "mix", AUD_MICS: "mics", AUD_MICS_SYS: "mix", "Microphone 1": "mic", "Microphone 2": "x0",
-                "Microphone 3": "x1", "Microphone 4": "x2", "System sound": "sys"}
+                "Microphone 3": "x1", "Microphone 4": "x2", "System sound": "sys", AUD_OWN: "own"}
+
+
+def is_mic(key):
+    """Is this sound a microphone? The others are the system sound ('sys') and the own sound of camera 1 to 4 ('c0'...)."""
+    return key == "mic" or key[:1] == "x"
+
+
+def is_own(key):
+    return bool(re.fullmatch(r"c\d", key))
+
+
 AUDIO_OLD_NAMES = {"Microphone": "Microphone 1", "Extra microphone 1": "Microphone 2",
                    "Extra microphone 2": "Microphone 3", "Extra microphone 3": "Microphone 4"}
 AUD_KEYS = ("aud1", "aud2", "aud3", "aud4")
@@ -1001,6 +1023,7 @@ MX_KEYS = ("mx1", "mx2", "mx3", "mx4")
 MY_KEYS = ("my1", "my2", "my3", "my4")
 BSIZES = ("Auto",) + tuple(str(x) for x in range(1, 41))
 VDELAY_KEYS = ("vdelay1", "vdelay2", "vdelay3", "vdelay4")
+SDELAY_KEYS = ("sdelay1", "sdelay2", "sdelay3", "sdelay4")
 BOXS_KEYS = ("box_s1", "box_s2", "box_s3", "box_s4")
 BOX_STYLES = ("Solid", "Transparent", "None")
 POS_KEYS = ("pos1", "pos2", "pos3", "pos4")
@@ -1064,6 +1087,271 @@ def save_custom_inputs(items):
         json.dump(items, f, indent=1)
 
 
+def clean_source(text):
+    """The address or the path as it was typed, dropped or pasted: without quotes, file:// and ~."""
+    text = str(text or "").strip()
+    if len(text) > 1 and text[0] == text[-1] and text[0] in "'\"":
+        text = text[1:-1].strip()
+    if text.lower().startswith("file://"):
+        text = urllib.parse.unquote(text[7:])
+    return text if is_network(text) else os.path.expanduser(text)
+
+
+def is_network(url):
+    return bool(re.match(r"\w+://", url))
+
+
+def hide_password(url):
+    """An address to show: rtsp://user:•••@host/stream."""
+    return re.sub(r"^(\w+://[^/:@]*):[^/]*@", r"\1:•••@", url)
+
+
+def source_label(url, taken=()):
+    """The name of an extra source in the camera lists, different from those in `taken`."""
+    if is_network(url):
+        base = "Network: " + re.sub(r"//[^/]*@", "//", url)[:48]
+    else:
+        base = "File: " + shorten(os.path.basename(url) or url, 60)
+    label, n = base, 2
+    while label in taken:
+        label, n = f"{base} ({n})", n + 1
+    return label
+
+
+def add_source(url):
+    """Save a network camera or a video file. Returns its name in the camera lists."""
+    items = load_custom_inputs()
+    label = source_label(url, {x["label"] for x in items})
+    save_custom_inputs(items + [{"label": label, "url": url}])
+    return label
+
+
+ORIGINAL = "Original"     # the resolution or FPS of a source as it is
+SOURCE_RATES = (60, 50, 30, 25, 24, 15, 10)
+_PROBES = {}              # address or path -> {"stamp", "time", "thread", "info", "error"}
+
+
+class SourceError(Exception):
+    """Why a video file or network camera cannot be used, in a few words or as the number of an HTTP or RTSP answer."""
+
+
+def source_error(text, url):
+    """The reason in what ffprobe wrote. The address is taken out: it can have a password."""
+    text = re.sub(r"//[^/\s]*@", "//", text.replace(url, ""))
+    codes = re.findall(r"(?:HTTP error|failed:|returned) ([345]\d\d)\b", text)
+    if codes:
+        return codes[-1]
+    for words, reason in (("Name or service not known|name resolution|No address associated|resolve hostname", "Unknown host"),
+                          ("Connection refused", "Connection refused"), ("timed out", "No answer"),
+                          ("No route to host|Network is unreachable", "Network unreachable"), ("Permission denied", "Permission denied"),
+                          ("Protocol not found", "Unknown protocol"), ("Invalid data found", "Not a video")):
+        if re.search(words, text):
+            return reason
+    lines = text.strip().splitlines()
+    return shorten(re.sub(r"^\[[^\]]*\]\s*", "", lines[-1]).split(": ")[-1].strip(" .:"), 40) if lines else "No answer"
+
+
+def is_source(path):
+    """Is it a network camera or a video file?"""
+    return str(path).startswith("url:")
+
+
+def probe_source(url):
+    """{"w", "h", "fps", "exact", "sar", "audio", "start"} of a video file or network camera; SourceError when
+    it cannot be used. The size is the one to look at: turned like the picture of a phone, with square pixels and even numbers ("exact": it already comes like that)."""
+    cmd = ["ffprobe", "-v", "warning"] + (["-rtsp_transport", "tcp"] if url.lower().startswith("rtsp") else []) + [
+        "-show_streams", "-show_format", "-of", "json", "-i", url]
+    try:
+        run = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=10,
+                             env=dict(os.environ, LC_ALL="C"))
+    except subprocess.TimeoutExpired:
+        raise SourceError("No answer") from None
+    except OSError:
+        raise SourceError("ffprobe not found") from None
+    try:
+        got = json.loads(run.stdout)
+        kinds = got["streams"]
+    except (ValueError, KeyError):
+        raise SourceError(source_error(run.stderr, url)) from None
+    try:
+        st = next(x for x in kinds if x.get("codec_type") == "video" and not x.get("disposition", {}).get("attached_pic"))
+        w, h = int(st["width"]), int(st["height"])
+        if min(w, h) < 1:
+            raise ValueError
+    except (ValueError, KeyError, StopIteration):
+        raise SourceError("No video") from None
+
+    def ratio(text, sep="/"):
+        try:
+            a, b = str(text).split(sep)
+            return float(a) / float(b)
+        except (ValueError, ZeroDivisionError):
+            return 0.0
+    sar = ratio(st.get("sample_aspect_ratio"), ":") or 1.0
+    turn = next((int(float(d["rotation"])) for d in st.get("side_data_list", []) if "rotation" in d), 0)
+    if turn % 180:
+        w, h, sar = h, w, 1 / sar
+    fps = ratio(st.get("avg_frame_rate")) or ratio(st.get("r_frame_rate"))
+    try:
+        start = float(got.get("format", {}).get("start_time") or 0)
+    except ValueError:
+        start = 0.0
+    ew, eh = _even(round(w * sar)), _even(h)
+    return {"w": ew, "h": eh, "fps": fps if 1 <= fps <= 240 else 30.0, "exact": (ew, eh) == (w, h) and abs(sar - 1) < 0.001,
+            "sar": sar, "audio": any(x.get("codec_type") == "audio" for x in kinds), "start": start,
+            "blocks": bool(re.match("hls|dash", str(got.get("format", {}).get("format_name"))))}
+
+
+def in_blocks(url):
+    """Does this network camera send several seconds of video at once (HLS or DASH)? The time at which its pictures arrive
+    says nothing then: they are played at their own pace, like a file."""
+    info = media_info("url:" + url, wait=False, ask=False)
+    return is_network(url) and (info.get("blocks", False) if info else bool(re.search(r"\.(m3u8|mpd)\b", url.lower())))
+
+
+def _ask_source(url, stamp, info=None):
+    """Start probe_source. `info`: what is known already, kept when there is no answer this time."""
+    p = _PROBES[url] = {"stamp": stamp, "time": time.time(), "info": info, "error": ""}
+
+    def ask():
+        try:
+            got = probe_source(url)
+            p.update(info=got or p["info"], error="" if got else "No answer")
+        except SourceError as e:
+            p["error"] = str(e)
+    p["thread"] = threading.Thread(target=ask, daemon=True)
+    p["thread"].start()
+    return p
+
+
+def source_status(url, test=False):
+    """What the list of extra sources says about one: "OK", "404 error", "Testing…", or "Not tested". A video file is looked
+    at by itself; a network camera only with `test`, or when it is used as a camera. This does not wait for the answer."""
+    stamp = None
+    if not is_network(url):
+        try:
+            st = os.stat(url)
+            stamp = (st.st_mtime_ns, st.st_size)
+            wrong = "" if os.path.isfile(url) and os.access(url, os.R_OK) else "Permission denied" if os.path.isfile(url) else "Not a file"
+        except FileNotFoundError:
+            wrong = "File not found"
+        except PermissionError:
+            wrong = "Permission denied"
+        except OSError:
+            wrong = "Cannot read the file"
+        if wrong:
+            return wrong + " error"
+    p = _PROBES.get(url)
+    if not (p and p["thread"].is_alive()) and (test or stamp and not (p and p["stamp"] == stamp)):
+        p = _ask_source(url, stamp, p["info"] if p and p["stamp"] == stamp else None)
+    if not p:
+        return "Not tested"
+    if p["thread"].is_alive():
+        return "Testing…"
+    return p["error"] + " error" if p["error"] else "OK"
+
+
+def media_info(path, wait=True, ask=True):
+    """What probe_source found, kept until the file changes. A network camera can take seconds: wait=False gives None until it
+    has answered, ask=False does not even connect to it."""
+    url = str(path)[4:]
+    net, stamp = is_network(url), None
+    if not net:
+        try:
+            st = os.stat(url)
+            stamp = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
+    p = _PROBES.get(url)
+    if not (p and p["stamp"] == stamp and (p["info"] or p["thread"].is_alive() or time.time() - p["time"] < 60)):
+        if net and not ask:
+            return None
+        p = _ask_source(url, stamp)
+    if wait or not net:
+        p["thread"].join(12)
+    return p["info"]
+
+
+def source_waiting(path):
+    """Has a network camera been asked, without an answer yet?"""
+    p = _PROBES.get(str(path)[4:])
+    return bool(p and p["thread"].is_alive())
+
+
+def source_pick(path, res, fps, ask=True):
+    """(resolution, fps) as numbers, both texts, for what is chosen for a video file or network camera."""
+    info = media_info(path, wait=False, ask=ask) or {"w": 1280, "h": 720, "fps": 30}
+    if not res_wh(str(res)):
+        res = f"{info['w']}x{info['h']}"
+    return str(res), str(fps) if str(fps).isdigit() else str(max(1, round(info["fps"])))
+
+
+def source_modes(path, ask=True):
+    """{size: [rates]} like detect_modes: a source can be scaled to all of them."""
+    res, fps = source_pick(path, ORIGINAL, ORIGINAL, ask)
+    rates = sorted({*SOURCE_RATES, int(fps)}, reverse=True)
+    sizes = sorted({*DEFAULT_MODES, res}, key=lambda z: -res_wh(z)[0] * res_wh(z)[1])
+    return {z: list(rates) for z in sizes}
+
+
+def named_source(label):
+    """The path ("url:...") of the extra source with this name, or the label itself."""
+    return next(("url:" + x["url"] for x in load_custom_inputs() if x["label"] == label), label)
+
+
+def source_fit(path, size, rate):
+    """Filters that bring a video file or network camera to `size` (black beside a picture of another shape) and to `rate`
+    (None: as it comes); "" when it already is like that."""
+    info, (w, h) = media_info(path), res_wh(size)
+    out = []
+    if not info or not info["exact"] or (info["w"], info["h"]) != (w, h):
+        if info and abs(info["sar"] - 1) >= 0.001:
+            out.append("scale=iw*sar:ih")
+        out.append(f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1")
+    if rate and (not info or round(info["fps"]) != int(rate)):
+        out.append(f"fps={rate}")
+    return ",".join(out)
+
+
+def change_source(old, new, name=None):
+    """Give the extra source `old` the address `new` and maybe a `name` ("": the automatic one), or delete it (new = None).
+    A name that was typed stays with a new address. Returns its (old name, new name)."""
+    items = load_custom_inputs()
+    was = next((x["label"] for x in items if x["url"] == old), source_label(old))
+    now = None
+    if new is not None:
+        auto = re.sub(r" \(\d+\)$", "", was) in (source_label(old), "Network: " + old[:48])      # (all were "Network: " once)
+        keep = not auto or source_label(old) == source_label(new)                               # (only the password, for example)
+        now = name or (was if keep and name is None else source_label(new, {x["label"] for x in items if x["url"] != old}))
+    save_custom_inputs([{"label": now, "url": new} if x["url"] == old else x for x in items
+                        if x["url"] != old or new is not None])
+    return was, now
+
+
+def follow_source(settings, names, new, change=True):
+    """The cameras (1 to 4) of one preset that use an extra source, known by its `names` (name and path). With `change`
+    they use the source under its new name; when it was deleted (None), cameras 2 to 4 are switched off."""
+    used = []
+    if settings.get("device") in names:
+        used.append(1)
+        if change and new:
+            settings["device"] = new
+    try:
+        raw = settings.get("xcams") or "[]"
+        rows = json.loads(raw) if isinstance(raw, str) else raw
+        mine = [i for i, row in enumerate(rows) if isinstance(row, dict) and row.get("dev") in names]
+    except (TypeError, ValueError):
+        return used
+    for i in mine:
+        if rows[i].get("on"):
+            used.append(i + 2)
+        if change:
+            rows[i].update({"dev": new} if new else {"on": False, "dev": ""})
+    if mine and change:
+        settings["xcams"] = json.dumps(rows)
+    return used
+
+
 def detect_ffmpeg_sources():
     """Capture cards and other devices ffmpeg itself can read: [(label, 'dev:<device>:<name>')]."""
     found = []
@@ -1088,10 +1376,26 @@ def list_extra_inputs():
     return out
 
 
-def rewrite_inputs(cmd):
+def filter_input(cmd, n, chain):
+    """The command with `chain` in front of everything that is done with the picture of input n."""
+    out, at = list(cmd), f"[{n}:v]"
+    graphs = [k + 1 for k, a in enumerate(out[:-1]) if a == "-filter_complex"]
+    if any(at in out[k] for k in graphs):
+        for k in graphs:
+            out[k] = out[k].replace(at, f"{at}{chain},")
+    elif n == 0:
+        for k, a in enumerate(cmd[:-1]):
+            if a == "-vf":
+                out[k + 1] = f"{chain},{out[k + 1]}"
+    return out
+
+
+def rewrite_inputs(cmd, rates=True):
     """Turn inputs that are not v4l2 devices ('lavfi:...', 'url:...', 'dev:...') into the ffmpeg
     options they need: the camera options in front of them (-f v4l2, -input_format, -video_size,
-    -framerate) are dropped or replaced."""
+    -framerate) are dropped or replaced. A network camera or file cannot be opened in another size: filters give it
+    the size and, with `rates`, the FPS that were asked for."""
+    fits = {}
     out, i = list(cmd), 0
     for k in range(len(out) - 1):          # cameras that have no MJPEG are read in their own format
         if out[k] == "-i" and out[k + 1] in CAM_FORMAT and CAM_FORMAT[out[k + 1]] != "mjpeg":
@@ -1141,16 +1445,142 @@ def rewrite_inputs(cmd):
             elif kind == "dev":
                 dev, _, name = rest.partition(":")
                 new = keep + ["-f", dev, "-framerate", rate, "-video_size", size, "-i", name]
-            else:  # a network address or a file: the picture is brought to the size the layout expects
+            else:  # a network address or a file
+                chain = source_fit("url:" + rest, size, rate if rates else None)
+                if chain:
+                    fits[out[:j].count("-i")] = chain
                 pre = ["-rtsp_transport", "tcp"] if rest.lower().startswith("rtsp") else []
+                if (not is_network(rest) or in_blocks(rest)) and "nobuffer" in keep:
+                    k = keep.index("nobuffer")               # (it throws away what was read to find out the format: the start of
+                    del keep[k - 1:k + 1]                    # a file, or a whole block)
                 if not re.match(r"\w+://", rest):
                     pre = ["-stream_loop", "-1", "-re"]
+                elif in_blocks(rest):
+                    pre = ["-re"]
                 new = keep + pre + ["-i", rest]
             out[j:i + 2] = new
             i = j + len(new)
             continue
         i += 1
+    for n, chain in fits.items():
+        out = filter_input(out, n, chain)
     return out
+
+
+class SoundPlayer:
+    """Plays sound from a pipe of ffmpeg. The pipe is always read at once, so a device that stalls or disappears never
+    holds up ffmpeg (a recording); what cannot be played in time is left out, so that the sound stays with the picture."""
+    RATE, SECOND = 48000, 48000 * 4
+    WAIT = 0.25                                  # seconds of sound that may wait here
+
+    def __init__(self, fd, device="default", volume=100, delay=0.0, log=None):
+        self.device, self.volume, self.on, self.log = device, volume, True, log or (lambda text: None)
+        self.delay = max(0.0, delay)
+        self.fd, self.proc, self.ended, self.dropped = fd, None, False, 0
+        self.parts, self.size, self.ready = [], 0, threading.Condition()
+        for work in (self._read, self._write):
+            threading.Thread(target=work, daemon=True).start()
+
+    def _read(self):
+        self._add(bytes(int(self.delay * self.RATE) * 4))        # a sound that is held back
+        most, left = int((self.WAIT + self.delay) * self.SECOND), b""
+        while True:
+            try:
+                data = os.read(self.fd, 7680)
+            except OSError:
+                data = b""
+            if not data:
+                break
+            data = left + data
+            left, data = data[len(data) - len(data) % 4:], data[:len(data) - len(data) % 4]
+            self._add(data, most)
+        os.close(self.fd)
+        self.ended = True
+        with self.ready:
+            self.ready.notify()
+        self._end_player()
+
+    def _add(self, data, most=None):
+        with self.ready:
+            self.parts.append(data)
+            self.size += len(data)
+            if most and self.size > most:                        # too late already: go on with the newest
+                while self.size > most - int(0.15 * self.SECOND) and len(self.parts) > 1:
+                    old = self.parts.pop(0)
+                    self.size -= len(old)
+                    self.dropped += len(old)
+            self.ready.notify()
+
+    def set_device(self, device):
+        if device != self.device:
+            self.device = device
+            self._end_player()                                   # (_write starts another one)
+
+    def _end_player(self):
+        p = self.proc
+        if p and p.poll() is None:
+            p.kill()
+
+    def _write(self):
+        told = False
+        while not self.ended:
+            device = self.device
+            self.proc = p = audio_stream(device, self.RATE)
+            if self.ended or device != self.device:
+                self._end_player()
+                continue
+            began = time.time()
+            while p and not self.ended:
+                with self.ready:
+                    while not self.parts and not self.ended:
+                        self.ready.wait(1)
+                    data = self.parts.pop(0) if self.parts else b""
+                    self.size -= len(data)
+                part = 100 if not data else max(0, min(100, int(self.volume))) if self.on else 0
+                if part < 100:
+                    data = array.array("h", [x * part // 100 for x in array.array("h", data)]).tobytes()
+                try:
+                    p.stdin.write(data)
+                except (OSError, ValueError):
+                    break
+            if p:
+                p.kill()
+                p.wait()
+                try:
+                    p.stdin.close()
+                except OSError:
+                    pass
+            if not self.ended and device == self.device:
+                if not told:
+                    self.log("The sound cannot be played on the chosen device. Trying again" + (
+                        "." if device == "default" else " on the default one."))
+                    told = True
+                if time.time() - began < 1:
+                    time.sleep(1)
+                if device == self.device:
+                    self.device = "default"
+
+
+# ffmpeg works first on the output that is behind the others. The played sound must never be that one, or the pictures wait for it:
+# its times (which nobody uses) are an hour ahead.
+AHEAD_BY = 3600
+AHEAD = f"asetpts=PTS+{AHEAD_BY}/TB"
+
+
+def input_address(src):
+    """The address of an input of a command, also when it is in a list made by from_zero."""
+    if not str(src).startswith("data:text/plain;base64,"):
+        return str(src)
+    text = base64.b64decode(src.partition(",")[2]).decode()
+    return text.split("file '", 1)[1].rstrip("'\n").replace("'\\''", "'")
+
+
+def from_zero(url):
+    """Input options and address that make ffmpeg count the times of a network camera from 0, for a command with -copyts
+    (picture and sound together: a list with one entry does that)."""
+    text = "ffconcat version 1.0\nfile '" + url.replace("'", "'\\''") + "'\n"
+    return (["-f", "concat", "-safe", "0", "-protocol_whitelist", "file,http,https,tcp,tls,crypto,data"],
+            "data:text/plain;base64," + base64.b64encode(text.encode()).decode())
 
 
 CLOCK = "@clock"   # in a command: the moment that is second 0 of the recording, known when it starts
@@ -1174,11 +1604,23 @@ def one_clock(cmd, delays=()):
         src = str(cmd[i + 1])
         fmt = seg[seg.index("-f") + 1] if "-f" in seg else ""
         real = fmt in ("v4l2", "pulse", "x11grab") or "-use_wallclock_as_timestamps" in seg
-        if not real and ("://" in src or "-stream_loop" in seg or fmt in SOURCE_DEVICES):
+        paced = not real and not fmt and "-re" in seg and is_network(src)         # see in_blocks
+        if paced:
+            opts, src = from_zero(src)
+            seg += opts
+        if not real and not paced and "-stream_loop" not in seg and ("://" in src or fmt in SOURCE_DEVICES):
             seg += ["-use_wallclock_as_timestamps", "1"]              # it has a time of its own: use the arrival
             real = True
         more = delays[n] if n < len(delays) else 0.0
-        if more and not real:
+        if "-stream_loop" in seg:
+            # A file keeps its own times, from second 0. (With the time of day, ffmpeg adds the length of the file to it at
+            # every repeat: the clock jumped ahead and the other sources waited for it, up to that long.)
+            more -= (media_info("url:" + src) or {"start": 0})["start"]
+            if "-itsoffset" in seg:
+                k = seg.index("-itsoffset")
+                more += float(seg[k + 1])
+                del seg[k:k + 2]
+        if abs(more) > 0.0005 and not real:
             seg += ["-itsoffset", f"{more:.3f}"]
         if real:
             held = more
@@ -1196,9 +1638,47 @@ def one_clock(cmd, delays=()):
     return cmd[:head] + ["-copyts"] + out + seg + cmd[i:], timed
 
 
+READ_AHEAD = 6    # seconds. (With more, all that a live camera has is read, and at the end ffmpeg waits for its next part.)
+
+
+@functools.lru_cache(None)
+def can_read_ahead():
+    """ffmpeg 6.1 and newer can."""
+    try:
+        return "readrate_initial_burst" in subprocess.run(["ffmpeg", "-hide_banner", "-h", "long"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def read_ahead(cmd):
+    """For a recording, after one_clock: files and network cameras that are played at their own pace count from second 0, but
+    their first picture comes when ffmpeg has opened all the sources, seconds later. The whole recording was that late, up
+    to its end. Now their first seconds are read at once, which also covers a short break of the network."""
+    if "-re" not in cmd or not can_read_ahead():
+        return cmd
+    out = []
+    for a in cmd:
+        out += ["-readrate", "1", "-readrate_initial_burst", str(READ_AHEAD)] if a == "-re" else [a]
+    return out
+
+
 def set_clock(cmd, t0):
     """The command of one_clock with t0 (the time of day) as second 0."""
-    return [f"{float(a[len(CLOCK):]) - t0:.6f}" if str(a).startswith(CLOCK) else a for a in cmd]
+    return [f"{float(a[len(CLOCK):]) - t0:.6f}" if str(a).startswith(CLOCK) else str(a).replace(CLOCK, f"{t0:.6f}") for a in cmd]
+
+
+def files_live(cmd, delays=()):
+    """For the preview, after one_clock: a file starts when its first picture arrives. It is at second 0 otherwise, but
+    ffmpeg opens the cameras first, and all the others would be shown that much later."""
+    n, seg, out = 0, [], cmd
+    for a in cmd:
+        if a == "-i":
+            if "-stream_loop" in seg or "concat" in seg:
+                hold = delays[n] if n < len(delays) else 0.0
+                out = filter_input(out, n, f"setpts='st(0,if(eq(N,0),(RTCTIME/1000000-{CLOCK}+{hold:.3f})/TB-PTS,ld(0)));PTS+ld(0)'")
+            seg, n = [], n + 1
+        seg.append(a)
+    return out
 
 
 def natural_key(text):
@@ -1344,7 +1824,8 @@ def unique_path(path):
 PREVIEW_MAX = (480, 270)  # size of the preview box in pixels
 PREVIEW_CAP = (3840, 2160)  # a safety limit only: the preview follows the size of its area
 PREVIEW_MIN = (320, 180)
-PREVIEW_FPS = 10          # frames per second sent to the preview (cheap on the CPU)
+PREVIEW_FPS = 10          # frames per second sent to the preview on Auto (cheap on the CPU)
+SCREEN_RATES = (60, 30, 25, 15, 10, 5)   # offered for a screen
 TEST_SECONDS = 5          # length of the camera test
 
 
@@ -1358,10 +1839,30 @@ def preview_size(res, box=PREVIEW_MAX):
     return max(2, int(w * scale) // 2 * 2), max(2, int(h * scale) // 2 * 2)
 
 
-def pick_preview_mode(modes, res, fps, want_w=640):
+def preview_rates(modes, res):
+    """The rates a camera can give to a preview of resolution `res`, highest first: those of `res` and of the modes
+    of the same shape that pick_preview_mode can use instead."""
+    wh, out = res_wh(res), set(modes.get(res, ()))
+    for size, fps_list in modes.items():
+        mw, mh = res_wh(size)
+        if wh and mw * wh[1] == mh * wh[0] and mw >= 640:
+            out.update(fps_list)
+    return sorted(out, reverse=True)
+
+
+def pick_preview_mode(modes, res, fps, want_w=640, rate=None):
     """Camera mode for the live preview: the smallest mode with the same aspect ratio as the
     selected one (same field of view) that is at least as wide as the picture shown (want_w,
-    and 640 at least), so a big preview area gets the detail it can show."""
+    and 640 at least), so a big preview area gets the detail it can show. With a `rate` chosen for the
+    preview, a mode that is fast enough comes first, then its size."""
+    if rate:
+        same = [(-min(max(modes[m]), rate), res_wh(m)[0] < want_w, res_wh(m)[0], m) for m in modes
+                if preview_rates({m: modes[m]}, res)]
+        if same:
+            size = min(same)[3]
+            fast = [f for f in modes[size] if f >= rate] or [max(modes[size])]
+            return size, min(fast, key=lambda f: abs(f - 30))
+        return res, fps
     try:
         w, h = (int(x) for x in res.split("x"))
     except ValueError:
@@ -1707,13 +2208,15 @@ def analyze_test(rc, text, res, want_fps, with_audio, hw, monitor=False, mic=Tru
             if peak < -55:
                 if mic and monitor:
                     what, hint = "The audio (microphone and system sound)", "Check the microphone choice and the mute switch, and speak during the test."
+                elif not mic and not monitor:
+                    what, hint = "The sound of the source", "Its first seconds may have no sound."
                 elif monitor:
                     what, hint = "The system sound", "Play something during the test."
                 else:
                     what, hint = "The microphone", "Check the microphone choice and the mute switch, and speak during the test."
                 warn(f"{what} looks silent (peak {peak:.0f} dB). {hint}")
             else:
-                extra.append(f"{'Audio' if (mic and monitor) else ('System sound' if monitor else 'Microphone')} OK (peak {peak:.0f} dB)")
+                extra.append(f"{'Audio' if (mic and monitor) else 'System sound' if monitor else 'Microphone' if mic else 'Sound of the source'} OK (peak {peak:.0f} dB)")
 
     head = "✔ Camera works" if level == "ok" else "⚠ Camera works, with warnings"
     stat = f"Received {got:.1f} fps"
@@ -1788,14 +2291,26 @@ class Recorder:
                 return i + 1
         return None
 
+    def _mode_of(self, i):
+        """(resolution, fps) chosen for camera i, as texts. "Original" of a video file or network camera is its real one."""
+        row = self.v if i == 0 else self.xcam[i - 1]
+        res, fps, path = row["res"].get(), row["fps"].get(), self._path_of(i)
+        return source_pick(path, res, fps) if is_source(path) else (res, fps)
+
+    def _know_sources(self):
+        """Before a command is made: wait until the network cameras in use have told their size."""
+        for i in self._ctl_ids():
+            path = self._path_of(i)
+            if is_source(path) and media_info(path) is None:
+                self._log(f"⚠ Camera {i + 1}: {hide_password(path[4:])} does not answer or has no picture. Its size is not known: 1280x720 is used.")
+
     def main_mode(self):
         """(resolution, fps) the main camera is set to, as texts. An additional camera on Auto uses its biggest mode."""
         m = self.main_cam()
         if not m:
-            return self.v["res"].get(), self.v["fps"].get()
-        row = self.xcam[m - 1]
+            return self._mode_of(0)
         modes = self._modes_for(self._path_of(m))
-        res, fps = row["res"].get(), row["fps"].get()
+        res, fps = self._mode_of(m)
         if res not in modes:
             res = max(modes, key=lambda x: int(x.split("x")[0]) * int(x.split("x")[1]))
         try:
@@ -1820,7 +2335,14 @@ class Recorder:
         if not ids:
             return keys
         want = {AUDIO_KEYMAP.get(self.v[AUD_KEYS[min(i, 3)]].get()) for i in ids}
-        return [k for k in keys if k in want or "mix" in want or ("mics" in want and k != "sys")]
+        return [k for k in keys if k in want or "mix" in want or ("mics" in want and k != "sys")] + [
+            f"c{i}" for i in ids if self._own_sound(i)]
+
+    def _own_sound(self, i):
+        """Is the sound of camera i that of the video file or network camera itself?"""
+        path = self._path_of(i)
+        return (self.v[AUD_KEYS[min(i, 3)]].get() == AUD_OWN and is_source(path)
+                and (media_info(path, wait=False) or {"audio": False})["audio"])
 
     def src_kind(self):
         """'camera', 'x11' (ffmpeg x11grab) or 'wayland' (PipeWire portal) for the main source."""
@@ -1914,9 +2436,9 @@ class Recorder:
     def _cam_tap_size(self, i):
         """Size of the picture ffmpeg makes for camera i's window (that camera's proportions)."""
         if i == 0:
-            res = self.v["res"].get() if self.src_kind() == "camera" else "%dx%d" % self.screen_out()
+            res = self._mode_of(0)[0] if self.src_kind() == "camera" else "%dx%d" % self.screen_out()
         else:
-            res = self.xcam[i - 1]["res"].get()
+            res = self._mode_of(i)[0]
             if "x" not in str(res):
                 modes = self._modes_for(self._path_of(i))
                 res = max(modes, key=lambda m: int(m.split("x")[0]) * int(m.split("x")[1]))
@@ -2036,9 +2558,13 @@ class Recorder:
             return [[] for _ in range(n if separate else 1)]
 
         def choice(k):
+            if f"c{ids[k]}" in akeys:              # its own sound, which only this camera has
+                return f"c{ids[k]}"
+            if not any(not is_own(a) for a in akeys):
+                return None
             key = AUDIO_KEYMAP.get(self.v[AUD_KEYS[min(ids[k], 3)]].get())
             if key == "mics":                      # every microphone, without the system sound
-                mics = [a for a in akeys if a != "sys"]
+                mics = [a for a in akeys if is_mic(a)]
                 if "sys" in akeys:
                     return "mics" if len(mics) > 1 else mics[0] if mics else None
                 key = "mix"
@@ -2063,13 +2589,19 @@ class Recorder:
     def _audio_title(self, cam, key):
         what = {"mix": "mix of all sources", "mics": "mix of the microphones", "mic": "microphone 1", "sys": "system sound",
                 "x0": "microphone 2", "x1": "microphone 3", "x2": "microphone 4"}
-        return f"Camera {cam + 1} sound ({what.get(key, key)})"
+        return f"Camera {cam + 1} sound ({'its own' if is_own(key) else what.get(key, key)})"
+
+    @staticmethod
+    def _in_mix(akeys, split):
+        """The sounds of "mix". The own sound of a file belongs to its camera: it is mixed in a joined picture, but not
+        into the files or tracks of the other cameras."""
+        return [a for a in akeys if not is_own(a)] or akeys if split else akeys
 
     @staticmethod
     def _with_own_tracks(outs, akeys):
         """What one file gets when each sound is also wanted in its own track: the same, then every sound of its mixes
         that has no track yet ('own:mic'...). A mix of one sound is that sound already."""
-        parts = [a for a in akeys if "mix" in outs or ("mics" in outs and a != "sys")]
+        parts = [a for a in akeys if "mix" in outs or ("mics" in outs and is_mic(a))]
         return outs + [f"own:{a}" for a in parts if a not in outs and len(parts) > 1]
 
     def _sound_name(self, key):
@@ -2079,6 +2611,9 @@ class Recorder:
             return "Mix of the microphones" if key == "mics" else "Mix"
         if key == "sys":
             return "System sound"
+        if is_own(key):
+            i = int(key[1:])
+            return f"Camera {i + 1}: {(self.v['device'] if i == 0 else self.xcam[i - 1]['dev']).get()}"
         n = 1 if key == "mic" else int(key[1:]) + 2
         label = (self.v["asource"] if key == "mic" else self.xmic[n - 2]["src"]).get()
         return f"Microphone {n}: {label}"
@@ -2110,6 +2645,8 @@ class Recorder:
     def _modes_for(self, path):
         if path == self._path_of(0) and self._kind_of(0) == "camera":
             return self.modes
+        if is_source(path):
+            return source_modes(path)
         if path not in self._modes_cache:
             self._modes_cache[path] = detect_modes(path) or dict(DEFAULT_MODES)
         return self._modes_cache[path]
@@ -2118,6 +2655,13 @@ class Recorder:
         """Seconds the video source idx (0 = main) is held back."""
         try:
             return max(0, min(5000, int(self.v[VDELAY_KEYS[min(idx, 3)]].get()))) / 1000.0
+        except ValueError:
+            return 0.0
+
+    def _sdelay(self, idx):
+        """Seconds the own sound of source idx is moved against its picture."""
+        try:
+            return max(-5000, min(5000, int(self.v[SDELAY_KEYS[min(idx, 3)]].get()))) / 1000.0
         except ValueError:
             return 0.0
 
@@ -2158,11 +2702,26 @@ class Recorder:
         fc.append(f"[bk{tag}][{last}]overlay=0:0:shortest=1,format=yuv420p[{dst}]")
         return fc, (w, h)
 
+    def chosen_preview_fps(self):
+        """The rate chosen for the preview, or None (Auto)."""
+        try:
+            return max(1, int(self.v["preview_fps"].get()))
+        except (TypeError, ValueError):
+            return None
+
+    def preview_fps(self, recorded=None):
+        """Pictures per second of the preview. While recording it is the rate of the recording (`recorded`), whatever is
+        chosen: what is seen is what is recorded."""
+        try:
+            return max(1, int(recorded))
+        except (TypeError, ValueError):
+            return self.chosen_preview_fps() or PREVIEW_FPS
+
     def _pv_one(self, idx, pre, pw, ph, rec_w):
         """filter_complex for a preview of one picture [0:v]: `pre` (flip, zoom, scale to pw x ph)
         and then its shape and box, the border sized as in a recording rec_w wide."""
         fc = [f"[0:v]{pre}[b0]"]
-        chains, _sz = self._deco("b0", "m0", idx, _even(pw), _even(ph), PREVIEW_FPS,
+        chains, _sz = self._deco("b0", "m0", idx, _even(pw), _even(ph), self.preview_fps(),
                                  k=pw / float(max(1, rec_w)))
         fc += chains
         fc.append(self._pv_tail("m0", pw, ph))
@@ -2170,7 +2729,7 @@ class Recorder:
 
     def _pv_tail(self, label, pw, ph):
         """Last steps of a preview picture: any size, fitted into the preview's pw x ph."""
-        return (f"[{label}]fps={PREVIEW_FPS},scale={pw}:{ph}:force_original_aspect_ratio=decrease,"
+        return (f"[{label}]fps={self.preview_fps()},scale={pw}:{ph}:force_original_aspect_ratio=decrease,"
                 f"pad={pw}:{ph}:(ow-iw)/2:(oh-ih)/2:black,format=rgb24[vp]")
 
     def _corner_of(self, idx):
@@ -2232,11 +2791,11 @@ class Recorder:
     def _cam_size(self, i):
         try:
             if i == 0:
-                wh = self.screen_out() if self.src_kind() != "camera" else res_wh(self.v["res"].get())
+                wh = self.screen_out() if self.src_kind() != "camera" else res_wh(self._mode_of(0)[0])
             elif i == self.main_cam():
                 wh = res_wh(self.main_mode()[0])
             else:
-                wh = res_wh(self.xcam[i - 1]["res"].get())
+                wh = res_wh(self._mode_of(i)[0])
         except Exception:
             wh = None
         return wh or (1920, 1080)
@@ -2721,8 +3280,7 @@ class Recorder:
     def _high_res(self, i):
         """True when camera i is set above 1080p, where cameras often stop zooming."""
         try:
-            label = self.v["res"].get() if i == 0 else self.xcam[i - 1]["res"].get()
-            wh = res_wh(label)
+            wh = res_wh(self._mode_of(i)[0])
         except (IndexError, KeyError):
             return False
         return bool(wh) and (wh[0] > 1920 or wh[1] > 1080)
@@ -2940,7 +3498,7 @@ class Recorder:
         except ValueError:
             cur = lo
         target = cur if cur - lo >= (hi - lo) * 0.25 else lo + (hi - lo) // 2
-        dev, res, fps = self._path_of(self.ctl), self.v["res"].get(), self.v["fps"].get()
+        dev, (res, fps) = self._path_of(self.ctl), self._mode_of(0)
         if self.ctl > 0:
             row = self.xcam[self.ctl - 1]
             size, rate = pick_mode_for(self._modes_for(dev), (0, 0), wanted=row["res"].get(),
@@ -3256,6 +3814,49 @@ class Recorder:
             threading.Thread(target=portal.close, daemon=True).start()
         p.feeder = p.portal = None
 
+    # ---- hearing the video files and network cameras
+    def _add_players(self, cmd, multi, recording=False):
+        """The command with one more output for each video file or network camera that is used with its own sound; see
+        _start_players. `multi`: the command holds the sources back by their Delay."""
+        self._player_pipes, n, ids, more = [], -1, self._ctl_ids(), []
+        for k in [k for k, a in enumerate(cmd) if a == "-i"]:
+            n += 1
+            src = cmd[k + 1]
+            i = next((i for i in ids if self._own_sound(i) and self._path_of(i) == "url:" + input_address(src)), None)
+            if i is not None:
+                r, w = os.pipe()
+                # ffmpeg decodes several pictures at once, so they come later than the sound: not for a preview, unless it is very
+                # large. Else the sound waits for them.
+                info = media_info(self._path_of(i), wait=False) or {"w": 0, "h": 0, "fps": 30}
+                wait = 0.0
+                if recording or info["w"] * info["h"] > 2560 * 1440:
+                    wait = min(os.cpu_count() or 1, 15) / info["fps"]
+                else:
+                    more.append(k)
+                fill = "aresample=async=1" + ("" if is_network(self._path_of(i)[4:]) else ":min_hard_comp=0.005")     # see _sound_graph
+                self._player_pipes.append((r, w, (self._vdelay(i) if multi else 0) + self._sdelay(i) + wait))
+                cmd = cmd + ["-map", f"{n}:a:0", "-af", f"{fill},{AHEAD}", "-ac", "2", "-ar", str(SoundPlayer.RATE), "-f", "s16le", f"pipe:{w}"]
+        for k in reversed(more):
+            cmd = cmd[:k] + ["-thread_type", "slice"] + cmd[k:]
+        return cmd
+
+    def _start_players(self, started=True):
+        """After ffmpeg was started (or could not be): our copies of the pipes are closed, and the sound is played."""
+        self._players = []
+        for r, w, delay in self._player_pipes:
+            os.close(w)
+            if started:
+                self._players.append(SoundPlayer(r, self.v["listen_dev"].get(), self.v["listen_vol"].get(), delay, self.lines.put))
+            else:
+                os.close(r)
+        self._player_pipes = []
+
+    def heard_twice(self):
+        """Is the played sound also recorded as part of the system sound?"""
+        dev = self.v["listen_dev"].get()
+        return "sys" in self.sounds_in_use() and any(self._own_sound(i) for i in self._ctl_ids()) and (
+            dev == "default" or dev + ".monitor" == default_monitor())
+
     def _start_preview(self):
         if self.proc or self.test_proc or self.preview_proc or self._feed_job:
             return
@@ -3273,14 +3874,18 @@ class Recorder:
         self._prepare_camera()
         self._prepare_cam_taps()
         cmd = self.build_preview_command()
+        if self.v["listen"].get():
+            cmd = self._add_players(cmd, any(str(a).startswith(CLOCK) for a in cmd))
         self._log("$ " + " ".join(shlex.quote(c) for c in cmd))
         try:
             p = self._spawn(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            pass_fds=self._spawn_taps())
+                            pass_fds=self._spawn_taps() + tuple(w for _r, w, _d in self._player_pipes))
         except OSError as e:
+            self._start_players(False)
             self._close_cam_taps()
             messagebox.showerror("Failed to start ffmpeg", str(e))
             return
+        self._start_players()
         self._attach_cam_readers()
         pw, ph = self._preview_dims()
         self.preview_proc = p
@@ -3335,20 +3940,22 @@ class Recorder:
             self._with_feed(self._test_go)
 
     def _build_test_cam(self, i):
+        self._know_sources()
         return rewrite_inputs(self._build_test_cam_raw(i))
 
     def _build_test_cam_raw(self, i):
         """Test run of additional camera i on its own: its recorded mode, its zoom, flip, shape and
         box, encoded and thrown away, with a small live picture."""
         v = self._values()
-        row = self.xcam[i - 1]
         dev = self._path_of(i)
+        want, want_fps = (self.xcam[i - 1][k].get() for k in ("res", "fps"))
+        if is_source(dev):
+            want, want_fps = source_pick(dev, want, want_fps)
         try:
             base_fps = int(v["fps"])
         except (TypeError, ValueError):
             base_fps = 30
-        size, rate = pick_mode_for(self._modes_for(dev), (0, 0), wanted=row["res"].get(),
-                                   wanted_fps=row["fps"].get(), fps=base_fps)
+        size, rate = pick_mode_for(self._modes_for(dev), (0, 0), wanted=want, wanted_fps=want_fps, fps=base_fps)
         self._solo_size, self._solo_rate = size, int(rate)
         sw, sh = res_wh(size)
         cmd = ["ffmpeg", "-hide_banner", "-nostdin"]
@@ -3400,8 +4007,8 @@ class Recorder:
                 except ValueError:
                     want = 30
                 used = self.sounds_in_use()
-                info = {"res": self._res_label(), "fps": want, "mic": any(k != "sys" for k in used), "mon": "sys" in used}
-                info["audio"] = info["mic"] or info["mon"]
+                info = {"res": self._res_label(), "fps": want, "mic": any(is_mic(k) for k in used), "mon": "sys" in used}
+                info["audio"] = bool(used)
             pw, ph = self._preview_dims()
         finally:
             self._solo = None
@@ -3773,9 +4380,8 @@ class Recorder:
         """(size, fps) each additional camera is recorded at: its own choice, or automatic."""
         out = []
         for k, path in enumerate(cams, start=1):
-            row = self.xcam[ids[k] - 1]
-            out.append(pick_mode_for(self._modes_for(path), cells[k], wanted=row["res"].get(),
-                                     wanted_fps=row["fps"].get(), fps=fps, split=split))
+            res, rate = self._mode_of(ids[k])
+            out.append(pick_mode_for(self._modes_for(path), cells[k], wanted=res, wanted_fps=rate, fps=fps, split=split))
         return out
 
     def _sound_sources(self, v):
@@ -3795,13 +4401,15 @@ class Recorder:
             adel.append(self._mic_delay_s(v, "mon_delay"))
         asrc += self.extra_mics()
         adel += self.extra_mic_delays()
-        return asrc, adel, self.sounds_in_use()       # (in the same order as asrc)
+        keys = self.sounds_in_use()                   # (in the same order as asrc)
+        own = [k for k in keys if is_own(k)]          # these come with the picture: no input of their own
+        return asrc + [(None, 1.0)] * len(own), adel + [0.0] * len(own), keys
 
-    def _sound_graph(self, v, asrc, akeys, base, plan, test=False):
-        """Filter chains from the sound inputs (the first one is input number `base`) to what `plan` asks for (see
+    def _sound_graph(self, v, asrc, akeys, nums, plan, test=False, split=False):
+        """Filter chains from the sound inputs (their input numbers are `nums`) to what `plan` asks for (see
         audio_plan): volumes, effects, ducking and mix. Returns (chains, {key: labels, one for every use}).
         A sound in its own track ('own:mic') has its volume and microphone effects, but no ducking and master effects."""
-        fc = []
+        fc, mixed_keys = [], self._in_mix(akeys, split)
         mix_needed = any("mix" in outs for outs in plan)
         mics_needed = any("mics" in outs for outs in plan)      # a second mix, without the system sound
         direct = {}
@@ -3816,23 +4424,27 @@ class Recorder:
         if duck:
             jm, js = akeys.index("mic"), akeys.index("sys")
         for j, (_src, g) in enumerate(asrc):
-            users = (1 if mix_needed else 0) + (1 if mics_needed and akeys[j] != "sys" else 0) + direct.get(akeys[j], 0)
+            users = (1 if mix_needed and akeys[j] in mixed_keys else 0) + (1 if mics_needed and is_mic(akeys[j]) else 0) + direct.get(akeys[j], 0)
             pools[j] = []
             if duck and j == jm:
                 users += 1                    # one more copy steers the ducking
             own = sum(outs.count(f"own:{akeys[j]}") for outs in plan)
             if users + own == 0:
                 continue  # nobody uses this source: leave the input unconnected
-            chain = ([f"volume={g:.2f}"] if abs(g - 1) > 0.001 else []) + [
-                "aresample=async=1:first_pts=0"]
-            if mic_fx and akeys[j] != "sys":
+            chain = ([f"volume={g:.2f}"] if abs(g - 1) > 0.001 else []) + ["aresample=async=1:first_pts=0"]
+            if is_own(akeys[j]) and not is_network(self._path_of(int(akeys[j][1:]))[4:]):
+                # a file has a few ms without sound where it starts again: fill them each time, not when they add up to 0.1 s
+                chain = ["aresample=async=1:first_pts=0:min_hard_comp=0.005"]
+            if is_own(akeys[j]) and self._sdelay(int(akeys[j][1:])):
+                chain.insert(-1, f"asetpts=PTS+({self._sdelay(int(akeys[j][1:])):.3f})/TB")
+            if mic_fx and is_mic(akeys[j]):
                 chain.append(mic_fx)
             if own:                           # its own track is taken before the ducking
-                fc.append(f"[{base + j}:a]{','.join(chain)},asplit={own + 1}[i{j}]" + "".join(f"[own{j}_{t}]" for t in range(own)))
+                fc.append(f"[{nums[j]}:a]{','.join(chain)},asplit={own + 1}[i{j}]" + "".join(f"[own{j}_{t}]" for t in range(own)))
                 labels[f"own:{akeys[j]}"] = [f"own{j}_{t}" for t in range(own)]
                 source, chain = f"[i{j}]", ["anull"]
             else:
-                source = f"[{base + j}:a]"
+                source = f"[{nums[j]}:a]"
             if duck and j == js:
                 amt = max(1, min(10, int(v["duck_amt"])))
                 fc.append(f"{source}{','.join(chain)}[sraw]")
@@ -3853,7 +4465,8 @@ class Recorder:
             if not needed:
                 continue
             m = sum(outs.count(name) for outs in plan)
-            ins = [pools[j].pop(0) for j in range(len(asrc)) if name == "mix" or akeys[j] != "sys"]
+            ins = [pools[j].pop(0) for j in range(len(asrc))
+                   if (akeys[j] in mixed_keys if name == "mix" else is_mic(akeys[j]))]
             if len(ins) == 1:
                 mixed = f"[{ins[0]}]anull"
             else:
@@ -3887,7 +4500,7 @@ class Recorder:
             cmd += (["-thread_queue_size", "1024"] + (["-itsoffset", f"{d:.3f}"] if d > 0 else [])
                     + ["-f", "pulse", "-i", src])
         outs = self._with_own_tracks(["mix"], akeys) if v["sound_tracks"] else ["mix"]
-        fc, labels = self._sound_graph(v, asrc, akeys, 0, [outs])
+        fc, labels = self._sound_graph(v, asrc, akeys, range(len(asrc)), [outs])
         enc = audio_encoder_args({"acodec": self.v["acodec"].get(), "abitrate": v["abitrate"]})
         cmd += ["-filter_complex", ";".join(fc)]
         base_path, ext = os.path.splitext(out_path)
@@ -3963,9 +4576,13 @@ class Recorder:
         # ---- audio inputs
         base = n + (1 if bg_idx is not None else 0)
         for (src, _g), d in zip(asrc, adel):
+            if src is None:
+                continue
             tot = max(0.0, delay) + d  # the audio delay (positive) + this microphone's Delay
             cmd += (["-thread_queue_size", "1024"] + (["-itsoffset", f"{tot:.3f}"] if tot > 0 else [])
                     + ["-f", "pulse", "-i", src])
+        nums = [ids.index(int(a[1:])) if is_own(a) else base + j for j, a in enumerate(akeys)]
+        mixed = self._in_mix(akeys, separate)
 
         # ---- filter graph
         zoom_vf = self._primary_vf(v, kind)
@@ -3982,6 +4599,10 @@ class Recorder:
             srcs = [src0] + [tuple(int(x) for x in sizes[k].split("x")) for k in range(1, n)]
             fc += self._compose_graph(pres, cells, layout, W, H, fps, ids, positions, srcs=srcs,
                                       bg_idx=bg_idx)
+            if any(map(is_own, akeys)):
+                # The joined picture changes whenever one of its sources does, up to twice per frame, and the encoder then
+                # runs two frames late: too much beside the sound of the same file.
+                fc = [f.replace("[m0]", "[j0]") for f in fc] + [f"[j0]fps={fps}[m0]"]
         if separate:
             for k in range(1, n):
                 chain = [f"fps={fps}"]
@@ -4010,10 +4631,10 @@ class Recorder:
             if grid:
                 for k in range(n):
                     fc.append(f"[m{k}]split=2[r{k}][t{k}]")
-                fc += self._grid_filters([f"t{k}" for k in range(n)], pw, ph)
+                fc += self._grid_filters([f"t{k}" for k in range(n)], pw, ph, fps)
             else:
                 fc.append(f"[m{ksel}]split=2[r{ksel}][p0]")
-                fc.append(f"[p0]fps={PREVIEW_FPS},scale={pw}:{ph}:force_original_aspect_ratio=decrease,"
+                fc.append(f"[p0]fps={self.preview_fps(fps)},scale={pw}:{ph}:force_original_aspect_ratio=decrease,"
                           f"pad={pw}:{ph}:(ow-iw)/2:(oh-ih)/2:black,format=rgb24[vp]")
         # live stream: one picture, the joined one or the camera "Controls for"
         op = self._out_plan(v, tracks, test)
@@ -4054,16 +4675,16 @@ class Recorder:
         own_tracks = v["sound_tracks"] and not test
         n_chosen = len(plan[0])                       # (with separate video tracks: those the cameras chose)
         if own_tracks:
-            plan = [self._with_own_tracks(outs, akeys) for outs in plan]
+            plan = [self._with_own_tracks(outs, mixed) for outs in plan]
         n_extra_mix = (1 if own_net else 0) + (1 if whip else 0)
         if n_extra_mix and any_audio:
             plan = plan + [["mix"]] * n_extra_mix  # the live outputs get the mix of the sources
         if any_audio:
-            chains, labels = self._sound_graph(v, asrc, akeys, base, plan, test)
+            chains, labels = self._sound_graph(v, asrc, akeys, nums, plan, test, separate)
             fc += chains
         tap_out = []
         if not test:
-            fc, tap_out = self._tap_graph(fc, ids)
+            fc, tap_out = self._tap_graph(fc, ids, fps)
         cmd += ["-filter_complex", ";".join(fc)]
 
         # ---- outputs
@@ -4080,8 +4701,8 @@ class Recorder:
 
         def first_input(key):                      # the sound input whose start counts for the sync
             if key == "mics":
-                return base + next(j for j, a in enumerate(akeys) if a != "sys")
-            return base + (0 if key == "mix" else akeys.index(key))
+                return nums[next(j for j, a in enumerate(akeys) if is_mic(a))]
+            return nums[akeys.index(mixed[0] if key == "mix" else key)]
 
         if tracks:  # one file, one video track per camera, and sound tracks
             o = []
@@ -4153,11 +4774,13 @@ class Recorder:
         return cmd
 
     def build_command(self, out_path, preview=False, test=False):
+        self._know_sources()
         cmd = rewrite_inputs(self._build_command_raw(out_path, preview, test))
         self._timed = {}
         if (not test and self.v["auto_sync"].get() and self.main_cam() is not None
                 and (self.src_kind() != "camera" or self.extra_cams())):
             cmd, self._timed = one_clock(cmd)
+            cmd = read_ahead(cmd)
         return cmd     # (one camera with its sound is corrected afterwards: see _maybe_fix_sync)
 
     def _build_command_raw(self, out_path, preview=False, test=False):
@@ -4169,7 +4792,7 @@ class Recorder:
         if self.main_cam() is None:
             return self._build_audio_only(v, out_path)
         if (self.extra_cams() or self.extra_mics() or v["layout"] == LAYOUT_BG
-                or self._deco_on(self.main_cam() or 0)
+                or self._deco_on(self.main_cam() or 0) or any(is_own(k) for k in self.sounds_in_use())
                 or (v["sound_tracks"] and not test and len(self.sounds_in_use()) > 1) or (not test and (
                     self._stream_target(v) or v["hls_on"] or v["dash_on"] or v["whip_on"]
                     or v["vcam_on"]))):
@@ -4223,6 +4846,8 @@ class Recorder:
                       + (",volumedetect" if test else "") + "[aout]")
                 cmd += ["-filter_complex", fc, "-map", "0:v:0", "-map", "[aout]"]
         zoom_vf = ",".join(p for p in (self._primary_vf(v, kind), self._whole_fx(*self._cam_size(main))) if p)
+        if not zoom_vf and is_source(self.cam_path()) and source_fit(self.cam_path(), v["res"], v["fps"]):
+            zoom_vf = "null"                         # (rewrite_inputs puts the scaling in front of it)
         if v["hw"]:
             chain = [c for c in (zoom_vf, "format=nv12", "hwupload") if c]
             cmd += ["-vf", ",".join(chain)]
@@ -4244,7 +4869,7 @@ class Recorder:
         if preview:
             pw, ph = self._preview_dims()
             pz = self._view_filter()
-            vf = f"fps={PREVIEW_FPS}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
+            vf = f"fps={self.preview_fps(v['fps'])}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
             if mix:
                 cmd += ["-map", "0:v:0"]
             cmd += ["-an", "-vf", vf, "-pix_fmt", "rgb24"]
@@ -4278,7 +4903,7 @@ class Recorder:
         return base + wall + ["-f", "rawvideo", "-pixel_format", "yuv420p",
                               "-video_size", f"{cw}x{ch}", "-framerate", str(fps), "-i", "pipe:0"]
 
-    def _tap_graph(self, fc, ids):
+    def _tap_graph(self, fc, ids, recorded=None):
         """Cameras that have their own preview window get their own picture out of ffmpeg: the input
         is split, one copy feeds the normal graph, the other goes to a pipe of its own.
         Returns (filter chains, extra output arguments)."""
@@ -4297,12 +4922,12 @@ class Recorder:
             if used:
                 fc.append(f"[{k}:v]split=2[x{k}a][x{k}b]")
             fc.append((f"[x{k}b]" if used else f"[{k}:v]") + (view + "," if view else "") +
-                      f"fps={PREVIEW_FPS},scale={w}:{h}:force_original_aspect_ratio=decrease,"
+                      f"fps={self.preview_fps(recorded)},scale={w}:{h}:force_original_aspect_ratio=decrease,"
                       f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,format=rgb24[cp{k}]")
             extra += ["-map", f"[cp{k}]", "-an", "-f", "rawvideo", "-pix_fmt", "rgb24", f"pipe:{t['fd']}"]
         return fc, extra
 
-    def _grid_filters(self, labels, pw, ph):
+    def _grid_filters(self, labels, pw, ph, recorded=None):
         """Tiles (one per label) joined into one pw x ph picture [vp]: every camera in its own
         cell, side by side for two, 2 columns for more."""
         n = len(labels)
@@ -4311,7 +4936,7 @@ class Recorder:
         tw, th = (pw // cols) // 2 * 2, (ph // rows) // 2 * 2
         fc = []
         for k, lab in enumerate(labels):
-            fc.append(f"[{lab}]fps={PREVIEW_FPS},scale={tw}:{th}:force_original_aspect_ratio=decrease,"
+            fc.append(f"[{lab}]fps={self.preview_fps(recorded)},scale={tw}:{th}:force_original_aspect_ratio=decrease,"
                       f"pad={tw}:{th}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuv420p[g{k}]")
         if n == 1:
             joined = "g0"
@@ -4337,7 +4962,7 @@ class Recorder:
         src_wh = {}  # k -> (size of the input, width of the recorded picture)
         for k, i in enumerate(ids):
             if i == 0 and kind != "camera":
-                cmd += self._video_input(PREVIEW_FPS, want=self._preview_dims())
+                cmd += self._video_input(self.preview_fps(), want=self._preview_dims())
                 src_wh[k] = (self._preview_dims(), self.screen_out()[0])
             else:
                 path = self._path_of(i)
@@ -4345,15 +4970,14 @@ class Recorder:
                 if i == 0:
                     res, fps = v["res"], v["fps"]
                 else:
-                    row = self.xcam[i - 1]
-                    res, fps = row["res"].get(), row["fps"].get()
+                    res, fps = self._mode_of(i)
                 if res not in modes:
                     res = max(modes, key=lambda m: int(m.split("x")[0]) * int(m.split("x")[1]))
                 try:
                     fps = int(fps)
                 except (TypeError, ValueError):
                     fps = min(modes[res], key=lambda f: abs(f - 30))
-                mode_res, mode_fps = pick_preview_mode(modes, res, fps, tw)
+                mode_res, mode_fps = pick_preview_mode(modes, res, fps, tw, self.chosen_preview_fps())
                 if self._cam_hw(i):
                     mode_res, mode_fps = res, fps
                 cmd += ["-f", "v4l2", "-input_format", "mjpeg", "-video_size", mode_res,
@@ -4365,7 +4989,7 @@ class Recorder:
                     (sw, sh), rw = src_wh[k]
                     fc.append(f"[{k}:v]{view or 'null'}[u{k}]")
                     chains, _sz = self._deco(f"u{k}", f"t{k}", i, _even(sw), _even(sh),
-                                             PREVIEW_FPS, k=sw / float(max(1, rw)))
+                                             self.preview_fps(), k=sw / float(max(1, rw)))
                     fc += chains
                 else:
                     fc.append(f"[{k}:v]{view or 'null'}[t{k}]")
@@ -4373,7 +4997,7 @@ class Recorder:
             fc += self._grid_filters([f"t{k}" for k in range(n)], pw, ph)
         else:  # only the selected camera in the main picture (the others go to their windows)
             ks = ids.index(self.ctl) if self.ctl in ids else 0
-            fc.append(f"[t{ks}]fps={PREVIEW_FPS},scale={pw}:{ph}:force_original_aspect_ratio=decrease,"
+            fc.append(f"[t{ks}]fps={self.preview_fps()},scale={pw}:{ph}:force_original_aspect_ratio=decrease,"
                       f"pad={pw}:{ph}:(ow-iw)/2:(oh-ih)/2:black,format=rgb24[vp]")
         fc, extra = self._tap_graph(fc, ids)
         return cmd + ["-filter_complex", ";".join(fc), "-map", "[vp]", "-f", "rawvideo", "pipe:1"] + extra
@@ -4382,8 +5006,7 @@ class Recorder:
         """Live preview of one additional camera (the one chosen in "Controls for")."""
         path = self._path_of(c)
         modes = self._modes_for(path)
-        row = self.xcam[c - 1]
-        res, fps = row["res"].get(), row["fps"].get()
+        res, fps = self._mode_of(c)
         if res not in modes:  # Auto: the biggest mode the camera has
             res = max(modes, key=lambda m: int(m.split("x")[0]) * int(m.split("x")[1]))
         try:
@@ -4391,12 +5014,12 @@ class Recorder:
         except (TypeError, ValueError):
             fps = min(modes[res], key=lambda f: abs(f - 30))
         pw, ph = self._preview_dims()
-        mode_res, mode_fps = pick_preview_mode(modes, res, fps, pw)
+        mode_res, mode_fps = pick_preview_mode(modes, res, fps, pw, self.chosen_preview_fps())
         if self._cam_hw(c):  # the camera's own zoom depends on the mode: use the recorded one
             mode_res, mode_fps = res, fps
         pw, ph = preview_size(res, self._box())
         pz = self._view_final(c)
-        vf = f"fps={PREVIEW_FPS}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
+        vf = f"fps={self.preview_fps()}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
         head = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "warning",
                 "-fflags", "nobuffer", "-f", "v4l2", "-input_format", "mjpeg",
                 "-video_size", mode_res, "-framerate", str(mode_fps), "-i", path]
@@ -4429,17 +5052,17 @@ class Recorder:
         cmd = (["ffmpeg", "-hide_banner"] + ([] if kind == "wayland" else ["-nostdin"]) +
                ["-loglevel", "warning", "-fflags", "nobuffer"])
         if kind == "camera":
-            mode_res, mode_fps = pick_preview_mode(self._modes_for(self.cam_path()), v["res"], fps, cells[0][0])
+            mode_res, mode_fps = pick_preview_mode(self._modes_for(self.cam_path()), v["res"], fps, cells[0][0], self.chosen_preview_fps())
             if self._cam_hw(ids[0]):  # the camera's zoom depends on the mode: use the recorded one
                 mode_res, mode_fps = v["res"], fps
             cmd += ["-f", "v4l2", "-input_format", "mjpeg", "-video_size", mode_res,
                     "-framerate", str(mode_fps), "-i", self.cam_path()]
         else:
-            cmd += self._video_input(PREVIEW_FPS, want=self._preview_dims())
+            cmd += self._video_input(self.preview_fps(), want=self._preview_dims())
         for k, path in enumerate(cams, start=1):
             size, rate = rec_modes[k - 1]
             if not self._cam_hw(ids[k]):
-                size, rate = pick_preview_mode(self._modes_for(path), size, rate, cells[k][0])
+                size, rate = pick_preview_mode(self._modes_for(path), size, rate, cells[k][0], self.chosen_preview_fps())
             cmd += ["-f", "v4l2", "-input_format", "mjpeg", "-video_size", size,
                     "-framerate", str(rate), "-i", path]
         bg_idx = None
@@ -4448,17 +5071,21 @@ class Recorder:
             cmd += ["-i", self._bg_file()]
         pres = [self._cam_view(ids[k]) for k in range(n)]
         srcs = [src0] + [tuple(int(x) for x in rec_modes[k][0].split("x")) for k in range(n - 1)]
-        fc = self._compose_graph(pres, cells, layout, pw, ph, PREVIEW_FPS, ids, positions,
+        fc = self._compose_graph(pres, cells, layout, pw, ph, self.preview_fps(), ids, positions,
                                  all_fps=True, srcs=srcs, ref_w=W, bg_idx=bg_idx)
-        fc = self._wrap_whole(fc, [0], pw, ph, PREVIEW_FPS)
+        fc = self._wrap_whole(fc, [0], pw, ph, self.preview_fps())
         fc.append(f"[m0]scale={pw}:{ph},format=rgb24[vp]")
         fc, extra = self._tap_graph(fc, ids)
         return cmd + ["-filter_complex", ";".join(fc), "-map", "[vp]", "-f", "rawvideo", "pipe:1"] + extra
 
     def build_preview_command(self):
-        cmd = rewrite_inputs(self._build_preview_command_raw())
+        self._know_sources()
+        cmd = rewrite_inputs(self._build_preview_command_raw(), rates=False)     # (the graph has the rate of the preview)
         if self.v["auto_sync"].get() and self.extra_cams() and cmd.count("-i") > 1:     # as in a recording: see build_command
-            cmd = one_clock(cmd, [self._vdelay(i) for i in self._ctl_ids()])[0]
+            delays = [self._vdelay(i) for i in self._ctl_ids()]
+            cmd, timed = one_clock(cmd, delays)
+            if timed:
+                cmd = files_live(cmd, delays)
         return cmd
 
     def _build_preview_command_raw(self):
@@ -4475,10 +5102,10 @@ class Recorder:
         if self.src_kind() != "camera":
             pw, ph = self._preview_dims()
             pz = self._view_final(0)
-            vf = f"fps={PREVIEW_FPS}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
+            vf = f"fps={self.preview_fps()}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
             head = (["ffmpeg", "-hide_banner"] + ([] if self.src_kind() == "wayland" else ["-nostdin"])
                     + ["-loglevel", "warning", "-fflags", "nobuffer"]
-                    + self._video_input(PREVIEW_FPS, want=self._preview_dims()))
+                    + self._video_input(self.preview_fps(), want=self._preview_dims()))
             if self._deco_on(0):
                 return head + self._pv_one(0, vf, pw, ph, self.screen_out()[0])
             return head + ["-vf", vf, "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]
@@ -4487,7 +5114,7 @@ class Recorder:
         except ValueError:
             fps = 30
         res = self.main_mode()[0]
-        mode_res, mode_fps = pick_preview_mode(self._modes_for(self.cam_path()), res, fps, self._preview_dims()[0])
+        mode_res, mode_fps = pick_preview_mode(self._modes_for(self.cam_path()), res, fps, self._preview_dims()[0], self.chosen_preview_fps())
         if self._cam_hw(main):
             # The camera's own zoom is not the same amount in every camera mode (many cameras
             # limit or change it at higher resolutions). So with camera zoom the preview opens
@@ -4495,7 +5122,7 @@ class Recorder:
             mode_res, mode_fps = res, fps
         pw, ph = preview_size(res, self._box())
         pz = self._view_final(main)
-        vf = f"fps={PREVIEW_FPS}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
+        vf = f"fps={self.preview_fps()}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
         head = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "warning",
                 "-fflags", "nobuffer", "-f", "v4l2", "-input_format", "mjpeg",
                 "-video_size", mode_res, "-framerate", str(mode_fps),
@@ -4643,6 +5270,8 @@ class Recorder:
         want_preview = bool(self.v["rec_preview"].get()) and not self.rec_sound_only
         self._prepare_cam_taps()
         cmd = self.build_command(self.out_path, preview=want_preview)
+        if self.v["listen"].get() and self.v["listen_rec"].get():
+            cmd = self._add_players(cmd, True, recording=True)
         self._save_config()
         self._prepare_camera()
         self._drain_lines()
@@ -4654,6 +5283,8 @@ class Recorder:
         self._noise_seen = self._noise_noted = False
         self._log("$ " + " ".join(shlex.quote(c) for c in cmd))
         self._log_audio_sources()
+        if self._player_pipes and self.heard_twice():
+            self._log("Note: what you listen to is also part of the system sound, so the recording has it twice.")
         if self.rec_sound_only:
             self._log("No camera or screen is in use: only the sound is recorded.")
             if any(self.v[k].get() for k in ("stream_on", "hls_on", "dash_on", "whip_on", "vcam_on")):
@@ -4672,11 +5303,13 @@ class Recorder:
             self.proc = self._spawn(
                 cmd, stderr=subprocess.PIPE,
                 stdout=subprocess.PIPE if want_preview else subprocess.DEVNULL,
-                pass_fds=self._spawn_taps())
+                pass_fds=self._spawn_taps() + tuple(w for _r, w, _d in self._player_pipes))
         except OSError as e:
+            self._start_players(False)
             self._close_cam_taps()
             messagebox.showerror("Failed to start ffmpeg", str(e))
             return
+        self._start_players()
         self._attach_cam_readers()
         if want_preview:
             pw, ph = self._preview_dims()
@@ -4721,6 +5354,20 @@ class Recorder:
             self.lines.put(buf.decode("utf-8", "replace"))
 
     # ---- how long to keep recording after Stop, from the encoder's speed
+    def _true_progress(self, line):
+        """ffmpeg's progress line has the time of the output that is furthest. That is the sound that is played, when there is
+        one (see AHEAD): the line with the time and speed of the recording."""
+        m = re.search(r"time=(\d+):(\d+):([\d.]+)", line)
+        past = time.time() - self._rec_t0
+        if not m:
+            return line
+        out = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+        if out < past + AHEAD_BY / 2:
+            return line
+        out = max(0.0, out - AHEAD_BY)
+        line = line.replace(m.group(0), f"time={int(out // 3600):02d}:{int(out // 60 % 60):02d}:{out % 60:05.2f}")
+        return re.sub(r"speed=\s*[\d.e+]+x", f"speed={out / max(0.1, past):.3g}x", line)
+
     def _note_progress(self, line):
         """Remember how far the encoder has got (the 'time=' of ffmpeg's progress line)."""
         m = re.search(r"time=(\d+):(\d+):([\d.]+)", line)
@@ -4741,6 +5388,10 @@ class Recorder:
             return None
         t1, o1 = h[-1]
         recent = [x for x in h if x[0] >= t1 - 4.0]  # the last 4 seconds only
+        # the time before the first picture is no measure of the speed, unless the encoder is far behind by now
+        begun = [x for x in recent if x[1] > 0]
+        if begun and (t1 - begun[0][0] >= 1.0 or (t1 - self._rec_t0) - o1 < 1.0):
+            recent = begun
         (t0, o0) = recent[0]
         if t1 - t0 < 1.0:
             return None
@@ -4759,6 +5410,8 @@ class Recorder:
         out = h[-1][1]
         at_press = (now - self._rec_t0) - self._lag_min  # media time of the moment of Stop
         target = at_press + delay
+        if at_press - out < 0.7:      # not behind: a speed below 1 is only the uneven pace of the sources. If something is
+            return 0.0, target        # still missing after the delay, it is waited for (see _caught_up)
         need = max(0.0, target - out) / min(speed, 4.0)
         extra = max(0.0, need - delay)
         if extra > 0:
@@ -4842,6 +5495,7 @@ class Recorder:
 
         if self.proc:
             if last_stat:
+                last_stat = self._true_progress(last_stat)
                 self._note_progress(last_stat)
             if last_stat and not self.stopping:
                 m_t = re.search(r"time=(\S+)", last_stat)
@@ -4926,6 +5580,9 @@ class Recorder:
                       + ", ".join(unused) + ".")
             if not used:
                 self._log("⚠ This recording has no sound.")
+        for key in used:
+            if is_own(key):
+                self._log("Sound: " + self._sound_name(key) + ", its own sound.")
         for who, label in labels:
             src = self.mic_map.get(label, label)
             info = source_info(src)
@@ -4965,7 +5622,7 @@ class Recorder:
             self.lbl_status.config(text="Idle")
             self.lbl_saved.config(text="Saved: " + shorten(os.path.basename(self.out_path)))
             self._log(f"Finished ({elapsed:.0f}s). Saved to {self.out_path}")
-            if any(k != "sys" for k in self.sounds_in_use()):
+            if any(is_mic(k) for k in self.sounds_in_use()):
                 self._check_silence(self.out_path)
             for extra in self._out_extras:
                 if os.path.exists(extra):
@@ -5088,6 +5745,7 @@ class Recorder:
         v = self._values()
         held = [(f"Camera {i + 1}", self._vdelay(i)) for i in ids]
         held += [(n, self._mic_delay_s(v, k)) for n, k, on in (("Microphone 1", "mic_delay", "audio"), ("System sound", "mon_delay", "monitor")) if v[on]]
+        held += [(f"sound of camera {i + 1}", self._sdelay(i)) for i in ids if self._own_sound(i)]
         held = [f"{n} {s * 1000:.0f} ms" for n, s in held if s]
         if held:
             self._log("Sync: delays set by hand, added to that: " + ", ".join(held) + ". Set them to 0 if they were for the start times.")

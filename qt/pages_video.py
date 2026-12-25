@@ -7,8 +7,9 @@ import re
 from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QCheckBox, QLabel, QMenu, QSizePolicy, QSplitter
-from qtbase import (QComboBox, QFileDialog, QGridLayout, QInputDialog, QPushButton, QSlider, QVBoxLayout, control_height,
+from qtbase import (QComboBox, QFileDialog, QGridLayout, QPushButton, QSlider, QVBoxLayout, control_height,
                     QWidget, SettingsPage, VIDEO_UI, PREVIEW_UI, OpenFilter, widget_get, widget_set)
+from sources import SourceList
 
 
 def fill_combo(cb, items, data=None):
@@ -32,8 +33,8 @@ class EnginePage(SettingsPage):
         return getattr(self.host, "engine", None) if self.host is not None else None
 
 
-class VideoPage(EnginePage):
-    """Sources, Layout, Appearance and Encoding."""
+class VideoPage(SourceList, EnginePage):
+    """Sources, Other Sources (sources.py), Layout, Appearance and Encoding."""
     STATIC = (("layout", "LAYOUTS"), ("bg_arr", "BG_ARRANGEMENTS"), ("bg_size", "BG_SIZES"),
               ("pip_grid", "PIP_GRIDS"), ("capture", "CAPTURE_MODES"), ("codec", "VIDEO_CODECS"),
               ("preset", "ENC_PRESETS"), ("hwapi", "HW_APIS"), ("rc", "RATE_MODES"),
@@ -48,6 +49,8 @@ class VideoPage(EnginePage):
         self._resolving = False
         self._pip_prev = 3
         self.pos_btns = {}
+        self.answer = QTimer(singleShot=True)        # runs while a network camera is asked for its size
+        self.answer.timeout.connect(self.network_answered)
         super().__init__(core, cfg, preset, ui_path, parent)
 
     def _bind(self):
@@ -82,9 +85,10 @@ class VideoPage(EnginePage):
                 cb = self.bound.get(f"{stem}{n}")
                 if isinstance(cb, QComboBox) and cb.count() == 0:
                     cb.addItems([str(x) for x in getattr(core, const)])
-            cb = self.bound.get(f"aud{n}")
-            if isinstance(cb, QComboBox):
-                cb.setProperty("by_data", True)
+            pre = f"cam{n}_" if n > 1 else ""
+            for key in (f"aud{n}", pre + "res", pre + "fps"):       # (the texts can say more than the value)
+                if isinstance(self.bound.get(key), QComboBox):
+                    self.bound[key].setProperty("by_data", True)
         self.scan_cameras()
         self.fill_sound()
 
@@ -95,6 +99,7 @@ class VideoPage(EnginePage):
         self._pip_prev = self.pip_n()
         self.build_pos_grids()
         self.settle()
+        self.connect_sources()
         self._filters = []
         for n in (2, 3, 4):                       # the modes of an additional camera are read when its list opens
             for part in ("res", "fps"):
@@ -169,23 +174,6 @@ class VideoPage(EnginePage):
     def on_rescan(self):
         self.rescan()
 
-    def on_addnet(self):
-        """Add a network camera or a video file."""
-        url = self.ask_text("Add a camera", "Address (rtsp://user:pass@host/stream, http://…, srt://… "
-                                            "or the path of a video file):")
-        url = (url or "").strip()
-        if not url:
-            return
-        core = self.core
-        label = "Network: " + re.sub(r"//[^@/]*@", "//", url)[:48]
-        items = [x for x in core.load_custom_inputs() if x["url"] != url] + [{"label": label, "url": url}]
-        core.save_custom_inputs(items)
-        self.rescan()
-
-    def ask_text(self, title, text):                # replaced by the tests
-        value, ok = QInputDialog.getText(self.widget, title, text)
-        return value if ok else ""
-
     # ---- resolution and fps
     def screen_size(self, path):
         """(w, h) of a screen source, or of the area selected on it. A Wayland source has no size in its name: it is the size of what was
@@ -200,68 +188,113 @@ class VideoPage(EnginePage):
     def is_screen(self, path):
         return str(path).startswith("screen:")
 
-    def modes_for(self, path):
+    def modes_for(self, path, used=True):
+        """{size: [rates]} of a camera. A network camera that is not in use is not connected to."""
+        if self.core.is_source(path):
+            modes = self.core.source_modes(path, ask=used)
+            if self.core.source_waiting(path) and not self.answer.isActive():
+                self.answer.start(300)
+            return modes
         if path not in self._modes:
             self._modes[path] = self.core.detect_modes(path) or dict(self.core.DEFAULT_MODES)
         return self._modes[path]
+
+    def network_answered(self):
+        """A network camera needs a moment to tell its size: then it is written in the lists."""
+        if any(self.core.source_waiting(self.path_of(lab)) for lab in self.cam_labels):
+            self.answer.start(300)
+            return
+        self.fill_modes()
+        self.refresh()
+        self.changed.emit()
 
     def main_modes(self):
         """{res: [fps]} of the main source: the camera's modes, or the sizes a screen is offered."""
         path = self.path_of(self.cfg.get("device", ""))
         if self.is_screen(path):
             return {r: [30, 60, 25, 15, 10, 5] for r in self.core.screen_sizes(*self.screen_size(path))}, True
-        return self.modes_for(path), False
+        return self.modes_for(path, bool(self.cfg.get("cam1_on", True))), False
+
+    def fill_choice(self, key, first, rest):
+        """The Resolution or FPS list of a camera: `first` as [(text, value)], then the numbers. A saved value that
+        is not there becomes the first one of the list."""
+        cb = self.bound.get(key)
+        if not isinstance(cb, QComboBox):
+            return
+        texts, data = [t for t, _v in first] + [str(x) for x in rest], [v for _t, v in first] + [str(x) for x in rest]
+        fill_combo(cb, texts, data)
+        cur = str(self.get_setting(key))
+        if cur not in data and data:
+            cur = data[0]
+        widget_set(cb, cur)
+        cb.setToolTip(cb.currentText())              # (it can be cut off in a narrow window)
+        self.put_setting(key, cur)
+
+    def fill_source_modes(self, key, path, modes, fps_only=False):
+        """The lists of a video file or network camera: its real resolution and FPS first, marked as the original."""
+        core = self.core
+        info = core.media_info(path, wait=False, ask=False)
+        size = f"{info['w']}x{info['h']}" if info else ""
+        rate = round(info["fps"]) if info else 0
+        if not fps_only:
+            self.fill_choice(key + "res", [(f"{size} (original)" if info else core.ORIGINAL, core.ORIGINAL)], [m for m in modes if m != size])
+        self.fill_choice(key + "fps", [(f"{info['fps']:.5g} (original)" if info else core.ORIGINAL, core.ORIGINAL)],
+                         [f for f in next(iter(modes.values())) if f != rate])
 
     def fill_modes(self):
         """The Resolution and FPS lists of Camera 1, and the additional cameras' lists."""
         core = self.core
         modes, screen = self.main_modes()
-        res_cb, fps_cb = self.bound.get("res"), self.bound.get("fps")
-        if isinstance(res_cb, QComboBox):
-            fill_combo(res_cb, ([core.AUTO] if screen else []) + list(modes))
-            cur = str(self.cfg.get("res"))
-            if cur not in items_of(res_cb):
-                cur = core.AUTO if screen else next(iter(modes))
-            widget_set(res_cb, cur)
-            self.put_setting("res", cur)
-        if isinstance(fps_cb, QComboBox):
+        path = self.path_of(self.cfg.get("device", ""))
+        if core.is_source(path):
+            self.fill_source_modes("", path, modes)
+        else:
+            self.fill_choice("res", [(core.AUTO, core.AUTO)] if screen else [], modes)
             rates = modes.get(str(self.cfg.get("res")))
             if rates is None and screen:
                 rates = next(iter(modes.values()), [30, 15])
-            fps_list = [str(f) for f in (rates or [30, 15])]
-            fill_combo(fps_cb, fps_list)
-            cur = str(self.cfg.get("fps"))
-            if cur not in fps_list:
-                cur = fps_list[0]
-            widget_set(fps_cb, cur)
-            self.put_setting("fps", cur)
+            self.fill_choice("fps", [], rates or [30, 15])
         for n in (2, 3, 4):
             self.fill_extra_modes(n)
 
     def fill_extra_modes(self, n, fps_only=False):
         """Resolution and FPS lists of additional camera n from what that camera supports."""
-        core = self.core
-        res_cb, fps_cb = self.bound.get(f"cam{n}_res"), self.bound.get(f"cam{n}_fps")
-        path = self.path_of(self.get_setting(f"cam{n}_dev"))
-        if not path or res_cb is None or fps_cb is None:
+        core, key = self.core, f"cam{n}_"
+        path = self.path_of(self.get_setting(key + "dev"))
+        if not path or key + "res" not in self.bound or key + "fps" not in self.bound:
             return
-        modes = self.modes_for(path)
+        modes = self.modes_for(path, bool(self.get_setting(key + "on")))
+        if core.is_source(path):
+            self.fill_source_modes(key, path, modes, fps_only)
+            return
         if not fps_only:
-            fill_combo(res_cb, [core.AUTO] + list(modes))
-            cur = str(self.get_setting(f"cam{n}_res"))
-            if cur not in items_of(res_cb):
-                cur = core.AUTO
-            widget_set(res_cb, cur)
-            self.put_setting(f"cam{n}_res", cur)
-        rates = modes.get(str(self.get_setting(f"cam{n}_res")))
-        fill_combo(fps_cb, [core.AUTO] + [str(f) for f in (rates or [])])
-        cur = str(self.get_setting(f"cam{n}_fps"))
-        if cur not in items_of(fps_cb):
-            cur = core.AUTO
-        widget_set(fps_cb, cur)
-        self.put_setting(f"cam{n}_fps", cur)
+            self.fill_choice(key + "res", [(core.AUTO, core.AUTO)], modes)
+        self.fill_choice(key + "fps", [(core.AUTO, core.AUTO)], modes.get(str(self.get_setting(key + "res"))) or [])
+
+    def as_original(self, key):
+        """Another video file or network camera was chosen: it starts with its own resolution and FPS."""
+        if self.core.is_source(self.path_of(self.get_setting(key + "dev" if key else "device"))):
+            self.put_setting(key + "res", self.core.ORIGINAL)
+            self.put_setting(key + "fps", self.core.ORIGINAL)
 
     # ---- the sound of each camera
+    def own_sound(self, n):
+        """The text for the own sound of camera n (a video file or network camera that has one), or ""."""
+        core, path = self.core, self.path_of(self.get_setting(f"cam{n}_dev" if n > 1 else "device"))
+        if not core.is_source(path):
+            return ""
+        net = core.is_network(path[4:])
+        info = core.media_info(path, wait=False, ask=False)
+        if info and not info["audio"] or not info and not net:
+            return ""
+        return "Sound of the network camera" if net else "Sound of the video file"
+
+    def use_own_sound(self, n):
+        """Camera n is another video file or network camera now, or one that is used from now on: it is recorded with its
+        own sound, if it has one."""
+        if self.own_sound(n):
+            self.put_setting(f"aud{n}", self.core.AUD_OWN)
+
     def sound_choices(self):
         """What a camera's Sound box offers: the mixes, and the microphones ticked in the Audio tab."""
         out = ["None", "Mix of all sources", self.core.AUD_MICS, self.core.AUD_MICS_SYS]
@@ -281,12 +314,16 @@ class VideoPage(EnginePage):
     def fill_sound(self):
         vals = self.sound_choices()
         labels = [self.sound_label(c) for c in vals]
+        common = (vals, labels)
         for n in (1, 2, 3, 4):
             cb = self.bound.get(f"aud{n}")
             if not isinstance(cb, QComboBox):
                 continue
+            own = self.own_sound(n)
+            vals, labels = (common[0] + [self.core.AUD_OWN], common[1] + [own]) if own else common
             if self.cfg.get(f"aud{n}") not in vals:
-                self.put_setting(f"aud{n}", "None")        # that microphone was unticked
+                # that microphone was unticked, or the file with the sound is not used any more
+                self.put_setting(f"aud{n}", self.core.DEFAULTS[f"aud{n}"] if self.cfg.get(f"aud{n}") == self.core.AUD_OWN else "None")
             if items_of(cb) != labels:
                 fill_combo(cb, labels, vals)
             widget_set(cb, self.cfg.get(f"aud{n}"))
@@ -341,6 +378,9 @@ class VideoPage(EnginePage):
                         widget_set(self.bound[f"cam{n}_dev"], free) if f"cam{n}_dev" in self.bound else None
                         self.log(f"Camera {n} was the same device as another input; switched to {free}.")
                         row["dev"] = free
+                        self.as_original(f"cam{n}_")
+                        self.fill_extra_modes(n)
+                        self.use_own_sound(n)
                     else:
                         self.put_setting(f"cam{n}_on", False)
                         widget_set(self.bound[f"cam{n}_on"], False) if f"cam{n}_on" in self.bound else None
@@ -384,11 +424,17 @@ class VideoPage(EnginePage):
 
     def after_change(self, key):
         eng = self.engine()
+        if re.fullmatch(r"cam[2-4]_on", key):
+            self.fill_extra_modes(int(key[3]))       # (a network camera is asked now that it is used)
+            if self.cfg.get(f"aud{key[3]}") == "None" and self.get_setting(key):
+                self.use_own_sound(int(key[3]))
         if key in ("cam1_on", "cam2_on", "cam3_on", "cam4_on"):
             self.keep_sound()
         if key == "device":
             self.auto_box()
+            self.as_original("")
             self.fill_modes()
+            self.use_own_sound(1)
             if eng is not None:                      # what a new Camera 1 needs
                 eng._modes_cache.pop(eng.cam_path(), None)
                 if eng.ctl == 0:
@@ -404,7 +450,9 @@ class VideoPage(EnginePage):
                 eng._refresh_zoom_state()
                 eng._restart_preview()
         elif key in ("cam2_dev", "cam3_dev", "cam4_dev"):
+            self.as_original(key[:5])
             self.fill_extra_modes(int(key[3]))
+            self.use_own_sound(int(key[3]))
             if eng is not None:
                 eng._cam_device_changed(int(key[3]) - 2)
         elif key in ("cam2_res", "cam3_res", "cam4_res"):
@@ -597,6 +645,7 @@ class VideoPage(EnginePage):
             exists = i in ids
             on = bool(exists)
             self.enable(f"cfg_vdelay{i + 1}", on)
+            self.enable(f"cfg_sdelay{i + 1}", on and cfg.get(f"aud{i + 1}") == core.AUD_OWN and bool(self.own_sound(i + 1)))
             self.enable(f"cfg_aud{i + 1}", on)
             self.enable(f"cfg_box_s{i + 1}", on)
             self.enable(f"cfg_box_c{i + 1}", on)
@@ -634,6 +683,7 @@ class VideoPage(EnginePage):
         self.enable("cfg_container", not tracks)
         self.say("lbl_multi_note", self.multi_note(lay, any_cam))
         self.refresh_encoding(tracks)
+        self.refresh_sources()
 
     def multi_note(self, lay, any_cam):
         core = self.core
@@ -755,6 +805,72 @@ class PreviewPage(EnginePage):
             out["camcfg"] = self.cfg.get("camcfg", "{}")
         return out
 
+    # ---- the rate of the preview
+    def choices(self):
+        self.fill_speakers()
+        cb = self.bound.get("preview_fps")
+        if isinstance(cb, QComboBox):
+            cb.setProperty("by_data", True)
+            cur = str(self.cfg.get("preview_fps"))             # (the cameras are read later, by the Video tab)
+            self.fill_preview_fps([cur] if cur.isdigit() else [])
+
+    def fill_preview_fps(self, rates):
+        cb = self.bound["preview_fps"]
+        data = [self.core.AUTO] + [str(r) for r in rates]
+        texts = [f"Auto ({self.core.PREVIEW_FPS})"] + data[1:]
+        if items_of(cb) != texts:
+            fill_combo(cb, texts, data)
+        widget_set(cb, self.cfg.get("preview_fps"))
+
+    def refresh_preview_fps(self):
+        """What the main camera (or the screen) can give; a rate that it does not have becomes Auto."""
+        cb, eng = self.bound.get("preview_fps"), self.engine()
+        video = eng.page("video") if eng is not None else None
+        if not isinstance(cb, QComboBox) or video is None:
+            return
+        used = eng.main_cam() is not None
+        if used:
+            if eng.src_kind() != "camera":
+                rates = list(self.core.SCREEN_RATES)
+            else:
+                rates = self.core.preview_rates(video.modes_for(eng.cam_path()), eng.main_mode()[0])
+            if str(self.cfg.get("preview_fps")) not in [str(r) for r in rates]:
+                self.cfg["preview_fps"] = self.core.AUTO
+            self.fill_preview_fps(rates)
+            if eng.recorded_fps() and self.cfg.get("rec_preview"):       # the choice is back in the list after the recording
+                fill_combo(cb, [eng.recorded_fps()], [self.cfg.get("preview_fps")])
+        for name in ("cfg_preview_fps", "label_preview_fps"):
+            self.enable(name, used and not (eng.proc or eng.test_proc))
+
+    # ---- hearing the video files and network cameras
+    def fill_speakers(self):
+        """The devices that can play sound now. A saved one that is not connected stays in the list."""
+        cb = self.bound.get("listen_dev")
+        if not isinstance(cb, QComboBox):
+            return
+        cb.setProperty("by_data", True)
+        found = sorted(self.core.list_speakers(), key=lambda x: self.core.natural_key(x[0]))
+        cur = self.cfg.get("listen_dev", "default")
+        if cur != "default" and cur not in [n for _t, n in found]:
+            found.append((f"Not connected: {cur}", cur))
+        texts, data = ["System default"] + [t for t, _n in found], ["default"] + [n for _t, n in found]
+        if [cb.itemData(i) for i in range(cb.count())] != data:
+            fill_combo(cb, texts, data)
+        widget_set(cb, cur)
+
+    def refresh_listen(self, eng):
+        on, rec = bool(self.cfg.get("listen")), bool(eng is not None and eng.proc)
+        for name in ("cfg_listen_vol", "val_listen_vol", "label_listen_vol", "cfg_listen_dev", "label_listen_dev"):
+            self.enable(name, on)
+        self.enable("cfg_listen_rec", on and not rec)
+        self.enable("cfg_listen", not rec or bool(eng._players))
+        twice = on and self.cfg.get("listen_rec") and eng is not None and eng.page("video") is not None and eng.heard_twice()
+        self.say("lbl_listen_note", "The system sound is recorded too, so the recording will have this sound twice. "
+                                    "Play it on another device, or record it only once." if twice else "")
+        note = self.get("lbl_listen_note")
+        if note is not None:
+            note.setVisible(bool(twice))
+
     # ---- the list "Controls for"
     def after_fill(self):
         cb = self.get("cb_ctl")
@@ -768,6 +884,8 @@ class PreviewPage(EnginePage):
             self.look = lbl.styleSheet()             # of the messages; a picture has no background around it
             lbl.installEventFilter(self)
             self.fit_picture()
+        if self.get("cfg_listen_dev") is not None:
+            self.get("cfg_listen_dev").installEventFilter(self)
         split = self.get("split_preview")
         if isinstance(split, QSplitter):
             split.setStretchFactor(0, 1)             # a wider window makes the picture wider
@@ -934,6 +1052,8 @@ class PreviewPage(EnginePage):
         if obj is self.picture() and ev.type() == QEvent.Resize and self.engine() is not None:
             self.fit_picture(self.shape)
             self.engine().box_resized(ev.size().width(), ev.size().height())
+        if ev.type() == QEvent.MouseButtonPress and obj is self.get("cfg_listen_dev"):
+            self.fill_speakers()                     # what is connected now
         return False
 
     # ---- buttons
@@ -1034,8 +1154,12 @@ class PreviewPage(EnginePage):
             eng._focus_after = eng.after(80, eng._apply_focus)
         elif key in ("flip_h", "flip_v"):
             eng._on_flip()
-        elif key == "preview_all":
+        elif key in ("preview_all", "preview_fps"):
             eng._restart_preview()
+        elif key in ("listen", "listen_vol", "listen_dev"):
+            for p in eng._players:                    # at once; the preview starts again when "listen" is ticked
+                p.on, p.volume = self.cfg["listen"], self.cfg["listen_vol"]
+                p.set_device(self.cfg["listen_dev"])
 
     def refresh(self):
         lbl = self.picture()
@@ -1048,7 +1172,11 @@ class PreviewPage(EnginePage):
             if w is not None and saved[k] is not None:
                 w.setText(saved[k])
         self.refresh_ctl_list()
+        self.enable("grp_ctl", bool(self.camera_ids()))       # only sound: there is nothing to control
+        self.enable("cfg_preview_all", self.cfg.get("layout") in self.core.SPLIT_LAYOUTS)
+        self.refresh_preview_fps()
         eng = self.engine()
+        self.refresh_listen(eng)
         hw = bool(eng._hw_mode()) if eng is not None else False
         for name in ("cfg_zoom_digital", "val_zoom_digital", "cfg_pan_x", "val_pan_x", "cfg_pan_y", "val_pan_y"):
             wd = self.get(name)

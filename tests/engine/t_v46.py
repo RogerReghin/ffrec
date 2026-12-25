@@ -76,6 +76,28 @@ check("no progress info: no extra", e5 == 0 and tg is None)
 now = hist(0.05)
 e6, _ = a.plan_stop(5, now=now)
 check(f"never more than the cap ({e6})", e6 <= ffrec.STOP_EXTRA_MAX)
+# progress lines that were seen in a short recording: the start-up is not a slow encoder
+def seen(lines, now, lag_min):
+    a._rec_t0, a._enc_hist, a._lag_min = 1000.0, [(1000.0 + w, o) for w, o in lines], lag_min
+    return a.plan_stop(0, now=1000.0 + now)[0]
+e7 = seen([(0.09, 0.0), (1.16, 0.5)], 1.6, 0.66)
+check(f"stopped at once: no extra ({e7})", e7 == 0)
+e7 = seen([(0.09, 0.0), (1.16, 0.5), (1.78, 0.96), (2.2, 1.5), (2.83, 2.18)], 2.9, 0.65)
+check(f"stopped after 3 s: no extra but the margin ({e7:.2f})", e7 <= 1.2)
+e7 = seen([(0.09, 0.0), (1.0, 0.0), (2.0, 0.2), (3.0, 0.4)], 3.1, 1.8)
+check(f"an encoder that is slow from the start: extra ({e7:.1f})", e7 >= 3)
+e7 = seen([(6.0, 4.6), (7.0, 5.5), (8.0, 6.5), (9.0, 7.35), (10.0, 8.6)], 10.1, 1.3)
+check(f"an uneven pace that is not behind: no extra ({e7})", e7 == 0)
+# the sound that is played has times an hour ahead, and ffmpeg writes these in its progress line
+a._rec_t0 = time.time() - 10
+line = "frame=  240 fps= 24 q=20.0 size=    1kB time=01:00:09.50 bitrate=   0.0kbits/s speed= 361x"
+got = a._true_progress(line)
+check(f"the time and speed of the recording ({got})", "time=00:00:09.50" in got and "speed=0.95x" in got and got.startswith("frame=  240 fps= 24"))
+line = "frame=  240 fps= 24 time=00:00:09.50 bitrate=   0.0kbits/s speed=0.95x"
+check("another line stays as it is", a._true_progress(line) == line)
+a._rec_t0 = time.time() - 4000
+line = "frame=99 fps= 24 time=01:06:39.50 bitrate=   0.0kbits/s speed=   1x"
+check("also in a recording of more than an hour", a._true_progress(line) == line)
 # the figure is right: at speed s the encoder needs (delay + backlog)/s real seconds
 now = hist(0.8, secs=20)
 delay = 5; e, tg = a.plan_stop(delay, now=now)

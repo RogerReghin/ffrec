@@ -14,8 +14,9 @@
           <spacer name="spacer_src_top"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
          </item>
          <item>
-          <widget class="QPushButton" name="btn_addnet">
-           <property name="text"><string>Add network camera or file…</string></property>
+          <widget class="QPushButton" name="btn_manage_src">
+           <property name="text"><string>Manage extra sources…</string></property>
+           <property name="toolTip"><string>Network cameras and video files</string></property>
           </widget>
          </item>
          <item>
@@ -55,7 +56,7 @@
            </widget>
           </item>
           <item row="1" column="0" colspan="4">
-           <layout class="QHBoxLayout" name="row_cam1" stretch="0,1,0,1,0,1">
+           <layout class="QHBoxLayout" name="row_cam1" stretch="0,1,0,1,0,0,0,0">
             <item>
              <widget class="QLabel" name="label_res1">
               <property name="text"><string>Resolution</string></property>
@@ -88,6 +89,19 @@
             <item>
              <widget class="QSpinBox" name="cfg_vdelay1">
               <property name="minimum"><number>0</number></property>
+              <property name="maximum"><number>5000</number></property>
+              <property name="singleStep"><number>50</number></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="label_sdelay1">
+              <property name="text"><string>Sound delay (ms)</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QSpinBox" name="cfg_sdelay1">
+              <property name="toolTip"><string>Only for the sound of a video file or network camera itself: later than its picture, or earlier with a number below 0</string></property>
+              <property name="minimum"><number>-5000</number></property>
               <property name="maximum"><number>5000</number></property>
               <property name="singleStep"><number>50</number></property>
              </widget>
@@ -126,7 +140,7 @@
            </widget>
           </item>
           <item row="1" column="0" colspan="4">
-           <layout class="QHBoxLayout" name="row_cam2" stretch="0,1,0,1,0,1">
+           <layout class="QHBoxLayout" name="row_cam2" stretch="0,1,0,1,0,0,0,0">
             <item>
              <widget class="QLabel" name="label_res2">
               <property name="text"><string>Resolution</string></property>
@@ -159,6 +173,19 @@
             <item>
              <widget class="QSpinBox" name="cfg_vdelay2">
               <property name="minimum"><number>0</number></property>
+              <property name="maximum"><number>5000</number></property>
+              <property name="singleStep"><number>50</number></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="label_sdelay2">
+              <property name="text"><string>Sound delay (ms)</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QSpinBox" name="cfg_sdelay2">
+              <property name="toolTip"><string>Only for the sound of a video file or network camera itself: later than its picture, or earlier with a number below 0</string></property>
+              <property name="minimum"><number>-5000</number></property>
               <property name="maximum"><number>5000</number></property>
               <property name="singleStep"><number>50</number></property>
              </widget>
@@ -197,7 +224,7 @@
            </widget>
           </item>
           <item row="1" column="0" colspan="4">
-           <layout class="QHBoxLayout" name="row_cam3" stretch="0,1,0,1,0,1">
+           <layout class="QHBoxLayout" name="row_cam3" stretch="0,1,0,1,0,0,0,0">
             <item>
              <widget class="QLabel" name="label_res3">
               <property name="text"><string>Resolution</string></property>
@@ -230,6 +257,19 @@
             <item>
              <widget class="QSpinBox" name="cfg_vdelay3">
               <property name="minimum"><number>0</number></property>
+              <property name="maximum"><number>5000</number></property>
+              <property name="singleStep"><number>50</number></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="label_sdelay3">
+              <property name="text"><string>Sound delay (ms)</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QSpinBox" name="cfg_sdelay3">
+              <property name="toolTip"><string>Only for the sound of a video file or network camera itself: later than its picture, or earlier with a number below 0</string></property>
+              <property name="minimum"><number>-5000</number></property>
               <property name="maximum"><number>5000</number></property>
               <property name="singleStep"><number>50</number></property>
              </widget>
@@ -268,7 +308,7 @@
            </widget>
           </item>
           <item row="1" column="0" colspan="4">
-           <layout class="QHBoxLayout" name="row_cam4" stretch="0,1,0,1,0,1">
+           <layout class="QHBoxLayout" name="row_cam4" stretch="0,1,0,1,0,0,0,0">
             <item>
              <widget class="QLabel" name="label_res4">
               <property name="text"><string>Resolution</string></property>
@@ -305,6 +345,19 @@
               <property name="singleStep"><number>50</number></property>
              </widget>
             </item>
+            <item>
+             <widget class="QLabel" name="label_sdelay4">
+              <property name="text"><string>Sound delay (ms)</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QSpinBox" name="cfg_sdelay4">
+              <property name="toolTip"><string>Only for the sound of a video file or network camera itself: later than its picture, or earlier with a number below 0</string></property>
+              <property name="minimum"><number>-5000</number></property>
+              <property name="maximum"><number>5000</number></property>
+              <property name="singleStep"><number>50</number></property>
+             </widget>
+            </item>
            </layout>
           </item>
          </layout>
@@ -326,6 +379,82 @@
        </item>
        <item>
         <spacer name="spacer_src"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>40</height></size></property></spacer>
+       </item>
+      </layout>
+     </widget>
+     <widget class="QWidget" name="page_other">
+      <attribute name="title"><string>Other Sources</string></attribute>
+      <layout class="QVBoxLayout" name="layout_other">
+       <item>
+        <layout class="QHBoxLayout" name="row_other_top" stretch="1,0,0">
+         <item>
+          <widget class="QLabel" name="lbl_other_help">
+           <property name="text"><string>Network cameras and video files that can be used as a camera. Choose them on the Sources tab.</string></property>
+           <property name="wordWrap"><bool>true</bool></property>
+           <property name="styleSheet"><string notr="true">color: gray;</string></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="btn_addnet">
+           <property name="text"><string>＋ Add network camera</string></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="btn_addfile">
+           <property name="text"><string>＋ Add local file</string></property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <widget class="QTreeWidget" name="lst_sources">
+         <property name="rootIsDecorated"><bool>false</bool></property>
+         <property name="uniformRowHeights"><bool>true</bool></property>
+         <property name="allColumnsShowFocus"><bool>true</bool></property>
+         <column><property name="text"><string>Name</string></property></column>
+         <column><property name="text"><string>Type</string></property></column>
+         <column><property name="text"><string>Address or path</string></property></column>
+         <column><property name="text"><string>Status</string></property></column>
+         <column><property name="text"><string>In use</string></property></column>
+        </widget>
+       </item>
+       <item>
+        <layout class="QHBoxLayout" name="row_other_buttons">
+         <item>
+          <widget class="QPushButton" name="btn_src_rename">
+           <property name="text"><string>Rename</string></property>
+           <property name="toolTip"><string>Change the name of the selected source in the camera lists. Leave it empty for the automatic name.</string></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="btn_src_edit">
+           <property name="text"><string>Edit</string></property>
+           <property name="toolTip"><string>Change the address or path of the selected source</string></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="btn_src_test">
+           <property name="text"><string>Test connection</string></property>
+           <property name="toolTip"><string>Connect to the selected network camera, or read the selected file, and show the result under Status</string></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="btn_src_delete">
+           <property name="text"><string>Delete</string></property>
+           <property name="toolTip"><string>Take the selected source off the list. The file itself is not deleted.</string></property>
+          </widget>
+         </item>
+         <item>
+          <spacer name="spacer_other"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <widget class="QLabel" name="lbl_other_hint">
+         <property name="text"><string>Double-click (or F2) a name or an address to change it in the list; for a file, the window to choose files opens. A network camera is tested when it is added, changed or used as a camera, and with Test connection. A video file is played again and again.</string></property>
+         <property name="wordWrap"><bool>true</bool></property>
+         <property name="styleSheet"><string notr="true">color: gray;</string></property>
+        </widget>
        </item>
       </layout>
      </widget>

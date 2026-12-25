@@ -55,6 +55,7 @@ Move, resize, rename the text of, add or delete widgets freely. Only the **objec
 | `lst_presets` | **Presets tab.** The list of presets (a `QListWidget`; the tab cannot work without it). |
 | `btn_new`, `btn_load`, `btn_rename`, `btn_clone`, `btn_delete` | **Presets tab.** Create, load, rename (in the list, also F2), clone and delete the selected preset. Load and Delete switch off by themselves when they are not allowed. |
 | `cfg_cam2_on`, `cfg_cam2_dev`, `cfg_cam2_res`, `cfg_cam2_fps` (also 3 and 4) | **Video tab.** The extra cameras (kept as the JSON list `xcams`). |
+| `lst_sources`, `btn_addnet`, `btn_addfile`, `btn_src_rename`, `btn_src_edit`, `btn_src_test`, `btn_src_delete` | **Video tab, Other Sources** (`sources.py`). The network cameras and video files (a `QTreeWidget`), and what can be done with them. `btn_manage_src` on the Sources page opens `page_other`. |
 | Colour buttons `cfg_box_c1`… | A `QPushButton` named after a colour setting opens the colour dialog and shows the colour. |
 | Slider properties `divisor`, `format` | Add them as dynamic properties in Designer: a slider with `divisor` 100 shows value/100, `format` is a Python format for its `val_<setting>` label (`×{:.1f}`, `{:+.2f}`). |
 | `host_pos1`…`host_pos4`, `host_fx_video`, `host_fx_sound` | Empty `QWidget`s that the program fills with the picture-in-picture place grids and the two effect lists. Move and resize them, keep the names. |
@@ -119,6 +120,8 @@ runs these, several at the same time (needs PySide6 and ffmpeg; with `xvfb-run` 
 | `t_qt_sound.py` | Recordings of only sound, Camera 1 off, the volume and the sync of every microphone, preview windows that stay open during a recording, what ends the program. |
 | `t_qt_sound.py tracks` | Every sound in its own track: what is in each track of real files, in every kind of layout. |
 | `t_qt_preview.py` | The running preview follows effects, settings and presets; closing the program closes the detached windows. |
+| `t_qt_sources.py` | Network cameras and video files: add, rename, change, delete, what the presets do; the status, with real servers on this computer that answer with errors; the rate of the preview. |
+| `t_qt_files.py` | Video files and network cameras as a camera: original size and FPS, own sound, the repeat in the preview. With the argument `rec`: real recordings; `net`: a live camera that sends its video in blocks, and the sound delay; `listen`: the sound that is played with the preview and during a recording. |
 | `t_qt_sizes.py` | Controls of one group have the same height and width, with a normal and a bigger font; the flat style, light and dark. |
 | `t_qt_navbar.py` | The bar on the left: every entry shows its tab, icons only or with names, remembered, keyboard, low window. |
 | `t_qt_systems.py` | The modules in `systems/`: what they give to `ffrec.py`, the programs they start, the files of a package. |

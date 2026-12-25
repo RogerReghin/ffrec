@@ -3,6 +3,48 @@
 Every version is one commit; `git diff vA..vB` (by commit) shows the exact changes.
 Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 
+## v1.65.7
+- New on the Preview tab: "Preview FPS". Auto is 10 pictures per second, as before; the others are the rates of the main camera at the
+  shape of its resolution (or 5 to 60 for a screen). The preview then opens a camera mode that is fast enough. It is saved in the preset.
+  During a recording the preview has the FPS of the recording, whatever is chosen, and the list shows it.
+- New on the Video tab: "Other Sources", a list of the network cameras and video files. "Manage extra sources…" on the Sources tab opens it.
+  - "Add network camera" asks for the address; "Add local file" opens a window to choose the file.
+  - "Edit" (or a double-click, or F2) changes an address in the list itself, and opens the file window for a video file. Every
+    preset that uses the source follows.
+  - Every source has a name, which is the one in the camera lists. "Rename", a double-click or F2 on the name changes it in the list, and
+    every preset follows. An empty name brings the automatic one back. A name that was typed stays when the address changes.
+  - "Status" says "OK", or what is wrong: the number of the answer ("404 error") or the reason ("Connection refused error", "File not
+    found error"). Files are checked when the list is shown. A network camera is tested when it is added, changed or used as a
+    camera, and with "Test connection" (or a double-click on its status); until then it is "Not tested".
+  - Delete asks first and names the presets that use the source. In these, cameras 2 to 4 that used it are switched off, and Camera 1
+    changes to the first camera of the list. A file is only taken off the list, not deleted from the disk.
+  - Passwords are hidden in the list. New video files are named "File: …" in the camera lists (they were "Network: …").
+- "Show all cameras" says that it is for recordings in separate files or tracks, and is only available with these two layouts.
+- "Show all cameras" is now above "Show preview while recording".
+- With no camera or screen in use, all the camera controls of the Preview tab are off.
+- Fixed: the preview stopped when a video file that is used as a camera reached its end. The file starts again at once, also in
+  recordings with several sources.
+- The Sound list of a camera that is a video file or a network camera also has the sound of the file or camera itself. It is chosen
+  when such a source is selected or switched on, if it has sound. Its own sound stays with its picture each time the file repeats.
+- "Sound delay (ms)" for each camera on the Sources tab: the sound of a video file or network camera itself is moved later than its picture, or
+  earlier with a number below 0. ("Delay" still holds back its picture and sound together.)
+- "Listen to network cameras and video files" on the Preview tab plays their own sound with the preview, on the device chosen in "Play on", with its
+  own volume. "Also while recording" does it during a recording. Both are off by default. The recording does not change, whatever the volume is
+  or happens to the device. Microphones are not played. When the system sound is recorded as well, ffrec warns that the sound will be in it twice.
+- Fixed: a video file used alone in the preview had no picture during its first seconds.
+- Fixed: a recording with a network camera (HLS, DASH) or video file beside another source was behind for its whole length, by the time that
+  opening all the sources took, and Stop added seconds for it. Their first seconds are now read at once (with ffmpeg 6.1 or newer).
+- Fixed: seconds were added at Stop because the pace was a little uneven, although the encoder was not behind.
+- Fixed: a recording that was stopped in its first two seconds could go on for 2 s more, because its start was taken for a slow encoder.
+- Fixed: network cameras that send several seconds of video at once (HLS, addresses with .m3u8, and DASH) were shown in bursts, with the
+  picture standing still in between, and were recorded like that beside another camera. They are now played at their own pace.
+- The Resolution and FPS lists of a video file or network camera start with its real values, marked "(original)", which are chosen when
+  the source is selected. With another choice, the picture is scaled to fit (black at the sides when the shape is different).
+  - A preset that was saved with a video file or network camera as Camera 1 keeps its saved resolution and FPS.
+  - A network camera is asked for its values when it is used. Until it answers, the lists say "Original".
+- Fixed: the Preview tab did not open when the preset that was loaded first has Camera 1 switched off.
+- Fixed: when a camera was already in use as another one and the program took a free one, its lists still showed the old resolutions.
+
 ## v1.65.6
 - Sound test on the Effects tab: the Stop button is gone. The button that plays becomes "■ Stop" while the sound plays, and gets its
   name back when the sound ends.

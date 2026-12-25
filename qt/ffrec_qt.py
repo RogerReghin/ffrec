@@ -12,6 +12,7 @@ Designer without touching this code. A few naming rules connect the file to ffre
   lbl_<name>      labels that this code fills in: lbl_preview, lbl_one_note, lbl_serve, lbl_whip,
                   lbl_vcam. Any of them (or any other widget) can be deleted in Designer.
   lst_presets     the list of presets (Presets tab; a QListWidget the code cannot work without).
+  lst_sources     the network cameras and video files (Video tab, Other Sources; a QTreeWidget, see sources.py).
 
   cfg_mic<N>_on|src|gain|delay   (N = 2..4) fields of the extra microphones (kept by ffrec in "xmics").
   val_<setting>   label that shows a slider's value (as a percentage).
@@ -37,7 +38,6 @@ from pages_fx import EffectsPage, EffectStackWidget
 from host import Host, normalise
 from navbar import MARGIN, MenuButton, NavBar
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QStyledItemDelegate
 import desktop
 import style
 
@@ -87,6 +87,8 @@ class OutputPage(SettingsPage):
             template = core.audio_only_template(template)
         elif ids[0]:
             res, fps = cams[ids[0] - 1]["res"], cams[ids[0] - 1]["fps"]
+        if core.ORIGINAL in (res, fps):
+            res, fps = core.source_pick(core.named_source(c["device"] if not (ids and ids[0]) else cams[ids[0] - 1]["dev"]), res, fps, ask=False)
         return core.render_name(template, res, fps, extra=tokens)
 
     # ---- what the labels and the enabled state show
@@ -290,17 +292,6 @@ class LogPage(UiPage):
 
 
 # ---------------------------------------------------------------- the Presets tab
-class NameDelegate(QStyledItemDelegate):
-    """Rows as tall as a text field; the field to rename a preset fills its row."""
-
-    def sizeHint(self, option, index):
-        size = super().sizeHint(option, index)
-        return QSize(size.width(), max(size.height(), control_height()))
-
-    def updateEditorGeometry(self, editor, option, index):
-        editor.setGeometry(option.rect)
-
-
 class PresetsPage(UiPage):
     """The Presets tab: the list of presets with New, Load, Rename, Clone and Delete. Names are
     unique without regard to case and have at most PRESET_NAME_MAX characters; the last preset and

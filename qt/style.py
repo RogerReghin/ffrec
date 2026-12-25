@@ -55,7 +55,7 @@ QLineEdit, QComboBox, QAbstractSpinBox { background: @field@; color: @text@; bor
 QLineEdit:focus, QComboBox:focus, QAbstractSpinBox:focus { border-color: @accent@; }
 QLineEdit:disabled, QComboBox:disabled, QAbstractSpinBox:disabled { background: @off@; color: @off_text@; }
 QComboBox QLineEdit, QAbstractSpinBox QLineEdit { border: none; padding: 0; background: transparent; }
-QListView > QWidget > QLineEdit { border-radius: 0; padding: 0 4px; }
+QListView > QWidget > QLineEdit, QTreeView > QWidget > QLineEdit { border-radius: 0; padding: 0 4px; }
 QComboBox::drop-down { border: none; width: 22px; }
 QComboBox::down-arrow { image: url(@icons@/down.png); width: 10px; height: 10px; }
 QComboBox::down-arrow:disabled { image: url(@icons@/down_off.png); }
@@ -99,9 +99,10 @@ QTabBar::tab:selected { color: @link@; border-bottom: 2px solid @accent@; }
 QGroupBox { border: 1px solid @border@; border-radius: 5px; margin-top: 1.4em; padding-top: 2px; }
 QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left; left: 2px; color: @muted@; }
 
-QListView, QPlainTextEdit { background: @field@; color: @text@; border: 1px solid @border@; border-radius: 4px; outline: none; }
+QListView, QTreeView, QPlainTextEdit { background: @field@; color: @text@; border: 1px solid @border@; border-radius: 4px; outline: none; }
 QListView::item { padding: 3px; }
-QListView::item:selected { background: @accent@; color: white; }
+QListView::item:selected, QTreeView::item:selected { background: @accent@; color: white; }
+QHeaderView::section { background: @bar@; color: @muted@; border: none; padding: 5px 3px; }
 QMenu { background: @field@; color: @text@; border: 1px solid @border@; padding: 4px; }
 QMenu::item { padding: 5px 22px 5px 12px; border-radius: 3px; }
 QMenu::item:selected { background: @accent@; color: white; }

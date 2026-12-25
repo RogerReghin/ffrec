@@ -14,7 +14,7 @@ from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpinBox, QApplication, QCheckBox, QComboBox,
                                QColorDialog, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget,
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit,
-                               QPushButton, QScrollArea, QSlider, QSpinBox, QTabWidget, QToolButton, QVBoxLayout, QWidget)
+                               QPushButton, QScrollArea, QSlider, QSpinBox, QStyledItemDelegate, QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -200,6 +200,20 @@ def control_height():
                                                QSpinBox())) + 2
 
 
+class NameDelegate(QStyledItemDelegate):
+    """Rows as tall as a text field; the field to change the text of a row fills it."""
+    font = height = None             # (measured once for each font: it takes a millisecond, and a list asks hundreds of times)
+
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+        if self.font != option.font.key():
+            self.font, self.height = option.font.key(), control_height()
+        return QSize(size.width(), max(size.height(), self.height))
+
+    def updateEditorGeometry(self, editor, option, index):
+        editor.setGeometry(option.rect)
+
+
 # number boxes as wide as one in another group of the tab
 SAME_WIDTH = {"cfg_stop_delay": "cfg_hls_time"}
 
@@ -228,7 +242,10 @@ def even_out(root, height=None):
         if lay.objectName().startswith("row_") and lay.count() > len(row) + len(inside):     # it has a spacer
             fields.setdefault(box, []).extend(w for w in row if isinstance(w, (QComboBox, QAbstractSpinBox)))
         elif re.fullmatch(r"row_cam\d|grid_pictures", lay.objectName()):
-            stretched.setdefault(lay.objectName().rstrip("0123456789"), []).extend(w for w in row if isinstance(w, CONTROLS))
+            name = lay.objectName().rstrip("0123456789")
+            for w in row:                    # (row_cam: its number boxes are narrower, "1920x1080 (original)" needs the room)
+                if isinstance(w, CONTROLS):
+                    stretched.setdefault((name, name == "row_cam" and isinstance(w, QAbstractSpinBox)), []).append(w)
     for group in stretched.values():
         width = max((w.minimumSizeHint().width() for w in group), default=0)
         for w in group:
@@ -367,6 +384,8 @@ class SettingsPage(UiPage):
         super().__init__(core, ui_path, parent)
         self.cfg, self.preset = cfg, preset
         self.bound = {}              # setting (or micN_field) -> widget
+        if getattr(self, "host", None) is not None:
+            self.host.building = self          # the recording code may need a setting before the first tab is ready (host.py)
         self._bind()
         self._fill()
 
