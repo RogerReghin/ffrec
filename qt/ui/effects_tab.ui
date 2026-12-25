@@ -79,11 +79,6 @@
           </widget>
          </item>
          <item>
-          <widget class="QCheckBox" name="cfg_afx_bypass">
-           <property name="text"><string>Compare: without effects</string></property>
-          </widget>
-         </item>
-         <item>
           <spacer name="spacer_afx_top"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
          </item>
         </layout>
@@ -155,18 +150,13 @@
              </widget>
             </item>
             <item>
-             <widget class="QPushButton" name="btn_astop">
-              <property name="text"><string>■ Stop</string></property>
-             </widget>
-            </item>
-            <item>
              <spacer name="spacer_atest"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
             </item>
            </layout>
           </item>
           <item>
            <widget class="QLabel" name="lbl_atest_help">
-            <property name="text"><string>Record once. The recording is kept: change the effects as often as you like and press step 3 again, it is processed again every time from the same recording (microphone effects and final-mix effects both apply, unless the Compare box is ticked). Speak or play something while it records.</string></property>
+            <property name="text"><string>Record once. The recording is kept: change the effects as often as you like and press step 3 again, it is processed again every time from the same recording (microphone effects and final-mix effects both apply). Press the button again to stop the sound. Speak or play something while it records.</string></property>
             <property name="wordWrap"><bool>true</bool></property>
             <property name="styleSheet"><string notr="true">color: gray;</string></property>
            </widget>

@@ -1,13 +1,14 @@
 # Where things stand
 
-Last updated 2026-12-24. Update this file when something here changes.
+Last updated 2026-12-25. Update this file when something here changes.
 
 ## Versions
 
-- **v1.65.5**: only a rectangle of the screen is recorded (`area` in the preset, `screen_area` and `fit_area` in `ffrec.py`, `AreaDialog` in
+- **v1.65.6**, on `main`: the sound test has three buttons, and the Compare box of the sound effects (`afx_bypass`) is gone.
+- v1.65.5, on `main`: only a rectangle of the screen is recorded (`area` in the preset, `screen_area` and `fit_area` in `ffrec.py`, `AreaDialog` in
   `qt/windows.py`). It is drawn on a still picture (`grab_screen`), because a Wayland program cannot draw over the desktop.
   `auto_sync` is on by default, and Camera 1 has the mix of the selected microphones.
-  Its AppImage is built with `libgstvideocrop.so`, which the older ones do not have; not published yet.
+  Its AppImage is built with `libgstvideocrop.so`, which the older ones do not have. Published on GitHub on 2026-12-24.
 - v1.65.4, on `main`: the live preview is on one clock too (`build_preview_command`), and its picture fills the width of the panel without
   black around it (`fit_picture` in `qt/pages_video.py`), beside a resize bar and a button that hides the camera controls. Settings without a
   field (picture-in-picture places, image adjustments, screen permission) were never saved: `save_current` now writes them all.

@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import xml.dom.minidom
 from pathlib import Path
 
@@ -184,10 +185,50 @@ fx.get("chk_afx_master").setChecked(True)
 check("6m the final mix list is another list", fx.which == "master" and sd.stack == [])
 fx.get("chk_afx_mic").setChecked(True)
 check("6n the microphone list returns", len(sd.stack) == 1)
-fx.record_fn = lambda *a, **k: None
-fx.apply_fn = lambda *a, **k: None
-fx.play_fn = lambda *a, **k: None
-check("6o the sound test buttons exist", all(fx.get(n) for n in ("btn_atest", "btn_aplay_o", "btn_aplay_e", "btn_astop")))
+
+
+class Player:
+    """A sound that plays until it is stopped, or until over is set."""
+    def __init__(self, path):
+        self.path, self.over, self.stopped = path, False, False
+        played.append(self)
+
+    def poll(self):
+        return 0 if self.over or self.stopped else None
+
+    def terminate(self):
+        self.stopped = True
+
+
+def wait_for(until):
+    end = time.time() + 5
+    while not until() and time.time() < end:
+        app.processEvents()
+        time.sleep(0.02)
+    return until()
+
+
+played = []
+fx.record_fn = lambda *a, **k: ("raw.wav", "")
+fx.apply_fn = lambda *a, **k: {"ok": True, "proc": "proc.wav", "msg": ""}
+fx.play_fn = Player
+b_rec, b_o, b_e = (fx.get(n) for n in ("btn_atest", "btn_aplay_o", "btn_aplay_e"))
+names = [b_o.text(), b_e.text()]
+check("6o the sound test has three buttons and no Compare box", all((b_rec, b_o, b_e)) and not fx.get("btn_astop") and not fx.get("cfg_afx_bypass"))
+b_rec.click()
+check("6o2 after the recording both play buttons work", wait_for(b_o.isEnabled) and b_e.isEnabled() and b_rec.isEnabled())
+b_o.click()
+check("6o3 the button that plays becomes Stop", played[-1].path == "raw.wav" and b_o.text() == "■ Stop" and b_e.text() == names[1])
+b_e.click()
+check("6o4 the other one stops it and plays", played[0].stopped and played[-1].path == "proc.wav" and [b_o.text(), b_e.text()] == [names[0], "■ Stop"])
+b_e.click()
+check("6o5 pressed again: silence", len(played) == 2 and played[1].stopped and [b_o.text(), b_e.text()] == names)
+b_o.click()
+played[-1].over = True
+check("6o6 the sound ends by itself: the button gets its name back", wait_for(lambda: b_o.text() == names[0]) and not played[-1].stopped)
+b_o.click()
+b_rec.click()
+check("6o7 a new recording stops the sound", played[-1].stopped and b_o.text() == names[0] and wait_for(b_o.isEnabled))
 
 # ------------------------------------------------ the whole window
 win.show_tab("effects")

@@ -271,7 +271,7 @@ class EffectsPage(SettingsPage):
         self.fx_target = 0               # a camera number (0..3) or "all"
         self.which = "mic"               # the sound list on screen: "mic" or "master"
         self.job = {}
-        self.player = None
+        self.player = self.playing = None        # the sound that plays, and the button that started it
         self.record_fn, self.apply_fn, self.play_fn = None, None, None   # replaced by the tests
         super().__init__(core, cfg, preset, ui_path, parent)
 
@@ -425,8 +425,6 @@ class EffectsPage(SettingsPage):
         return next((r["gain"] for r in rows if r["on"]), rows[0]["gain"] if rows else 100)
 
     def audio_filters(self):
-        if self.cfg.get("afx_bypass"):
-            return ""
         parts = []
         for k in ("afx_mic", "afx_master"):
             try:
@@ -442,17 +440,17 @@ class EffectsPage(SettingsPage):
             lab.setVisible(bool(text))
             lab.setStyleSheet("color: #b91c1c;" if bad else "color: gray;")
 
-    def set_test_buttons(self, rec, play, stop):
-        for name, on in (("btn_atest", rec), ("btn_aplay_o", play), ("btn_aplay_e", play), ("btn_astop", stop)):
+    def set_test_buttons(self, rec, play):
+        for name, on in (("btn_atest", rec), ("btn_aplay_o", play), ("btn_aplay_e", play)):
             wd = self.get(name)
             if wd is not None:
                 wd.setEnabled(on)
 
     def on_atest(self):
         """Step 1: record a few seconds from the chosen source; it is kept for steps 2 and 3."""
-        self.on_astop()
+        self.stop_sound()
         inputs, shown = self.test_input()
-        self.set_test_buttons(False, False, False)
+        self.set_test_buttons(False, False)
         self.say_test(f"Recording 5 seconds from {shown}: speak or play something now…")
         job = self.job = {"done": False}
         record = self.record_fn or self.core.audio_record
@@ -472,21 +470,22 @@ class EffectsPage(SettingsPage):
         self.poll.stop()
         if job.get("raw"):
             self.say_test("Recorded. Step 2 plays the original, step 3 plays it with the effects now in the list.")
-            self.set_test_buttons(True, True, False)
+            self.set_test_buttons(True, True)
         else:
             self.say_test("✖ " + str(job.get("err")), bad=True)
-            self.set_test_buttons(True, False, False)
+            self.set_test_buttons(True, False)
 
-    def play(self, which):
-        raw = self.job.get("raw")
-        if not raw:
+    def play(self, which, button):
+        """Play the recording; the button that plays now stops it."""
+        raw, again = self.job.get("raw"), self.playing == button
+        self.stop_sound()
+        if not raw or again:
             return
-        self.on_astop()
         path = raw
         if which == "proc":
             filters = self.audio_filters()
             if not filters:
-                self.say_test("No sound effect is switched on (or Compare is ticked): this is the same as the original.")
+                self.say_test("No sound effect is switched on: this is the same as the original.")
             res = (self.apply_fn or self.core.audio_apply)(raw, filters)
             if not res["ok"]:
                 self.say_test("✖ " + res["msg"], bad=True)
@@ -496,23 +495,38 @@ class EffectsPage(SettingsPage):
                      for x in json.loads(self.cfg.get(k) or "[]") if x.get("on") and x.get("f") in self.core.AFX]
             self.say_test("Applied: " + (", ".join(names) or "nothing") + ".   " + res["msg"])
         self.player = (self.play_fn or self.core.audio_play)(path)
-        self.set_test_buttons(True, True, bool(self.player))
         if not self.player:
             self.say_test("Nothing to play the sound with (ffplay or paplay is needed).", bad=True)
+            return
+        wd = self.get(button)
+        if wd is not None:
+            wd.setMinimumWidth(wd.width())       # the other buttons stay where they are
+            self.playing, self.play_text = button, wd.text()
+            wd.setText("■ Stop")
+        self.play_poll = QTimer(self)
+        self.play_poll.timeout.connect(self.sound_poll)
+        self.play_poll.start(150)
 
     def on_aplay_o(self):
-        self.play("raw")
+        self.play("raw", "btn_aplay_o")
 
     def on_aplay_e(self):
-        self.play("proc")
+        self.play("proc", "btn_aplay_e")
 
-    def on_astop(self):
-        p = self.player
-        if p is not None and getattr(p, "poll", lambda: 0)() is None:
-            p.terminate()
+    def sound_poll(self):
+        if self.player is None or self.player.poll() is not None:
+            self.stop_sound()                    # it ended by itself
+
+    def stop_sound(self):
+        """Silence, and the button that played gets its name back."""
+        if self.player is not None:
+            self.play_poll.stop()
+            if self.player.poll() is None:
+                self.player.terminate()
         self.player = None
-        if self.job.get("raw"):
-            self.set_test_buttons(True, True, False)
+        if self.playing and self.get(self.playing) is not None:
+            self.get(self.playing).setText(self.play_text)
+        self.playing = None
 
     def on_fx_prev(self):
         if self.host is not None and self.host.pages.get("preview") is not None:

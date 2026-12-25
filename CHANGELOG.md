@@ -3,6 +3,13 @@
 Every version is one commit; `git diff vA..vB` (by commit) shows the exact changes.
 Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 
+## v1.65.6
+- Sound test on the Effects tab: the Stop button is gone. The button that plays becomes "■ Stop" while the sound plays, and gets its
+  name back when the sound ends.
+- Removed: "Compare: without effects" of the sound effects. "Original" and "With effects" of the sound test do that. The box also
+  switched the effects off in recordings. **If it was ticked in a preset, its sound effects are used again.** To leave an effect
+  out, switch it off in the list. The Compare box of the picture effects stays.
+
 ## v1.65.5
 - New: "Select area…" (Preview tab, beside "Choose what to share…") records only a rectangle of the screen or of the shared window.
   - The rectangle is drawn on a still picture of the screen, or typed (X, Y, Width, Height), with a free or a fixed shape (16:9,

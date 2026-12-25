@@ -6,7 +6,7 @@ qt/host.py joins the two. Started as a program, this file opens the window.
 Requirements (Ubuntu / Zorin), when it is not the AppImage: see README.md.
 """
 
-APP_VERSION = "v1.65.5"
+APP_VERSION = "v1.65.6"
 
 import glob
 import json
@@ -134,7 +134,6 @@ DEFAULTS = {
     "afx_mic": "[]",           # JSON: sound effects of every microphone
     "afx_master": "[]",        # JSON: sound effects of everything that is recorded
     "fx_bypass": False,        # compare: switch all picture effects off for a moment
-    "afx_bypass": False,
     "duck_on": False,          # lower the system sound while a microphone is speaking
     "duck_amt": 5,
     "audio": True,
@@ -2289,16 +2288,12 @@ class Recorder:
 
     def _mic_fx(self):
         try:
-            if self.v["afx_bypass"].get():
-                return ""
             return fx_chain(AFX, json.loads(self.v["afx_mic"].get() or "[]"))
         except ValueError:
             return ""
 
     def _master_fx(self):
         try:
-            if self.v["afx_bypass"].get():
-                return ""
             return fx_chain(AFX, json.loads(self.v["afx_master"].get() or "[]"))
         except ValueError:
             return ""
