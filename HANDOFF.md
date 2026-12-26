@@ -5,6 +5,7 @@ Last updated 2026-12-25. Update this file when something here changes.
 ## Versions
 
 - **v1.65.8**: a video as the background (`_bg_video` and `_bg_input` in `ffrec.py`), and `audio_delay` for own sounds (`_sound_graph`).
+  Its AppImage has `pacat`, for the sound that is played; the older ones do not.
 - v1.65.7, on `main`: the rate of the preview (`preview_fps`, `pick_preview_mode`), and the page Other Sources of the Video tab (`qt/sources.py`;
   `change_source` and `follow_source` in `ffrec.py` keep the presets right when a source is renamed, changed or deleted; `source_status` is
   its Status column).
@@ -50,6 +51,8 @@ Last updated 2026-12-25. Update this file when something here changes.
 - v1.65.4: `t_qt_previewsync.py`, with simulated devices: camera and screen within 60 ms in the preview (250 to 460 ms before, more
   with a slower camera), the detached windows within 40 ms of each other.
 - v1.65.5: `t_qt_area.py`, with a simulated Wayland share: the recording and the preview show exactly the selected part. X11 only by its command.
+- v1.65.8, the AppImage with its own Python, Qt and ffmpeg: 30 tests passed. (Keep the `v4l2-ctl` of `tests/env.sh` first in PATH: the one of the
+  image reaches the real cameras.)
 - v1.65.5, the AppImage with its own Python, Qt and ffmpeg: 24 tests passed; the sync tests, the simulated share and the screen cases cannot run there.
 - v1.65.7: `t_qt_files.py`, real recordings with made-up video files and a simulated camera and microphone: files repeat without a stop, and
   their sound is less than 0.09 s from their picture at every repeat.

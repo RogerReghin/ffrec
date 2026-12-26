@@ -81,6 +81,10 @@ if not os.path.exists(crop):
     shutil.copy2(where, crop)
     patchelf("--force-rpath", "--set-rpath", "$ORIGIN/..", crop)
 
+# ---- the played sound of cameras and files needs pacat, which is paplay with another name; an older AppImage has only paplay
+if not os.path.exists(f"{AD}/usr/bin/pacat"):
+    shutil.copy2(f"{AD}/usr/bin/paplay", f"{AD}/usr/bin/pacat")
+
 # ---- an older AppImage had Tk
 for p in (f"{AD}/usr/share/tcltk", f"{AD}/usr/lib/python3.12/tkinter"):
     shutil.rmtree(p, ignore_errors=True)
