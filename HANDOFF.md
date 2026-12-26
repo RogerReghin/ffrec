@@ -79,7 +79,8 @@ Last updated 2026-12-25. Update this file when something here changes.
 ## The workflow on GitHub
 
 - `.github/workflows/appimage.yml` runs the tests (`tests/run_ci.sh`: a failed one is repeated once, nothing may be skipped), builds the AppImage
-  from scratch and checks it (`packaging/check_appimage.sh`). Not run on GitHub yet. Up to v1.65.8 every AppImage was made
+  from scratch and checks it (`packaging/check_appimage.sh`). The first run, on 2026-12-26, built it; `engine_v49` failed there,
+  because it records an X11 screen and GitHub has none (now it gets one from xvfb). What fails is said on the page of the run. Up to v1.65.8 every AppImage was made
   from the one before it, so the first ones built from scratch need a careful look on the real machine.
 - Qt (`.github/actions/setup/action.yml`) and the tools (`packaging/get_tools.sh`) have fixed versions.
 - For Windows and macOS: a `build` job for each, whose files the `release` job also takes.

@@ -10,6 +10,10 @@ for turn in 1 2; do
     if grep -q "^SKIP" "$OUT"; then echo "Tests were skipped: something is not installed."; exit 1; fi
     grep -q "^=== [1-9][0-9]* passed, 0 failed, 0 skipped" "$OUT" && exit 0
     again=$(sed -n 's/^FAIL  \([a-z0-9_]*\) .*/\1/p' "$OUT" | tr '\n' ' ')
+    if [ -n "$GITHUB_ACTIONS" ]; then         # what went wrong, on the page of the run
+        dir=$(sed -n 's/.*(logs: \(.*\))$/\1/p' "$OUT")
+        for t in $again; do echo "::warning title=$t, turn $turn::$(grep "^FAIL\|^[A-Za-z.]*Error:\|^Traceback" "$dir/$t.log" | head -8 | cut -c1-300 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')"; done
+    fi
     if [ $turn = 2 ] || [ -z "$again" ]; then exit 1; fi
     if [ "$(echo $again | wc -w)" -gt 4 ]; then echo "Too many failed to be chance."; exit 1; fi
     echo "Repeated once: $again"

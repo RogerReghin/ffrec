@@ -59,7 +59,11 @@ run sizes     120 "$PY $ROOT/t_qt_sizes.py"
 run navbar    120 "$PY $ROOT/t_qt_navbar.py"
 run window    120 "$PY $ROOT/t_qt_window.py"
 run commands  200 "$PY $ROOT/t_qt_commands.py"
-for t in "$ROOT"/engine/t_*.py; do n=${t##*/t_}; run engine_${n%.py} 300 "$PY $t"; done
+for t in "$ROOT"/engine/t_*.py; do
+  n=${t##*/t_}; n=${n%.py}
+  if [ "$n" = v49 ]; then run engine_$n 300 "$XV $PY $t"           # it records an X11 screen: a made-up one, when there is xvfb
+  else run engine_$n 300 "$PY $t"; fi
+done
 run terminal   60 "$PY $ROOT/t_qt_terminal.py"
 run area      180 "$PY $ROOT/t_qt_area.py"
 run systems   120 "$PY $ROOT/t_qt_systems.py"

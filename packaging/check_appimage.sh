@@ -7,7 +7,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
 mkdir "$WORK/tmp"; export TMPDIR=$WORK/tmp     # also for the AppImage and the tests, so that nothing stays behind
 bad=0
-say() { if [ "$1" = 0 ]; then echo "ok    $2"; else echo "FAIL  $2"; bad=1; fi; }
+say() { if [ "$1" = 0 ]; then echo "ok    $2"; else echo "FAIL  $2"; bad=1; if [ -n "$GITHUB_ACTIONS" ]; then echo "::error title=The AppImage::$2"; fi; fi; }
 cd "$WORK"
 "$IMAGE" --appimage-extract >/dev/null
 A=$WORK/squashfs-root

@@ -1,6 +1,9 @@
 """Checks of the recording engine that were made for v49. See setup.py."""
 import sys, time, json, subprocess, os
 from setup import *
+if not os.environ.get("DISPLAY"):
+    print("SKIP: needs an X11 screen (sudo apt install xvfb)")
+    sys.exit(0)
 ffrec.list_cameras = lambda: [("Cam A (/dev/video0)", "/dev/video0"), ("Cam B (/dev/video2)", "/dev/video2"), ("Cam C (/dev/video4)", "/dev/video4")]
 a = ffrec.App()
 e = time.time() + 0.8
