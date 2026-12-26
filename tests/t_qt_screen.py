@@ -53,7 +53,8 @@ def fake_popen(cmd, *a, **k):
         out, i = [], 0
         while i < len(cmd):
             if cmd[i] == "-f" and cmd[i + 1] == "pulse":
-                out += ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"]
+                # (at the pace of a real microphone: else it goes on as fast as it can when the share has ended, and the file is longer)
+                out += ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000,arealtime"]
                 i += 4
                 continue
             out.append(cmd[i])
@@ -194,7 +195,9 @@ check("a file was left", bool(files), str(list(out.glob("*"))))
 if case == "feeder":
     check("the start of the screen is known", e._screen_t0 is not None and 0 <= time.time() - e._screen_t0 < 120, str(e._screen_t0))
     check("the share ended by itself: a warning was shown", any(k == "warning" for k, _t, _x in e.messagebox.calls), str(e.messagebox.calls))
-    check("the file holds what was recorded", dur is not None and 2 < dur < 8, str(dur))
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=duration", "-of", "csv=p=0", *files[-1:]],
+                       capture_output=True, text=True).stdout.strip()
+    check("the file holds what was recorded: a share of 4 s", dur is not None and 3.5 < dur < 6 and r and 3.5 < float(r) < 4.5, f"{dur} picture {r}")
     check("the log says why", any("Desktop sharing stopped" in l for l in win.log_lines), str(win.log_lines[-5:]))
 if case == "stall":
     check("silence from the share ends the recording", any("no new picture" in l for l in win.log_lines), str(win.log_lines[-5:]))
