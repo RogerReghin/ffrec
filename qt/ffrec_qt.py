@@ -928,7 +928,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="ffrec: record cameras, the screen and sound")
     ap.add_argument("--ui-dir", default=str(DEFAULT_UI_DIR),
                     help="folder with the .ui files (default: qt/ui)")
-    ap.add_argument("--presets", help="use this presets file instead of ~/.config/ffrec/presets.json")
+    ap.add_argument("--presets", help="use this presets file instead of your own")
     ap.add_argument("--preset", help="preset to show (default: the current one)")
     ap.add_argument("--no-watch", action="store_true", help="do not reload when a .ui file changes")
     ap.add_argument("--dev", action="store_true", help="show the line about the .ui files, with Reload")
@@ -946,7 +946,7 @@ def main(argv=None):
     # the program and leave ffmpeg running: only closing the main window ends it.
     app.setQuitOnLastWindowClosed(False)
     desktop.set_icon(app)
-    if app.platformName() != "offscreen":
+    if core.MENU_ENTRY and app.platformName() != "offscreen":
         desktop.write_menu_entry()
     win = Window(core, args.ui_dir, args.preset, watch=not args.no_watch, dev=args.dev)
     sys.excepthook = win.internal_error

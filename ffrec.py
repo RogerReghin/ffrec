@@ -6,13 +6,12 @@ qt/host.py joins the two. Started as a program, this file opens the window.
 Requirements (Ubuntu / Zorin), when it is not the AppImage: see README.md.
 """
 
-APP_VERSION = "v1.65.9"
+APP_VERSION = "v1.66.0"
 
 import functools
 import array
 import base64
 import collections
-import fcntl
 import glob
 import json
 import math
@@ -35,18 +34,18 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:                        # qt/ and the tests load this file from other folders
     sys.path.append(_HERE)
 from systems import (  # noqa: E402,F401         (the tests replace some of these with made-up devices)
-    DEFAULT_MIC, audio_play, audio_stream, CAM_FORMAT, current_modes, default_monitor, default_videos_dir, desktop_modes,
-    detect_caps, detect_modes, feeder_cmd, feeder_started, find_font, gpu_present, grab_zoom_frame, HIDDEN_CAMS, host_env,
-    HW_FLIP_CTRL_ALL, HW_PAN_CTRL_ALL, kernel_modes, list_ctrls, list_loopbacks, list_microphones, list_screens, list_speakers,
-    _list_v4l2_cameras, notify, open_path, probe_stream, read_camera_control, real_size, ScreenPortal, session_type,
-    set_camera_control, show_in_folder, source_info, stop_ffmpeg, TRAY_CODE, user_temp_dir, write_tray_icon)
+    DEFAULT_MIC, audio_play, audio_stream, CAM_FORMAT, config_dir, current_modes, DEFAULT_CAMERA, default_monitor, default_videos_dir,
+    desktop_modes, detect_caps, detect_modes, feeder_cmd, feeder_started, find_font, gpu_present, grab_zoom_frame, HIDDEN_CAMS, host_env,
+    HW_APIS, HW_FLIP_CTRL_ALL, HW_PAN_CTRL_ALL, INSTALL_FFMPEG, kernel_modes, Link, links_for, list_ctrls, list_loopbacks, list_microphones, list_screens, list_speakers,
+    _list_v4l2_cameras, MENU_ENTRY, notify, open_path, probe_stream, PROGRAM, read_camera_control, real_size, ScreenPortal, session_type,
+    set_camera_control, show_in_folder, source_info, stop_ffmpeg, TEXT, TRAY_CODE, user_temp_dir, write_tray_icon)
 
-CONFIG_FILE = os.path.expanduser("~/.config/ffrec.json")   # the single settings file of v31 and older
-PRESETS_FILE = os.path.expanduser("~/.config/ffrec/presets.json")
+CONFIG_FILE = config_dir() + ".json"   # the single settings file of v31 and older
+PRESETS_FILE = os.path.join(config_dir(), "presets.json")
 DEFAULT_PRESET = "Default"
 
 
-OLD_PROFILES_FILE = os.path.expanduser("~/.config/ffrec/profiles.json")  # v32 - v34 called them profiles
+OLD_PROFILES_FILE = os.path.join(config_dir(), "profiles.json")  # v32 - v34 called them profiles
 
 
 def _read_presets(path, key):
@@ -117,7 +116,7 @@ ZOOM_CAMERA = "Camera (hardware)"
 
 DEFAULTS = {
     "cam1_on": True,           # Camera 1 (or the screen chosen there) is used; off: the additional cameras, or only sound
-    "device": "/dev/video0",
+    "device": DEFAULT_CAMERA,
     "res": "3840x2160",
     "fps": "30",
     "hw": True,
@@ -125,7 +124,7 @@ DEFAULTS = {
     "vaapi_device": "/dev/dri/renderD128",
     "quality": 22,
     "codec": "H.264",          # H.264, H.265 (HEVC), AV1 or VP9
-    "hwapi": "VAAPI",          # the hardware encoder family used when hw is on
+    "hwapi": HW_APIS[0],       # the hardware encoder family used when hw is on
     "rc": "Quality (CRF / QP)",  # quality (CRF/QP), VBR or CBR
     "preset": "veryfast",      # software encoders: speed against file size
     "vkbps": 8000,             # bitrate of the file for the bitrate modes
@@ -247,7 +246,7 @@ def image_size(path):
         if shutil.which("ffprobe"):
             r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
                                 "stream=width,height", "-of", "csv=p=0:s=x", path],
-                               capture_output=True, text=True, timeout=10)
+                               capture_output=True, **TEXT, timeout=10)
             w, h = (int(x) for x in r.stdout.strip().split("x")[:2])
             return w, h
     except Exception:
@@ -267,7 +266,6 @@ STREAM_SCHEMES = ("rtmp://", "rtmps://", "srt://", "rtsp://")
 
 # ---------------------------------------------------------------- encoders and outputs
 VIDEO_CODECS = ("H.264", "H.265 (HEVC)", "AV1", "VP9")
-HW_APIS = ("VAAPI", "NVENC")
 RATE_MODES = ("Quality (CRF / QP)", "Bitrate (VBR)", "Bitrate (CBR)")
 ENC_PRESETS = ("ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow")
 AUDIO_CODECS = ("AAC", "Opus", "FLAC", "MP3")
@@ -279,6 +277,8 @@ SW_ENCODERS = {"H.264": ("libx264",), "H.265 (HEVC)": ("libx265",),
 VAAPI_ENCODERS = {"H.264": "h264_vaapi", "H.265 (HEVC)": "hevc_vaapi", "AV1": "av1_vaapi",
                   "VP9": "vp9_vaapi"}
 NVENC_ENCODERS = {"H.264": "h264_nvenc", "H.265 (HEVC)": "hevc_nvenc", "AV1": "av1_nvenc"}
+HW_ENCODERS = {"vaapi": VAAPI_ENCODERS, "nvenc": NVENC_ENCODERS}     # one for each of HW_APIS, by the name of its engine
+HW_ENGINES = {"VAAPI": "vaapi", "NVENC": "nvenc"}
 VAAPI_PROFILES = {"H.264": "VAProfileH264", "H.265 (HEVC)": "VAProfileHEVCMain",
                   "AV1": "VAProfileAV1Profile0", "VP9": "VAProfileVP9Profile0"}
 AUDIO_ENCODERS = {"AAC": ("aac", "-b:a"), "Opus": ("libopus", "-b:a"), "FLAC": ("flac", None),
@@ -298,7 +298,7 @@ def _ffmpeg_list(kind):
         return _CAPS[kind]
     names = set()
     try:
-        out = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-" + kind], capture_output=True, text=True,
+        out = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-" + kind], capture_output=True, **TEXT,
                              timeout=15).stdout
         for line in out.splitlines():
             parts = line.split()
@@ -327,7 +327,7 @@ def vaapi_codecs(device="/dev/dri/renderD128"):
     if shutil.which("vainfo"):
         try:
             out = subprocess.run(["vainfo", "--display", "drm", "--device", device],
-                                 capture_output=True, text=True, timeout=10).stdout
+                                 capture_output=True, **TEXT, timeout=10).stdout
             for codec, prof in VAAPI_PROFILES.items():
                 if re.search(re.escape(prof) + r"\w*\s*:\s*VAEntrypointEncSlice", out):
                     found.add(codec)
@@ -348,16 +348,20 @@ def nvenc_codecs():
     return found
 
 
+def hw_codecs(api, v):
+    """The codecs that the graphics card can encode in this way (one of HW_APIS)."""
+    return nvenc_codecs() if api == "NVENC" else vaapi_codecs(v.get("vaapi_device", "/dev/dri/renderD128"))
+
+
 def effective_engine(v):
-    """'sw', 'vaapi' or 'nvenc': what really encodes (the chosen hardware falls back to software
+    """'sw', or one of HW_ENGINES ('vaapi', 'nvenc'): what really encodes (the chosen hardware falls back to software
     when it cannot do the chosen codec)."""
     if not v.get("hw"):
         return "sw"
     codec = v.get("codec", "H.264")
-    api = v.get("hwapi", "VAAPI")
-    if api == "NVENC":
-        return "nvenc" if codec in nvenc_codecs() else "sw"
-    return "vaapi" if codec in vaapi_codecs(v.get("vaapi_device", "/dev/dri/renderD128")) else "sw"
+    api = v.get("hwapi")
+    api = api if api in HW_APIS else HW_APIS[0]
+    return HW_ENGINES[api] if codec in hw_codecs(api, v) else "sw"
 
 
 def sw_encoder(codec):
@@ -507,7 +511,7 @@ def silence_level(path, seconds=900):
     try:
         q = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-t", str(seconds), "-i", path, "-map", "0:a:0",
                             "-af", "volumedetect", "-f", "null", "-"], capture_output=True,
-                           text=True, timeout=300).stderr
+                           **TEXT, timeout=300).stderr
     except (OSError, subprocess.TimeoutExpired):
         return None
     m = re.search(r"max_volume:\s*(-?[\d.]+|-inf) dB", q)
@@ -521,7 +525,7 @@ def post_encode(job, raw, final, v):
     away when that worked. `job` gets pct while running and ok/msg/done at the end."""
     try:
         dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of",
-                                    "csv=p=0", raw], capture_output=True, text=True, timeout=60).stdout.strip() or 0)
+                                    "csv=p=0", raw], capture_output=True, **TEXT, timeout=60).stdout.strip() or 0)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         dur = 0
     eng = v.get("engine", "sw")
@@ -534,7 +538,7 @@ def post_encode(job, raw, final, v):
            (["-tag:v", "hvc1"] if v.get("codec") == "H.265 (HEVC)" and v.get("container") == "mp4" else []) +
            audio_encoder_args(v) + [final])
     try:
-        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **TEXT)
         for line in p.stdout:
             if line.startswith("out_time_ms=") and dur > 0:
                 try:
@@ -565,12 +569,12 @@ def two_pass_encode(path, v):
     try:
         r1 = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i", path, "-an"]
                             + enc + ["-pass", "1", "-passlogfile", logbase, "-f", "null", os.devnull],
-                            capture_output=True, text=True, timeout=7200)
+                            capture_output=True, **TEXT, timeout=7200)
         if r1.returncode:
             return False, "two-pass, first pass failed: " + (r1.stderr.strip().splitlines() or [""])[-1], ""
         r2 = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i", path, "-map", "0"]
                             + enc + ["-pass", "2", "-passlogfile", logbase, "-c:a", "copy", out],
-                            capture_output=True, text=True, timeout=7200)
+                            capture_output=True, **TEXT, timeout=7200)
         if r2.returncode:
             return False, "two-pass, second pass failed: " + (r2.stderr.strip().splitlines() or [""])[-1], ""
         return True, f"Two-pass file saved: {out}", out
@@ -1068,7 +1072,7 @@ MAX_EXTRA_CAMS = 3
 MAX_EXTRA_MICS = 3
 
 
-INPUTS_FILE = os.path.expanduser("~/.config/ffrec/inputs.json")
+INPUTS_FILE = os.path.join(config_dir(), "inputs.json")
 TEST_SOURCES = [("Test picture: colour bars", "lavfi:smptebars"),
                 ("Test picture: moving test card", "lavfi:testsrc2"),
                 ("Test picture: black", "lavfi:color=c=black")]
@@ -1166,7 +1170,7 @@ def probe_source(url):
     cmd = ["ffprobe", "-v", "warning"] + (["-rtsp_transport", "tcp"] if url.lower().startswith("rtsp") else []) + [
         "-show_streams", "-show_format", "-of", "json", "-i", url]
     try:
-        run = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=10,
+        run = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, **TEXT, timeout=10,
                              env=dict(os.environ, LC_ALL="C"))
     except subprocess.TimeoutExpired:
         raise SourceError("No answer") from None
@@ -1364,7 +1368,7 @@ def detect_ffmpeg_sources():
     for dev in SOURCE_DEVICES[:3]:
         try:
             out = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-sources", dev], capture_output=True,
-                                 text=True, timeout=8).stdout
+                                 **TEXT, timeout=8).stdout
         except (OSError, subprocess.TimeoutExpired):
             continue
         for line in out.splitlines():
@@ -1515,15 +1519,7 @@ class SourceFeed:
         self.ready, self.dec, self.why = threading.Condition(), None, ""
         self.black = b"\x10" * (self.w * self.h) + b"\x80" * (self.size - self.w * self.h)
         self._open()
-        self.out, self.write_end = os.pipe()     # ffmpeg reads from `out`
-        self._roomy(self.out)
-
-    @staticmethod
-    def _roomy(fd):
-        try:
-            fcntl.fcntl(fd, 1031, 2 ** 20)       # F_SETPIPE_SZ: large pictures need fewer turns
-        except OSError:
-            pass
+        self.link = Link(to_program=True, large=True)              # to the ffmpeg that uses it
 
     # ---- the source
     def _open(self):
@@ -1537,25 +1533,18 @@ class SourceFeed:
             how += ["-stream_loop", "-1"]
         elif not in_blocks(url):
             how += ["-use_wallclock_as_timestamps", "1"]
-        rv, wv = os.pipe()
-        ra, wa = os.pipe() if self.sound else (None, None)
-        self._roomy(rv)
+        links = [Link(large=True)] + ([Link()] if self.sound else [])
         chain = ",".join(x for x in (self.chain, f"fps={self.rate.numerator}/{self.rate.denominator}:start_time=0", "format=yuv420p") if x)
-        cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", *how, "-i", url, "-map", "0:V:0", "-vf", chain, "-f", "rawvideo", f"pipe:{wv}"]
+        cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", *how, "-i", url, "-map", "0:V:0", "-vf", chain, "-f", "rawvideo", links[0].address]
         if self.sound:                           # (a file has a few ms without sound where it starts again: see _sound_graph)
             fill = "aresample=async=1:first_pts=0" + ("" if self.live else ":min_hard_comp=0.005")
-            cmd += ["-map", "0:a:0", "-af", fill, "-ac", str(self.channels), "-ar", str(self.SOUND), "-f", "s16le", f"pipe:{wa}"]
-        ends = [x for x in (wv, wa) if x is not None]
+            cmd += ["-map", "0:a:0", "-af", fill, "-ac", str(self.channels), "-ar", str(self.SOUND), "-f", "s16le", links[1].address]
         try:
-            self.dec = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, pass_fds=ends)
+            self.dec = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **PROGRAM, **links_for(links))
         except OSError as e:
             self.dec, self.why = None, str(e)
-        finally:
-            for x in ends:
-                os.close(x)
-        for work, fd in ((self._read_pics, rv), (self._read_sound, ra)):
-            if fd is not None:
-                threading.Thread(target=work, args=(fd, self.dec), daemon=True).start()
+        for work, link in zip((self._read_pics, self._read_sound), links):
+            threading.Thread(target=work, args=(link.open(0), self.dec), daemon=True).start()
         if self.dec:
             threading.Thread(target=self._read_errors, args=(self.dec,), daemon=True).start()
 
@@ -1563,8 +1552,8 @@ class SourceFeed:
         for line in dec.stderr:
             self.why = source_error(line.decode("utf-8", "replace"), self.url)
 
-    def _read_pics(self, fd, dec):
-        with os.fdopen(fd, "rb", 0) as f:
+    def _read_pics(self, f, dec):
+        with f:
             while True:
                 pic, got = bytearray(self.size), 0
                 while got < self.size:
@@ -1583,8 +1572,8 @@ class SourceFeed:
                     while len(self.pics) >= (self.few if self._heard() else self.most) and dec is self.dec and not self.stopped:
                         self.ready.wait(0.5)
 
-    def _read_sound(self, fd, dec):
-        with os.fdopen(fd, "rb", 0) as f:
+    def _read_sound(self, f, dec):
+        with f:
             while data := f.read(7680):
                 with self.ready:
                     if dec is not self.dec:
@@ -1632,14 +1621,13 @@ class SourceFeed:
     # ---- what ffmpeg gets
     def start(self, zero):
         """ffmpeg runs: pass everything on. `zero` is the time of day that is second 0 of its clock."""
-        os.close(self.out)
-        self.out = None
+        self.out = self.link.open(0)
         threading.Thread(target=self._work, args=(zero,), daemon=True).start()
 
     def _send(self, data):
         view = memoryview(data)
         while view:
-            view = view[os.write(self.write_end, view):]
+            view = view[self.out.write(view):]
 
     def _work(self, zero):
         try:
@@ -1651,7 +1639,7 @@ class SourceFeed:
             pass
         finally:
             self.stop()
-            os.close(self.write_end)
+            self.out.close()
 
     def _wait_first(self):
         end = time.monotonic() + self.WAIT
@@ -1731,8 +1719,7 @@ class SourceFeed:
     def close(self):
         """ffmpeg could not be started."""
         self.stop()
-        os.close(self.out)
-        os.close(self.write_end)
+        self.link.close()
 
     # ---- Matroska: https://www.matroska.org/technical/elements.html
     TICK = 10000                                 # ns: the unit of the times
@@ -1762,15 +1749,15 @@ class SourceFeed:
 
 
 class SoundPlayer:
-    """Plays sound from a pipe of ffmpeg. The pipe is always read at once, so a device that stalls or disappears never
+    """Plays sound from a link with ffmpeg (`source`, not buffered). It is always read at once, so a device that stalls or disappears never
     holds up ffmpeg (a recording); what cannot be played in time is left out, so that the sound stays with the picture."""
     RATE, SECOND = 48000, 48000 * 4
     WAIT = 0.25                                  # seconds of sound that may wait here
 
-    def __init__(self, fd, device="default", volume=100, delay=0.0, log=None):
+    def __init__(self, source, device="default", volume=100, delay=0.0, log=None):
         self.device, self.volume, self.on, self.log = device, volume, True, log or (lambda text: None)
         self.delay = max(0.0, delay)
-        self.fd, self.proc, self.ended, self.dropped = fd, None, False, 0
+        self.source, self.proc, self.ended, self.dropped = source, None, False, 0
         self.parts, self.size, self.ready = [], 0, threading.Condition()
         for work in (self._read, self._write):
             threading.Thread(target=work, daemon=True).start()
@@ -1780,7 +1767,7 @@ class SoundPlayer:
         most, left = int((self.WAIT + self.delay) * self.SECOND), b""
         while True:
             try:
-                data = os.read(self.fd, 7680)
+                data = self.source.read(7680)
             except OSError:
                 data = b""
             if not data:
@@ -1788,7 +1775,7 @@ class SoundPlayer:
             data = left + data
             left, data = data[len(data) - len(data) % 4:], data[:len(data) - len(data) % 4]
             self._add(data, most)
-        os.close(self.fd)
+        self.source.close()
         self.ended = True
         with self.ready:
             self.ready.notify()
@@ -1941,7 +1928,7 @@ READ_AHEAD = 6    # seconds. (With more, all that a live camera has is read, and
 def can_read_ahead():
     """ffmpeg 6.1 and newer can."""
     try:
-        return "readrate_initial_burst" in subprocess.run(["ffmpeg", "-hide_banner", "-h", "long"], capture_output=True, text=True, timeout=10).stdout
+        return "readrate_initial_burst" in subprocess.run(["ffmpeg", "-hide_banner", "-h", "long"], capture_output=True, **TEXT, timeout=10).stdout
     except (OSError, subprocess.SubprocessError):
         return False
 
@@ -2009,7 +1996,7 @@ def fix_sync(path, delta):
         cmd += ["-itsoffset", off, "-i", path, "-i", path]
     cmd += ["-map", "0:v", "-map", "1:a", "-map_metadata", "0", "-c", "copy", tmp]   # every track, also of several cameras
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        r = subprocess.run(cmd, capture_output=True, **TEXT, timeout=600)
         if r.returncode != 0 or not os.path.exists(tmp) or os.path.getsize(tmp) == 0:
             return False, "Sync fix failed, the original file was kept: " + (r.stderr.strip()[-200:] or "no details")
         os.replace(tmp, path)
@@ -2029,7 +2016,7 @@ def compare_frames(a, b):
     """Similarity of two pictures of the same size, 0..1 (SSIM), or None if it can't be measured."""
     try:
         r = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-i", a, "-i", b, "-lavfi", "ssim",
-                            "-f", "null", "-"], capture_output=True, text=True, timeout=30)
+                            "-f", "null", "-"], capture_output=True, **TEXT, timeout=30)
     except Exception:
         return None
     m = re.search(r"All:([\d.]+)", r.stderr)
@@ -2530,7 +2517,7 @@ def analyze_test(rc, text, res, want_fps, with_audio, hw, monitor=False, mic=Tru
 def _loudness(path):
     q = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-i", path, "-af",
                         "ebur128=peak=true,silencedetect=n=-50dB:d=0.5", "-f", "null", "-"],
-                       capture_output=True, text=True, timeout=60).stderr
+                       capture_output=True, **TEXT, timeout=60).stderr
     lufs = re.findall(r"I:\s+(-?[\d.]+|-inf) LUFS", q)
     peak = re.findall(r"Peak:\s+(-?[\d.]+|-inf) dBFS", q)
     return (lufs[-1] if lufs else "?", peak[-1] if peak else "?", len(re.findall(r"silence_start", q)))
@@ -2544,7 +2531,7 @@ def audio_record(inputs, seconds=5):
     try:
         r = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y"] + inputs +
                            ["-t", str(seconds), "-ac", "2", "-ar", "48000", raw],
-                           capture_output=True, text=True, timeout=seconds + 25)
+                           capture_output=True, **TEXT, timeout=seconds + 25)
     except (OSError, subprocess.TimeoutExpired) as e:
         return None, str(e)
     if r.returncode or not os.path.exists(raw):
@@ -2559,7 +2546,7 @@ def audio_apply(raw, filters, name="proc.wav"):
     af = filters or "anull"
     try:
         r = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i", raw, "-af", af, proc],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, **TEXT, timeout=60)
         if r.returncode:
             return {"ok": False, "msg": "The effects failed: " + (r.stderr.strip().splitlines() or ["?"])[-1]}
         a, b = _loudness(raw), _loudness(proc)
@@ -2748,32 +2735,26 @@ class Recorder:
                                   min(PREVIEW_CAP[1], max(PREVIEW_MIN[1], bh))))
 
     def _prepare_cam_taps(self):
-        """Before starting ffmpeg: one pipe for each camera that has its own window."""
+        """Before starting ffmpeg: one link for each camera that has its own window."""
         self._close_cam_taps()
         ids = self._ctl_ids()
         if len(ids) < 2:
             return
         for i in ids:
             if i in self.cam_win:
-                r, w = os.pipe()
-                self._cam_taps[i] = {"fd": w, "rfd": r, "size": self._cam_tap_size(i)}
+                self._cam_taps[i] = {"link": Link(), "size": self._cam_tap_size(i)}
 
     def _close_cam_taps(self):
         for t in self._cam_taps.values():
-            for k in ("fd", "rfd"):
-                if t.get(k) is not None:
-                    try:
-                        os.close(t[k])
-                    except OSError:
-                        pass
+            t["link"].close()
         self._cam_taps = {}
 
     def _spawn_taps(self):
-        """(pass_fds, after-spawn function) for the pipes made by _prepare_cam_taps."""
-        return tuple(t["fd"] for t in self._cam_taps.values())
+        """The links made by _prepare_cam_taps."""
+        return [t["link"] for t in self._cam_taps.values()]
 
     def _attach_cam_readers(self):
-        """After ffmpeg started: close our copy of the write ends, read the pictures."""
+        """After ffmpeg started: read the pictures."""
         for i, old in list(self._cam_readers.items()):
             try:
                 old.stream.close()
@@ -2781,13 +2762,7 @@ class Recorder:
                 pass
         self._cam_readers = {}
         for i, t in self._cam_taps.items():
-            try:
-                os.close(t["fd"])
-            except OSError:
-                pass
-            t["fd"] = None
-            rd = FrameReader(os.fdopen(t["rfd"], "rb"), *t["size"])
-            t["rfd"] = None
+            rd = FrameReader(t["link"].open(), *t["size"])
             rd.start()
             self._cam_readers[i] = rd
             if i in self.cam_win:
@@ -3975,7 +3950,7 @@ class Recorder:
                 raise RuntimeError("GStreamer is missing. Install it with: sudo apt install "
                                    "gstreamer1.0-tools gstreamer1.0-pipewire python3-gi")
             insp = subprocess.run(["gst-inspect-1.0", "pipewiresrc"], capture_output=True,
-                                  text=True, timeout=20)
+                                  **TEXT, timeout=20)
             if insp.returncode != 0:
                 raise RuntimeError("GStreamer's PipeWire plugin is missing. Install it with: "
                                    "sudo apt install gstreamer1.0-pipewire")
@@ -4038,17 +4013,17 @@ class Recorder:
             self._detect_modes()  # the real screen size is known now
         go()
 
-    def _spawn(self, cmd, **kw):
-        """Start ffmpeg, and what it needs to get video files and network cameras (see SourceFeed)."""
+    def _spawn(self, cmd, links=(), **kw):
+        """Start ffmpeg, and what it needs to get video files and network cameras (see SourceFeed). `links`: those of its command."""
         feeds, cmd = {}, list(cmd)
         try:
             for k, a in enumerate(cmd):
                 if str(a).startswith(FEED):
                     feeds[k] = SourceFeed(a, self.lines.put)
-                    cmd[k] = f"pipe:{feeds[k].out}"
+                    cmd[k] = feeds[k].link.address
             now = time.time()
             clocked = any(str(a).startswith(CLOCK) for a in cmd)
-            p = self._spawn_ffmpeg(cmd, **dict(kw, pass_fds=tuple(kw.get("pass_fds", ())) + tuple(f.out for f in feeds.values())))
+            p = self._spawn_ffmpeg(cmd, **PROGRAM, **links_for([*links, *(f.link for f in feeds.values())]), **kw)
         except OSError:
             for f in feeds.values():
                 f.close()
@@ -4157,14 +4132,14 @@ class Recorder:
     def _add_players(self, cmd, multi, recording=False):
         """The command with one more output for each video file or network camera that is used with its own sound; see
         _start_players. `multi`: the command holds the sources back by their Delay."""
-        self._player_pipes, n, ids, more = [], -1, self._ctl_ids(), []
+        self._player_links, n, ids, more = [], -1, self._ctl_ids(), []
         held = max(0, -int(self._values()["audio_delay"])) / 1000.0 if recording else 0      # the pictures are later: see _build_multi
         for k in [k for k, a in enumerate(cmd) if a == "-i"]:
             n += 1
             src = cmd[k + 1]
             i = next((i for i in ids if self._own_sound(i) and self._path_of(i) == "url:" + input_address(src)), None)
             if i is not None:
-                r, w = os.pipe()
+                link = Link()
                 # ffmpeg decodes several pictures at once, so they come later than the sound: not for a preview, unless it is very
                 # large. Else the sound waits for them.
                 info = media_info(self._path_of(i), wait=False) or {"w": 0, "h": 0, "fps": 30}
@@ -4176,23 +4151,22 @@ class Recorder:
                 else:
                     more.append(k)
                 fill = "aresample=async=1" + ("" if is_network(self._path_of(i)[4:]) else ":min_hard_comp=0.005")     # see _sound_graph
-                self._player_pipes.append((r, w, (self._vdelay(i) if multi else 0) + self._sdelay(i) + wait + held))
+                self._player_links.append((link, (self._vdelay(i) if multi else 0) + self._sdelay(i) + wait + held))
                 ids = [x for x in ids if x != i]            # (the same file can also be the background)
-                cmd = cmd + ["-map", f"{n}:a:0", "-af", f"{fill},{AHEAD}", "-ac", "2", "-ar", str(SoundPlayer.RATE), "-f", "s16le", f"pipe:{w}"]
+                cmd = cmd + ["-map", f"{n}:a:0", "-af", f"{fill},{AHEAD}", "-ac", "2", "-ar", str(SoundPlayer.RATE), "-f", "s16le", link.address]
         for k in reversed(more):
             cmd = cmd[:k] + ["-thread_type", "slice"] + cmd[k:]
         return cmd
 
     def _start_players(self, started=True):
-        """After ffmpeg was started (or could not be): our copies of the pipes are closed, and the sound is played."""
+        """After ffmpeg was started (or could not be): the sound is played."""
         self._players = []
-        for r, w, delay in self._player_pipes:
-            os.close(w)
+        for link, delay in self._player_links:
             if started:
-                self._players.append(SoundPlayer(r, self.v["listen_dev"].get(), self.v["listen_vol"].get(), delay, self.lines.put))
+                self._players.append(SoundPlayer(link.open(0), self.v["listen_dev"].get(), self.v["listen_vol"].get(), delay, self.lines.put))
             else:
-                os.close(r)
-        self._player_pipes = []
+                link.close()
+        self._player_links = []
 
     def heard_twice(self):
         """Is the played sound also recorded as part of the system sound?"""
@@ -4204,7 +4178,7 @@ class Recorder:
         if self.proc or self.test_proc or self.preview_proc or self._feed_job:
             return
         if not shutil.which("ffmpeg"):
-            messagebox.showerror("ffmpeg not found", "Install it with: sudo apt install ffmpeg")
+            messagebox.showerror("ffmpeg not found", INSTALL_FFMPEG)
             return
         if self.main_cam() is None:
             self._set_result("info", NO_PICTURE)
@@ -4222,7 +4196,7 @@ class Recorder:
         self._log("$ " + " ".join(shlex.quote(c) for c in cmd))
         try:
             p = self._spawn(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            pass_fds=self._spawn_taps() + tuple(w for _r, w, _d in self._player_pipes))
+                            links=self._spawn_taps() + [x for x, _delay in self._player_links])
         except OSError as e:
             self._start_players(False)
             self._close_cam_taps()
@@ -4265,7 +4239,7 @@ class Recorder:
         if self.proc or self.test_proc or self._feed_job:
             return
         if not shutil.which("ffmpeg"):
-            messagebox.showerror("ffmpeg not found", "Install it with: sudo apt install ffmpeg")
+            messagebox.showerror("ffmpeg not found", INSTALL_FFMPEG)
             return
         if self.main_cam() is None:
             self._set_result("info", NO_PICTURE)
@@ -5280,7 +5254,7 @@ class Recorder:
             fc.append((f"[x{k}b]" if used else f"[{k}:v]") + (view + "," if view else "") +
                       f"fps={self.preview_fps(recorded)},scale={w}:{h}:force_original_aspect_ratio=decrease,"
                       f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,format=rgb24[cp{k}]")
-            extra += ["-map", f"[cp{k}]", "-an", "-f", "rawvideo", "-pix_fmt", "rgb24", f"pipe:{t['fd']}"]
+            extra += ["-map", f"[cp{k}]", "-an", "-f", "rawvideo", "-pix_fmt", "rgb24", t["link"].address]
         return fc, extra
 
     def _grid_filters(self, labels, pw, ph, recorded=None):
@@ -5492,7 +5466,7 @@ class Recorder:
         if self.proc or self.test_proc or self.zcheck or self.fixing or self._feed_job:
             return
         if not shutil.which("ffmpeg"):
-            messagebox.showerror("ffmpeg not found", "Install it with: sudo apt install ffmpeg")
+            messagebox.showerror("ffmpeg not found", INSTALL_FFMPEG)
             return
         folder = os.path.expanduser(self.v["folder"].get())
         try:
@@ -5639,7 +5613,7 @@ class Recorder:
         self._noise_seen = self._noise_noted = False
         self._log("$ " + " ".join(shlex.quote(c) for c in cmd))
         self._log_audio_sources()
-        if self._player_pipes and self.heard_twice():
+        if self._player_links and self.heard_twice():
             self._log("Note: what you listen to is also part of the system sound, so the recording has it twice.")
         if self.rec_sound_only:
             self._log("No camera or screen is in use: only the sound is recorded.")
@@ -5659,7 +5633,7 @@ class Recorder:
             self.proc = self._spawn(
                 cmd, stderr=subprocess.PIPE,
                 stdout=subprocess.PIPE if want_preview else subprocess.DEVNULL,
-                pass_fds=self._spawn_taps() + tuple(w for _r, w, _d in self._player_pipes))
+                links=self._spawn_taps() + [x for x, _delay in self._player_links])
         except OSError as e:
             self._start_players(False)
             self._close_cam_taps()

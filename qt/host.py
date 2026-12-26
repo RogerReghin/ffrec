@@ -49,7 +49,7 @@ def normalise(core, cfg):
             cfg[k] = round(val, nd) if nd is not None else val
 
     pick("codec", core.VIDEO_CODECS, "H.264")
-    pick("hwapi", core.HW_APIS, "VAAPI")
+    pick("hwapi", core.HW_APIS, core.HW_APIS[0])
     pick("rc", core.RATE_MODES, core.RATE_MODES[0])
     pick("preset", core.ENC_PRESETS, "veryfast")
     pick("acodec", core.AUDIO_CODECS, "AAC")
@@ -345,7 +345,7 @@ class Host(QObject):
         self._main_box = core.PREVIEW_MAX
         self._pv_win = self._pv_label_d = None
         self.cam_win, self._cam_taps, self._cam_readers, self._cam_sizes = {}, {}, {}, {}
-        self._players, self._player_pipes = [], []   # the sound that is played (SoundPlayer)
+        self._players, self._player_links = [], []   # the sound that is played (SoundPlayer)
         self._enc_hist, self._rec_t0, self._lag_min, self._stop_target = [], 0.0, None, None
         self._cam_photos, self._box_after, self._modes_cache, self._out_extras = {}, None, {}, []
         self.proc = self.out_path = self.last_saved = None

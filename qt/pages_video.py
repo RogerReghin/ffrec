@@ -126,7 +126,7 @@ class VideoPage(SourceList, EnginePage):
             screens = core.list_screens(session, size)
         except Exception:
             screens = []
-        self.cam_map = dict(core.sorted_devices(cams + screens)) or {"/dev/video0": "/dev/video0"}
+        self.cam_map = dict(core.sorted_devices(cams + screens)) or {core.DEFAULT_CAMERA: core.DEFAULT_CAMERA}
         self.cam_labels = list(self.cam_map)
         for key in ("device", "cam2_dev", "cam3_dev", "cam4_dev"):
             cb = self.bound.get(key)
@@ -723,8 +723,7 @@ class VideoPage(SourceList, EnginePage):
         v.update(cfg)
         eng = core.effective_engine(v)
         raw_hw = bool(cfg.get("hw"))
-        apis = [a for a, found in (("VAAPI", core.vaapi_codecs(v["vaapi_device"])), ("NVENC", core.nvenc_codecs()))
-                if found and core.gpu_present(a)]
+        apis = [a for a in core.HW_APIS if core.hw_codecs(a, v) and core.gpu_present(a)]
         cb = self.get("cfg_hwapi")
         if isinstance(cb, QComboBox):
             want = apis or list(core.HW_APIS)
@@ -744,7 +743,7 @@ class VideoPage(SourceList, EnginePage):
         for name, on in rules.items():
             self.enable(name, on and not locked)
         self.enable("cfg_capture", True)
-        enc = {"vaapi": core.VAAPI_ENCODERS, "nvenc": core.NVENC_ENCODERS}.get(eng, {}).get(v["codec"]) \
+        enc = core.HW_ENCODERS.get(eng, {}).get(v["codec"]) \
             or core.sw_encoder(v["codec"])
         note = f"Encoding with {enc} ({'GPU' if eng != 'sw' else 'CPU'})."
         if raw_hw and eng == "sw":

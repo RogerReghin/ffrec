@@ -169,7 +169,7 @@ for lay, want in ((ffrec.LAYOUT_SEP, "nullsink"), (ffrec.LAYOUT_PIP, "overlay"))
     fcs = cmd[cmd.index("-filter_complex")+1]
     check(f"[{lay}] standalone preview with windows uses a graph ({want in fcs or lay==ffrec.LAYOUT_PIP})", "[cp1]" in fcs and "[cp2]" in fcs)
     full = pipes_run(cmd, a._cam_taps)
-    p = subprocess.Popen(full, stdout=subprocess.PIPE, stderr=subprocess.PIPE, pass_fds=a._spawn_taps())
+    p = subprocess.Popen(full, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **ffrec.links_for(a._spawn_taps()))
     a._attach_cam_readers()
     th = threading.Thread(target=lambda: p.stdout.read()); th.start()
     err = p.stderr.read(); p.wait(); th.join(); time.sleep(0.4)

@@ -46,6 +46,9 @@ def globals_of(table):
 wanted = globals_of(symtable.symtable((ROOT / "systems/linux.py").read_text(encoding="utf-8"), "linux.py", "exec"))
 lost = sorted(n for n in wanted if not hasattr(linux, n) and not hasattr(builtins, n))
 check("1c its functions use no name that it does not have", not lost, str(lost))
+wanted = globals_of(symtable.symtable((ROOT / "ffrec.py").read_text(encoding="utf-8"), "ffrec.py", "exec")) - {"ffrec_qt"}     # (imported by main)
+lost = sorted(n for n in wanted if not hasattr(ffrec, n) and not hasattr(builtins, n))
+check("1c2 nor do those of ffrec.py", not lost, str(lost))
 text = "\n".join(p.read_text(encoding="utf-8") for p in [ROOT / "ffrec.py", *(ROOT / "qt").glob("*.py")])
 for word in ('"v4l2-ctl"', '"pactl"', '"xdg-open"', '"gdbus"', '"notify-send"', '"fc-match"', "os.getuid", "SIGINT", '"/dev/nvidiactl"'):
     check(f"1d {word} is only used in systems/", word not in text)
@@ -55,6 +58,26 @@ check("1e another system gets a clear message", r.returncode == 1 and r.stderr.s
 r = subprocess.run([sys.executable, "-c", "import importlib.util as u; s = u.spec_from_file_location('x', " + repr(str(ROOT / "ffrec.py")) + ");"
                     "m = u.module_from_spec(s); s.loader.exec_module(m); print(m.DEFAULT_MIC)"], cwd=tmp, capture_output=True, text=True)
 check("1f ffrec.py can be loaded from any folder", r.stdout.strip() == "Default microphone", r.stderr)
+
+
+# the connections with the programs that ffrec starts
+a, b = linux.Link(to_program=True, large=True), linux.Link()
+p = subprocess.Popen(["ffmpeg", "-v", "error", "-nostdin", "-f", "s16le", "-ar", "8000", "-ac", "1", "-i", a.address, "-f", "s16le", b.address], **linux.PROGRAM, **linux.links_for([a, b]))
+with a.open(0) as f:
+    f.write(bytes(range(200)) * 20)
+with b.open() as f:
+    got = f.read()
+check("1g sound goes to a program and comes back, and each end is closed", got == bytes(range(200)) * 20 and p.wait(10) == 0 and (a.ours, a.theirs, b.ours, b.theirs) == (None,) * 4, str(len(got)))
+a, before = linux.Link(), len(os.listdir("/proc/self/fd"))
+a.close()
+a.close()
+check("1h a link that is not needed leaves nothing open", len(os.listdir("/proc/self/fd")) == before - 2)
+r = subprocess.run([sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'C\\xc3\\xa2mera \\xff')"], capture_output=True, **linux.TEXT)
+check("1i names with accents are read right, and a wrong character stops nothing", r.stdout == "C\u00e2mera \ufffd", ascii(r.stdout))
+check("1j every way to encode has an engine and its encoders", all(ffrec.HW_ENCODERS[ffrec.HW_ENGINES[x]] for x in linux.HW_APIS) and ffrec.DEFAULTS["hwapi"] == linux.HW_APIS[0])
+check("1k the presets are where they were", ffrec.PRESETS_FILE == os.path.expanduser("~/.config/ffrec/presets.json") and ffrec.CONFIG_FILE == os.path.expanduser("~/.config/ffrec.json"))
+for word in ("import fcntl", "text=True", "sudo apt install ffmpeg", '"/dev/video0"'):
+    check(f"1l {word} is only in systems/", word not in text)
 
 
 # ------------------------------------------------------------------ 2. the small functions: the commands of v1.64.1

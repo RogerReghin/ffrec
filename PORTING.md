@@ -1,6 +1,6 @@
 # Porting ffrec to Windows and macOS
 
-Written 2026-12-24 from a review of v1.64.1, updated for v1.65.0. Read `CLAUDE.md` and `HANDOFF.md` first; their rules
+Written 2026-12-24 from a review of v1.64.1, updated for v1.66.0. Read `CLAUDE.md` and `HANDOFF.md` first; their rules
 still apply.
 
 ## Goal
@@ -41,13 +41,13 @@ Run ffrec on Windows and macOS as well as Linux, from the same code, without cha
 | Sound playback | `paplay`, `ffplay` | `ffplay` or Qt | `afplay` |
 | Videos folder | `xdg-user-dir` | the Videos folder of the user | `~/Movies` |
 
-Still in the common code, to change with the first port:
+Still in the common code, to change with step 2b:
 
 - The kinds of source are `camera`, `x11` and `wayland` (`src_kind`, `_kind_of`, and `qt/pages_video.py`).
-- The default camera is `/dev/video0` (`DEFAULTS`, `qt/pages_video.py`).
-- `HW_APIS`, `effective_engine()` and `video_encoder_args()` know only VAAPI and NVENC.
+- `HW_ENGINES`, `HW_ENCODERS`, `hw_codecs()` and `video_encoder_args()` in `ffrec.py` know only VAAPI and NVENC. (`HW_APIS`, what the system has, is
+  in `systems/`.)
 - The tray icon is a separate GTK program (`_tray_start`, `TRAY_CODE`).
-- The menu entry (`qt/desktop.py`) is only for Linux.
+- The menu entry (`qt/desktop.py`) is only for Linux: `MENU_ENTRY` in `systems/` is False elsewhere.
 - Messages name Linux tools (`sudo apt install`, `pactl`, `/dev/dri`).
 
 ### Hardware encoders
@@ -61,26 +61,29 @@ Software H.264 is always there when none works.
 1. `send_signal(signal.SIGINT)` raises `ValueError`. `stop_ffmpeg()` has to send `q` to ffmpeg's stdin there. Today the commands
    use `-nostdin` and `stdin=DEVNULL`, so both must change there. Keep SIGINT on Linux: with a Wayland screen, stdin
    carries the frames.
-2. `pass_fds` is not supported (`_spawn_taps`). It matters when several cameras are in use and one has its own preview window; an
-   empty tuple is accepted. Local sockets or named pipes could replace it.
+2. `pass_fds` is not supported. It is only used by `Link` and `links_for` in `systems/` (and for a Wayland screen). On Windows a link will be a
+   local socket: ffmpeg opens `tcp://127.0.0.1:PORT`. Tried on Linux: 748 pictures per second in 1080p, 202 in 4K, in and out.
 3. `os.getuid()` does not exist: `user_temp_dir()` needs another name for the folder.
 
 All three work on macOS.
 
 ### Look at this again
 
-- The output of programs is read with `text=True` and no encoding (about 35 places). On Windows this may not be UTF-8: names of
-  devices with accents could come out wrong or raise an error.
 - Automatic sync (`_track_start`, `_maybe_fix_sync`) relies on `-ts mono2abs`, a v4l2 option. The start times of camera and
   sound may not be comparable on the other systems. Measure before enabling it.
 - Filter paths with a drive letter (`C:\...`) go through `_fpath`. It escapes `\` and `:`, but was not tried on Windows.
-- Qt: `requirements.txt` has no upper limit, and 6.12 was installed on 2026-12-24. Check that the version used still supports
-  Windows 10 and macOS 15.
+- Qt 6.12 is the last version for Windows 10: stay on it there. Check macOS 15.
 
 ## Plan
 
 1. **Done in v1.65.0, Linux only.** The code of the system is in `systems/linux.py`, with the same commands and behavior.
-2. **Basic Windows.** One camera, screen, microphone, preview, H.264 in software and with the hardware encoders that pass the
+2. **Basic Windows**, approved on 2026-12-26, on the branch `windows-port`:
+   - `packaging/windows/check_pc.cmd` is run on the Windows PCs; its answers decide the details. They have device names: keep them out of the repository.
+   - 2a (v1.66.0): the shared code, only on Linux.
+   - 2b: `systems/windows.py`, a portable `.zip` built by GitHub, and the tests there with made-up devices. Sound of the system, several cameras,
+     sync, tray icon and installer are in step 3.
+
+   One camera, screen, microphone, preview, H.264 in software and with the hardware encoders that pass the
    test above. The three failures. A test script to run on the Windows machines.
 3. **Complete Windows.** Several cameras, the other codecs in hardware, sync, tray icon, installer.
 4. **macOS.** The same steps, with VideoToolbox, and an `.app` in a `.dmg`.
@@ -100,4 +103,4 @@ Add regression tests at every step and run the full suite before each delivery.
 - An ffmpeg build with libx264 is under the GPL: shipping it brings its obligations, including the source code. No licence
   has been chosen for ffrec; do not add one until it is.
 
-Nothing was tried on Windows or macOS yet. The notes about them come from reading the code and the documentation.
+ffrec itself was not tried on Windows or macOS yet. The notes about them come from reading the code and the documentation.

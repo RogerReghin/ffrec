@@ -1,5 +1,6 @@
 """Linux: cameras with v4l2-ctl, microphones and the system sound with pactl, screens with x11grab or the Wayland
 portal and GStreamer, the tray icon with GTK, and the programs of the desktop (xdg-open, notify-send)."""
+import fcntl
 import glob
 import json
 import os
@@ -15,13 +16,63 @@ from pathlib import Path
 from . import DEFAULT_MIC
 
 __all__ = [
-    "audio_play", "audio_stream", "CAM_FORMAT", "current_modes", "default_monitor", "default_videos_dir", "desktop_modes",
-    "detect_caps", "detect_modes", "feeder_cmd", "feeder_started", "find_font", "gpu_present", "grab_zoom_frame", "HIDDEN_CAMS",
-    "host_env", "HW_FLIP_CTRL_ALL", "HW_PAN_CTRL_ALL", "kernel_modes", "list_ctrls", "list_loopbacks",
-    "list_microphones", "list_screens", "list_speakers", "_list_v4l2_cameras", "notify", "open_path", "probe_stream",
-    "read_camera_control", "real_size", "ScreenPortal", "session_type", "set_camera_control", "show_in_folder",
-    "source_info", "stop_ffmpeg", "TRAY_CODE", "user_temp_dir", "write_tray_icon"
+    "audio_play", "audio_stream", "CAM_FORMAT", "config_dir", "current_modes", "DEFAULT_CAMERA", "default_monitor",
+    "default_videos_dir", "desktop_modes", "detect_caps", "detect_modes", "feeder_cmd", "feeder_started", "find_font", "gpu_present",
+    "grab_zoom_frame", "HIDDEN_CAMS", "host_env", "HW_APIS", "HW_FLIP_CTRL_ALL", "HW_PAN_CTRL_ALL", "INSTALL_FFMPEG",
+    "kernel_modes", "Link", "links_for", "list_ctrls", "list_loopbacks",
+    "list_microphones", "list_screens", "list_speakers", "_list_v4l2_cameras", "MENU_ENTRY", "notify", "open_path", "probe_stream",
+    "PROGRAM", "read_camera_control", "real_size", "ScreenPortal", "session_type", "set_camera_control", "show_in_folder",
+    "source_info", "stop_ffmpeg", "TEXT", "TRAY_CODE", "user_temp_dir", "write_tray_icon"
 ]
+
+DEFAULT_CAMERA = "/dev/video0"
+HW_APIS = ("VAAPI", "NVENC")                     # the ways to encode with a graphics card; the first one is the default
+INSTALL_FFMPEG = "Install it with: sudo apt install ffmpeg"
+MENU_ENTRY = True                                # does ffrec add itself to the menu of applications? (see qt/desktop.py)
+PROGRAM = {}                                     # how a program is started (options of subprocess)
+TEXT = {"text": True, "encoding": "utf-8", "errors": "replace"}      # the same, when it is read as text
+
+
+def config_dir():
+    """The folder of the presets and settings."""
+    return os.path.expanduser("~/.config/ffrec")
+
+
+class Link:
+    """A one-way connection with a program that ffrec starts, besides its normal input and output: from it, or to it with
+    to_program=True. `address` is what its command says. After it was started (see links_for): open(), or close()."""
+
+    def __init__(self, to_program=False, large=False):
+        r, w = os.pipe()
+        self.theirs, self.ours = (r, w) if to_program else (w, r)
+        self.mode, self.address = "wb" if to_program else "rb", f"pipe:{self.theirs}"
+        if large:                                # pictures: with more room they need fewer turns
+            try:
+                fcntl.fcntl(r, 1031, 2 ** 20)    # F_SETPIPE_SZ
+            except OSError:
+                pass
+
+    def open(self, buffering=-1):
+        """Our end, as a file. The end of the program is closed here: it has its own copy."""
+        self._close("theirs")
+        fd, self.ours = self.ours, None
+        return os.fdopen(fd, self.mode, buffering)
+
+    def close(self):
+        """It is not needed after all."""
+        self._close("theirs")
+        self._close("ours")
+
+    def _close(self, end):
+        fd = getattr(self, end)
+        setattr(self, end, None)
+        if fd is not None:
+            os.close(fd)
+
+
+def links_for(links):
+    """The options of subprocess for a program that uses these links."""
+    return {"pass_fds": tuple(x.theirs for x in links)}
 
 
 def is_loopback(node):
@@ -35,7 +86,7 @@ def is_loopback(node):
         pass
     if shutil.which("v4l2-ctl"):
         try:
-            info = subprocess.run(["v4l2-ctl", "-d", node, "--info"], capture_output=True, text=True,
+            info = subprocess.run(["v4l2-ctl", "-d", node, "--info"], capture_output=True, **TEXT,
                                   timeout=5).stdout
             return bool(re.search(r"Driver name\s*:\s*v4l2 loopback", info, re.I))
         except Exception:
@@ -62,7 +113,7 @@ def source_info(name):
     'default' is resolved to the real device. Values are None when pactl cannot tell."""
     def pactl(*args):
         try:
-            r = subprocess.run(["pactl", *args], capture_output=True, text=True, timeout=5)
+            r = subprocess.run(["pactl", *args], capture_output=True, **TEXT, timeout=5)
             return r.stdout.strip() if r.returncode == 0 else None
         except (OSError, subprocess.TimeoutExpired):
             return None
@@ -103,7 +154,7 @@ def host_env():
 def default_videos_dir():
     try:
         out = subprocess.run(["xdg-user-dir", "VIDEOS"], capture_output=True,
-                             text=True, timeout=3, env=host_env()).stdout.strip()
+                             **TEXT, timeout=3, env=host_env()).stdout.strip()
         if out:
             return out
     except Exception:
@@ -143,7 +194,7 @@ def _list_v4l2_cameras():
         if have_v4l:
             try:
                 info = subprocess.run(["v4l2-ctl", "-d", node, "--info"], capture_output=True,
-                                      text=True, timeout=5).stdout
+                                      **TEXT, timeout=5).stdout
             except Exception:
                 info = ""
             m = re.search(r"Card type\s*:\s*(.+)", info)
@@ -183,7 +234,7 @@ def _pactl_sources(kind="source"):
     env = {**os.environ, "LC_ALL": "C"}  # pactl translates its output otherwise
     try:  # JSON output (pactl 16+) is the most reliable
         r = subprocess.run(["pactl", "--format=json", "list", kind + "s"], capture_output=True,
-                           text=True, timeout=5, env=env)
+                           **TEXT, timeout=5, env=env)
         if r.returncode == 0 and r.stdout.lstrip().startswith("["):
             found = []
             for d in json.loads(r.stdout):
@@ -194,7 +245,7 @@ def _pactl_sources(kind="source"):
     except Exception:
         pass
     try:  # older pactl: read the text listing
-        out = subprocess.run(["pactl", "list", kind + "s"], capture_output=True, text=True,
+        out = subprocess.run(["pactl", "list", kind + "s"], capture_output=True, **TEXT,
                              timeout=5, env=env).stdout
     except Exception:
         return []
@@ -232,7 +283,7 @@ def grab_zoom_frame(device, res, fps, out_png, zoom_value, seconds=5):
            "-vf", "fps=2,scale=320:-2", "-update", "1", "-t", str(seconds), out_png]
     set_zoom()
     p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.PIPE, text=True)
+                         stderr=subprocess.PIPE, **TEXT)
     t0, again = time.time(), [0.4, 1.2, 2.5]
     while p.poll() is None:
         if again and time.time() - t0 >= again[0]:
@@ -247,14 +298,14 @@ def default_monitor():
     output (speakers, headset...) is the default one right now."""
     env = {**os.environ, "LC_ALL": "C"}
     try:
-        out = subprocess.run(["pactl", "get-default-sink"], capture_output=True, text=True,
+        out = subprocess.run(["pactl", "get-default-sink"], capture_output=True, **TEXT,
                              timeout=3, env=env).stdout.strip()
         if out:
             return out + ".monitor"
     except Exception:
         pass
     try:
-        out = subprocess.run(["pactl", "info"], capture_output=True, text=True,
+        out = subprocess.run(["pactl", "info"], capture_output=True, **TEXT,
                              timeout=3, env=env).stdout
         m = re.search(r"Default Sink:\s*(\S+)", out)
         if m:
@@ -286,7 +337,7 @@ def detect_hw_zoom(device):
     """(min, max, step, default) of the camera's own zoom control (zoom_absolute), or None."""
     try:
         out = subprocess.run(["v4l2-ctl", "-d", device, "--list-ctrls"], capture_output=True,
-                             text=True, timeout=5).stdout
+                             **TEXT, timeout=5).stdout
     except Exception:
         return None
     m = re.search(r"zoom_absolute\s+\S+\s+\(int\)\s*:\s*min=(-?\d+)\s+max=(-?\d+)\s+"
@@ -301,7 +352,7 @@ def detect_hw_ctrl(device, name):
     """(min, max, step, default) of a camera control such as pan_absolute, or None."""
     try:
         out = subprocess.run(["v4l2-ctl", "-d", device, "--list-ctrls"], capture_output=True,
-                             text=True, timeout=5).stdout
+                             **TEXT, timeout=5).stdout
     except Exception:
         return None
     m = re.search(rf"{name}\s+\S+\s+\(int\)\s*:\s*min=(-?\d+)\s+max=(-?\d+)\s+"
@@ -316,7 +367,7 @@ def detect_hw_bool(device, name):
     """True when the camera has an on/off control with this name (horizontal_flip, ...)."""
     try:
         out = subprocess.run(["v4l2-ctl", "-d", device, "--list-ctrls"], capture_output=True,
-                             text=True, timeout=5).stdout
+                             **TEXT, timeout=5).stdout
     except Exception:
         return False
     return re.search(rf"{name}\s+\S+\s+\(bool\)", out) is not None
@@ -334,7 +385,7 @@ def list_ctrls(device):
     "value", "inactive"}} for the int and bool controls."""
     try:
         out = subprocess.run(["v4l2-ctl", "-d", device, "--list-ctrls"], capture_output=True,
-                             text=True, timeout=5).stdout
+                             **TEXT, timeout=5).stdout
     except Exception:
         return {}
     res = {}
@@ -367,7 +418,7 @@ def detect_modes(device):
     """Return {'3840x2160': [30, 15], ...} for the MJPG format, or {} on failure."""
     try:
         out = subprocess.run(["v4l2-ctl", "-d", device, "--list-formats-ext"],
-                             capture_output=True, text=True, timeout=10).stdout
+                             capture_output=True, **TEXT, timeout=10).stdout
     except Exception:
         return {}
     modes, fmt, size = {}, None, None
@@ -418,7 +469,7 @@ def session_type():
 def xrandr_monitors():
     """[(name, w, h, x, y)] of the connected monitors, from `xrandr --listmonitors`."""
     try:
-        out = subprocess.run(["xrandr", "--listmonitors"], capture_output=True, text=True,
+        out = subprocess.run(["xrandr", "--listmonitors"], capture_output=True, **TEXT,
                              timeout=5).stdout
     except Exception:
         return []
@@ -685,7 +736,7 @@ def probe_stream(portal, feed, keepalive):
             cmd.append("keepalive-time=200")
         cmd += ["!", "videoconvert", "!", "video/x-raw,format=I420", "!", "filesink",
                 f"location={raw}"]
-        g = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+        g = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **TEXT,
                              pass_fds=(fd,))
         try:
             out = g.communicate(timeout=8)[0]
@@ -701,7 +752,7 @@ def probe_stream(portal, feed, keepalive):
             r = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-f", "rawvideo", "-pixel_format",
                                 "yuv420p", "-video_size", f"{fw}x{fh}", "-i", raw, "-vf",
                                 "cropdetect=limit=24:round=2:reset=0", "-f", "null", "-"],
-                               capture_output=True, text=True, timeout=20)
+                               capture_output=True, **TEXT, timeout=20)
             m = re.findall(r"crop=(\d+):(\d+):(\d+):(\d+)", r.stderr)
             if m:
                 cw, ch, cx, cy = (int(v) for v in m[-1])
@@ -887,12 +938,12 @@ def audio_stream(device, rate):
 def set_camera_control(device, name, value):
     """Change one control of a camera. Returns the finished v4l2-ctl (its return code and its messages)."""
     return subprocess.run(["v4l2-ctl", "-d", device, "-c", f"{name}={value}"],
-                          capture_output=True, text=True, timeout=5)
+                          capture_output=True, **TEXT, timeout=5)
 
 
 def read_camera_control(device, name):
     """The value a control of a camera has now, or None."""
-    out = subprocess.run(["v4l2-ctl", "-d", device, "-C", name], capture_output=True, text=True, timeout=5).stdout
+    out = subprocess.run(["v4l2-ctl", "-d", device, "-C", name], capture_output=True, **TEXT, timeout=5).stdout
     m = re.search(rf"{name}\s*[:=]\s*(-?\d+)", out)
     return int(m.group(1)) if m else None
 
@@ -905,7 +956,7 @@ def gpu_present(api):
 def find_font():
     """A bold font file for the text effects, or ""."""
     try:
-        r = subprocess.run(["fc-match", "-f", "%{file}", "sans:bold"], capture_output=True, text=True,
+        r = subprocess.run(["fc-match", "-f", "%{file}", "sans:bold"], capture_output=True, **TEXT,
                            timeout=5)
         if r.returncode == 0 and os.path.exists(r.stdout.strip()):
             return r.stdout.strip()

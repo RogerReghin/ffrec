@@ -62,7 +62,7 @@ def make(preset=None, **others):
     e.messagebox.silent = True
     w.cmds = []                                    # the real preview commands, in the order they started
 
-    def spawn(cmd, **kw):
+    def spawn(cmd, links=(), **kw):
         w.cmds.append(" ".join(cmd))
         pw, ph = e._preview_dims()
         return subprocess.Popen(["ffmpeg", "-loglevel", "error", "-re", "-f", "lavfi", "-i", f"color=red:s={pw}x{ph}:r=15",

@@ -4,7 +4,9 @@ Last updated 2026-12-26. Update this file when something here changes.
 
 ## Versions
 
-- **v1.65.9**: network cameras and video files can be paused (`SourceFeed` in `ffrec.py`). ffmpeg cannot pause one input, so each of them has an
+- **v1.66.0**, on the branch `windows-port`: step 2a of `PORTING.md`. `Link` and `links_for` in `systems/linux.py` are the pipes with ffmpeg
+  (`SourceFeed`, played sound, windows of single cameras); `PROGRAM` and `TEXT` are the options of every program that is started.
+- v1.65.9, on `main`: network cameras and video files can be paused (`SourceFeed` in `ffrec.py`). ffmpeg cannot pause one input, so each of them has an
   ffmpeg of its own that decodes it, and ffrec passes its pictures and sound on to the main ffmpeg as a Matroska stream in a pipe. In a
   command it is `@feed:SIZE:RATE:ADDRESS` until `_spawn` starts it. Only the camera test and a background video are still read directly.
 - v1.65.8, on `main`: a video as the background (`_bg_video` and `_bg_input` in `ffrec.py`), and `audio_delay` for own sounds (`_sound_graph`).
@@ -88,15 +90,16 @@ Last updated 2026-12-26. Update this file when something here changes.
 
 - `.github/workflows/appimage.yml` runs the tests (`tests/run_ci.sh`: a failed one is repeated once, nothing may be skipped), builds the AppImage
   from scratch and checks it (`packaging/check_appimage.sh`). The first run, on 2026-12-26, built it; `engine_v49` failed there,
-  because it records an X11 screen and GitHub has none (now it gets one from xvfb). The second run passed, and its AppImage worked on Zorin OS 18. The draft release was not
-  made by GitHub yet: the next tag is its first use. What fails is said on the page of the run. Up to v1.65.8 every AppImage was made
+  because it records an X11 screen and GitHub has none (now it gets one from xvfb). The second run passed, and its AppImage worked on Zorin OS 18. Since
+  v1.65.9 the release is made there too. What fails is said on the page of the run. Up to v1.65.8 every AppImage was made
   from the one before it, so the first ones built from scratch need a careful look on the real machine.
 - Qt (`.github/actions/setup/action.yml`) and the tools (`packaging/get_tools.sh`) have fixed versions.
 - For Windows and macOS: a `build` job for each, whose files the `release` job also takes.
 
 ## To check on the real machine
 
-- v1.65.9: pause a real network camera (also RTSP) and a long video, in the preview and in a recording made by the graphics card; sync afterwards.
+- v1.66.0: a short try of everything that uses the pipes: listening, pausing, and the windows of single cameras.
+- v1.65.9: pause a real RTSP camera (network cameras and files were tried).
 - v1.65.8: a real camera, encoded by the graphics card, in front of a background video, also one of 4K.
 - A real recording with a real camera and microphone.
 - v1.65.7: "Listen to network cameras and video files" with real speakers and headphones, also when they are unplugged.
