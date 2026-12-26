@@ -350,6 +350,7 @@ class Host(QObject):
         self._cam_photos, self._box_after, self._modes_cache, self._out_extras = {}, None, {}, []
         self.proc = self.out_path = self.last_saved = None
         self._fps_of = (None, None)                  # see recorded_fps
+        self._feeds_seen = []                        # see _tick_preview
         self.start_time = 0.0
         self.stopping = False
         self.lines = queue.Queue()
@@ -779,6 +780,13 @@ class Host(QObject):
                     if pv is not None:
                         pv.show_frame(img)
         self._tick_cam_windows()
+        running = getattr(self.proc or self.preview_proc, "feeds", None) or ()
+        now = [(id(f), f.paused, f.stopped) for f in running]
+        if now != self._feeds_seen:              # the buttons that pause them
+            self._feeds_seen = now
+            pv = self.page("preview")
+            if pv is not None:
+                pv.refresh_pause(self)
         self.after(max(5, min(70, 700 // self.preview_fps(self.recorded_fps()))), self._tick_preview)     # more often than pictures arrive
 
     def _tick_cam_windows(self):

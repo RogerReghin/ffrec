@@ -6,11 +6,13 @@ qt/host.py joins the two. Started as a program, this file opens the window.
 Requirements (Ubuntu / Zorin), when it is not the AppImage: see README.md.
 """
 
-APP_VERSION = "v1.65.8"
+APP_VERSION = "v1.65.9"
 
 import functools
 import array
 import base64
+import collections
+import fcntl
 import glob
 import json
 import math
@@ -18,6 +20,7 @@ import os
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -26,6 +29,7 @@ import queue
 import time
 import urllib.parse
 from datetime import datetime
+from fractions import Fraction
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:                        # qt/ and the tests load this file from other folders
@@ -1199,6 +1203,7 @@ def probe_source(url):
     ew, eh = _even(round(w * sar)), _even(h)
     return {"w": ew, "h": eh, "fps": fps if 1 <= fps <= 240 else 30.0, "exact": (ew, eh) == (w, h) and abs(sar - 1) < 0.001,
             "sar": sar, "audio": any(x.get("codec_type") == "audio" for x in kinds), "start": start,
+            "mono": next((x.get("channels") == 1 for x in kinds if x.get("codec_type") == "audio"), False),
             "blocks": bool(re.match("hls|dash", str(got.get("format", {}).get("format_name")))),
             "still": bool(re.search("_pipe$|^image2", str(got.get("format", {}).get("format_name"))))}      # a picture
 
@@ -1391,11 +1396,12 @@ def filter_input(cmd, n, chain):
     return out
 
 
-def rewrite_inputs(cmd, rates=True):
+def rewrite_inputs(cmd, rates=True, feed=False, most=None):
     """Turn inputs that are not v4l2 devices ('lavfi:...', 'url:...', 'dev:...') into the ffmpeg
     options they need: the camera options in front of them (-f v4l2, -input_format, -video_size,
     -framerate) are dropped or replaced. A network camera or file cannot be opened in another size: filters give it
-    the size and, with `rates`, the FPS that were asked for."""
+    the size and, with `rates`, the FPS that were asked for. With `feed` it comes through a SourceFeed, which does that itself (and
+    gives not more than `most` pictures per second)."""
     fits = {}
     out, i = list(cmd), 0
     for k in range(len(out) - 1):          # cameras that have no MJPEG are read in their own format
@@ -1446,6 +1452,13 @@ def rewrite_inputs(cmd, rates=True):
             elif kind == "dev":
                 dev, _, name = rest.partition(":")
                 new = keep + ["-f", dev, "-framerate", rate, "-video_size", size, "-i", name]
+            elif feed:  # a network address or a file that can be paused
+                info = media_info("url:" + rest, wait=False)
+                rate = rate if rates else most if most and info and info["fps"] > most else None
+                if "nobuffer" in keep:
+                    k = keep.index("nobuffer")
+                    del keep[k - 1:k + 1]
+                new = keep + ["-f", "matroska", "-i", feed_name(rest, size, rate)]
             else:  # a network address or a file
                 chain = source_fit("url:" + rest, size, rate if rates else None)
                 if chain:
@@ -1466,6 +1479,286 @@ def rewrite_inputs(cmd, rates=True):
     for n, chain in fits.items():
         out = filter_input(out, n, chain)
     return out
+
+
+FEED = "@feed:"   # in a command: a video file or network camera that comes through a SourceFeed, known when it starts
+
+
+def feed_name(url, size, rate=None):
+    """What stands in a command for a SourceFeed: its picture size, its FPS ("": those of the source) and the address."""
+    return f"{FEED}{size}:{rate or ''}:{url}"
+
+
+class SourceFeed:
+    """A video file or network camera on its way to ffmpeg, which cannot pause one of its inputs. An ffmpeg of its own decodes
+    the source; its pictures and sound are passed on here, at an even pace, as a Matroska stream in a pipe. While it is
+    paused the last picture is repeated, without sound. A file waits meanwhile; a camera goes on, unseen, so that it is
+    live when it comes back. A camera that stops answering keeps its last picture until it can be opened again."""
+    SOUND = 48000
+    WAIT = 10                                    # seconds to wait for the first picture; then it is black until there is one
+    AGAIN = 3                                    # seconds before a source that ended is opened again
+
+    def __init__(self, name, log=None):
+        size, rate, self.url = name[len(FEED):].split(":", 2)
+        self.w, self.h = res_wh(size)
+        self.log, self.live = log or (lambda text: None), is_network(self.url)
+        info = media_info("url:" + self.url, wait=False) or {"fps": 30.0, "audio": False}
+        self.chain = source_fit("url:" + self.url, size, None)
+        own = Fraction(info["fps"]).limit_denominator(1001)
+        self.rate = own if not rate or round(own) == int(rate) else Fraction(int(rate))
+        self.sound, self.size = bool(info["audio"]), self.w * self.h * 3 // 2
+        self.channels = 1 if info.get("mono") else 2          # (as two, one channel would be 3 dB quieter)
+        self.second = self.SOUND * 2 * self.channels           # bytes
+        self.few = max(4, min(int(self.rate), 96 * 2 ** 20 // self.size))         # pictures that wait here; and when their sound
+        self.most = max(self.few, int(self.rate * 1.3) + 1)                       # is not there yet (it can be a second behind in a file)
+        self.paused = self.stopped = False
+        self.ready, self.dec, self.why = threading.Condition(), None, ""
+        self.black = b"\x10" * (self.w * self.h) + b"\x80" * (self.size - self.w * self.h)
+        self._open()
+        self.out, self.write_end = os.pipe()     # ffmpeg reads from `out`
+        self._roomy(self.out)
+
+    @staticmethod
+    def _roomy(fd):
+        try:
+            fcntl.fcntl(fd, 1031, 2 ** 20)       # F_SETPIPE_SZ: large pictures need fewer turns
+        except OSError:
+            pass
+
+    # ---- the source
+    def _open(self):
+        """Start the ffmpeg that decodes the source, from its beginning (or live)."""
+        self.pics, self.pcm, self.took = collections.deque(), bytearray(), 0
+        self.late_pics = self.late_pcm = 0       # what was replaced because it was missing, and is left out when it comes
+        self.opened, self.no_more = time.monotonic(), False
+        url = self.url
+        how = ["-rtsp_transport", "tcp"] if url.lower().startswith("rtsp") else []
+        if not self.live:
+            how += ["-stream_loop", "-1"]
+        elif not in_blocks(url):
+            how += ["-use_wallclock_as_timestamps", "1"]
+        rv, wv = os.pipe()
+        ra, wa = os.pipe() if self.sound else (None, None)
+        self._roomy(rv)
+        chain = ",".join(x for x in (self.chain, f"fps={self.rate.numerator}/{self.rate.denominator}:start_time=0", "format=yuv420p") if x)
+        cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", *how, "-i", url, "-map", "0:V:0", "-vf", chain, "-f", "rawvideo", f"pipe:{wv}"]
+        if self.sound:                           # (a file has a few ms without sound where it starts again: see _sound_graph)
+            fill = "aresample=async=1:first_pts=0" + ("" if self.live else ":min_hard_comp=0.005")
+            cmd += ["-map", "0:a:0", "-af", fill, "-ac", str(self.channels), "-ar", str(self.SOUND), "-f", "s16le", f"pipe:{wa}"]
+        ends = [x for x in (wv, wa) if x is not None]
+        try:
+            self.dec = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, pass_fds=ends)
+        except OSError as e:
+            self.dec, self.why = None, str(e)
+        finally:
+            for x in ends:
+                os.close(x)
+        for work, fd in ((self._read_pics, rv), (self._read_sound, ra)):
+            if fd is not None:
+                threading.Thread(target=work, args=(fd, self.dec), daemon=True).start()
+        if self.dec:
+            threading.Thread(target=self._read_errors, args=(self.dec,), daemon=True).start()
+
+    def _read_errors(self, dec):
+        for line in dec.stderr:
+            self.why = source_error(line.decode("utf-8", "replace"), self.url)
+
+    def _read_pics(self, fd, dec):
+        with os.fdopen(fd, "rb", 0) as f:
+            while True:
+                pic, got = bytearray(self.size), 0
+                while got < self.size:
+                    n = f.readinto(memoryview(pic)[got:])
+                    if not n:
+                        return
+                    got += n
+                with self.ready:
+                    if dec is not self.dec:
+                        return
+                    if self.late_pics:
+                        self.late_pics -= 1
+                        continue
+                    self.pics.append(pic)
+                    self.ready.notify_all()
+                    while len(self.pics) >= (self.few if self._heard() else self.most) and dec is self.dec and not self.stopped:
+                        self.ready.wait(0.5)
+
+    def _read_sound(self, fd, dec):
+        with os.fdopen(fd, "rb", 0) as f:
+            while data := f.read(7680):
+                with self.ready:
+                    if dec is not self.dec:
+                        return
+                    if self.late_pcm:
+                        cut = min(self.late_pcm, len(data))
+                        self.late_pcm, data = self.late_pcm - cut, data[cut:]
+                    self.pcm += data
+                    self.ready.notify_all()
+                    while len(self.pcm) > self.second * 3 and dec is self.dec and not self.stopped:
+                        self.ready.wait(0.5)
+        with self.ready:
+            if dec is self.dec:
+                self.no_more = True
+                self.ready.notify_all()
+
+    def _bytes(self, n):
+        """The bytes of sound that belong to picture n."""
+        at = lambda k: k * self.SOUND * self.rate.denominator // self.rate.numerator
+        return (at(n + 1) - at(n)) * 2 * self.channels
+
+    def _heard(self):
+        """Is there sound for the next picture (or will there be none, as the source has ended)?"""
+        return not self.sound or self.no_more or len(self.pcm) >= self._bytes(self.took)
+
+    def _next(self):
+        """The next picture of the source with its sound, or None when it has not come yet. (Inside `ready`.)"""
+        need = self._bytes(self.took) if self.sound else 0
+        if self.pics and (self._heard() or len(self.pics) >= self.most - 1):         # no sound for so long: this part has none
+            pic = self.pics.popleft()
+        elif not self.pics and self.sound and len(self.pcm) > self.second * 2:       # nor pictures: the last one stays
+            pic = None
+            self.late_pics += 1
+        else:
+            return None
+        pcm = bytes(self.pcm[:need])
+        del self.pcm[:need]
+        if len(pcm) < need:
+            self.late_pcm += need - len(pcm)
+            pcm += bytes(need - len(pcm))
+        self.took += 1
+        self.ready.notify_all()
+        return pic, pcm
+
+    # ---- what ffmpeg gets
+    def start(self, zero):
+        """ffmpeg runs: pass everything on. `zero` is the time of day that is second 0 of its clock."""
+        os.close(self.out)
+        self.out = None
+        threading.Thread(target=self._work, args=(zero,), daemon=True).start()
+
+    def _send(self, data):
+        view = memoryview(data)
+        while view:
+            view = view[os.write(self.write_end, view):]
+
+    def _work(self, zero):
+        try:
+            self._send(self._head())
+            first = self._wait_first()
+            if not self.stopped:
+                self._run(first, zero)
+        except OSError:                          # ffmpeg has ended
+            pass
+        finally:
+            self.stop()
+            os.close(self.write_end)
+
+    def _wait_first(self):
+        end = time.monotonic() + self.WAIT
+        with self.ready:
+            while not self.stopped and time.monotonic() < end:
+                got = self._next()
+                if got and got[0]:
+                    return got
+                if self.dec is None or (self.dec.poll() is not None and not self.pics and time.monotonic() - self.opened > 0.5):
+                    break
+                self.ready.wait(0.2)
+        return None
+
+    def _run(self, first, zero):
+        lost = first is None
+        if lost:
+            self._say_lost("has no picture yet")
+        shown, sound = first or (self.black, bytes(self._bytes(0)))
+        begin, n, held, clock = time.monotonic(), 0, False, max(0.0, time.time() - zero)
+        while not self.stopped:
+            self._send_part(clock + float(n / self.rate), shown, sound)
+            n += 1
+            wait = begin + float(n / self.rate) - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            sound = bytes(self._bytes(n))
+            with self.ready:
+                paused, got = self.paused, None
+                if not paused or not held or self.live:
+                    got = self._next()
+                    while self.live and got and not in_blocks(self.url) and len(self.pics) > max(2, float(self.rate) / 2):
+                        got = self._next() or got          # it was slow for a moment: back to live
+            if got:
+                if lost:
+                    lost = False
+                    self.log(f"{self.label()} is back.")
+                if not held or not paused:
+                    shown = got[0] or shown
+                    sound = got[1][:len(sound)].ljust(len(sound), b"\0")
+                    if paused != held:                      # without a click
+                        sound = self._fade(sound, into=held)
+            elif not lost and self.dec is not None and self.dec.poll() is not None and not self.pics:
+                lost = True
+                self._say_lost("stopped: its last picture stays")
+            held = paused
+            if lost and time.monotonic() - self.opened > self.AGAIN and (self.dec is None or self.dec.poll() is not None):
+                with self.ready:
+                    if not self.stopped:
+                        self._open()
+
+    def label(self):
+        return shorten(hide_password(self.url), 70)
+
+    def _say_lost(self, what):
+        self.log(f"⚠ {self.label()} {what}{' (' + self.why + ')' if self.why else ''}. It is tried again until it answers.")
+
+    @staticmethod
+    def _fade(pcm, into):
+        a = array.array("h", pcm)
+        for k, x in enumerate(a):
+            a[k] = int(x * (k if into else len(a) - k) / len(a))
+        return a.tobytes()
+
+    def pause(self, on):
+        self.paused = bool(on)
+
+    def stop(self):
+        with self.ready:
+            self.stopped = True
+            dec, self.dec = self.dec, None
+            self.ready.notify_all()
+        if dec and dec.poll() is None:
+            dec.kill()
+        if dec:
+            dec.wait()
+
+    def close(self):
+        """ffmpeg could not be started."""
+        self.stop()
+        os.close(self.out)
+        os.close(self.write_end)
+
+    # ---- Matroska: https://www.matroska.org/technical/elements.html
+    TICK = 10000                                 # ns: the unit of the times
+    OPEN = b"\x01" + b"\xff" * 7                 # an element without a known end
+
+    @staticmethod
+    def _el(code, data):
+        if isinstance(data, int):
+            data = data.to_bytes(8, "big")
+        return bytes.fromhex(code) + (1 << 56 | len(data)).to_bytes(8, "big") + data
+
+    def _head(self):
+        el = self._el
+        tracks = el("ae", el("d7", 1) + el("73c5", 1) + el("83", 1) + el("86", b"V_UNCOMPRESSED") + el("23e383", round(10 ** 9 / self.rate))
+                    + el("e0", el("b0", self.w) + el("ba", self.h) + el("2eb524", b"I420")))
+        if self.sound:
+            tracks += el("ae", el("d7", 2) + el("73c5", 2) + el("83", 2) + el("86", b"A_PCM/INT/LIT")
+                         + el("e1", el("b5", struct.pack(">d", self.SOUND)) + el("9f", self.channels) + el("6264", 16)))
+        return (el("1a45dfa3", el("4282", b"matroska") + el("4287", 4) + el("4285", 2)) + bytes.fromhex("18538067") + self.OPEN
+                + el("1549a966", el("2ad7b1", self.TICK)) + el("1654ae6b", tracks))
+
+    def _send_part(self, when, pic, pcm):
+        self._send(bytes.fromhex("1f43b675") + self.OPEN + self._el("e7", round(when * 1e9 / self.TICK))
+                   + (self._el("a3", b"\x82\0\0\x80" + pcm) if self.sound else b"")
+                   + b"\xa3" + (1 << 56 | self.size + 4).to_bytes(8, "big") + b"\x81\0\0\x80")
+        self._send(pic)
 
 
 class SoundPlayer:
@@ -1570,6 +1863,8 @@ AHEAD = f"asetpts=PTS+{AHEAD_BY}/TB"
 
 def input_address(src):
     """The address of an input of a command, also when it is in a list made by from_zero."""
+    if str(src).startswith(FEED):
+        return str(src)[len(FEED):].split(":", 2)[2]
     if not str(src).startswith("data:text/plain;base64,"):
         return str(src)
     text = base64.b64decode(src.partition(",")[2]).decode()
@@ -1609,7 +1904,7 @@ def one_clock(cmd, delays=()):
         if paced:
             opts, src = from_zero(src)
             seg += opts
-        if not real and not paced and "-stream_loop" not in seg and ("://" in src or fmt in SOURCE_DEVICES):
+        if not real and not paced and "-stream_loop" not in seg and not src.startswith(FEED) and ("://" in src or fmt in SOURCE_DEVICES):
             seg += ["-use_wallclock_as_timestamps", "1"]              # it has a time of its own: use the arrival
             real = True
         more = delays[n] if n < len(delays) else 0.0
@@ -3744,6 +4039,42 @@ class Recorder:
         go()
 
     def _spawn(self, cmd, **kw):
+        """Start ffmpeg, and what it needs to get video files and network cameras (see SourceFeed)."""
+        feeds, cmd = {}, list(cmd)
+        try:
+            for k, a in enumerate(cmd):
+                if str(a).startswith(FEED):
+                    feeds[k] = SourceFeed(a, self.lines.put)
+                    cmd[k] = f"pipe:{feeds[k].out}"
+            now = time.time()
+            clocked = any(str(a).startswith(CLOCK) for a in cmd)
+            p = self._spawn_ffmpeg(cmd, **dict(kw, pass_fds=tuple(kw.get("pass_fds", ())) + tuple(f.out for f in feeds.values())))
+        except OSError:
+            for f in feeds.values():
+                f.close()
+            raise
+        p.feeds = list(feeds.values())
+        for f in p.feeds:
+            f.start(self._clock_t0 if clocked else now)
+        return p
+
+    # ---- pausing them
+    def feed_of(self, i):
+        """The SourceFeed of camera i in the preview or recording that runs, or None."""
+        p = self.proc or self.preview_proc
+        url = self._path_of(i)[4:] if self._path_of(i).startswith("url:") else None
+        return next((f for f in getattr(p, "feeds", ()) if url and f.url == url and not f.stopped), None)
+
+    def pause_source(self, i, on):
+        f = self.feed_of(i)
+        if f is None or f.paused == bool(on):
+            return
+        f.pause(on)
+        if self.proc:
+            past = int(time.time() - self.start_time)
+            self._log(f"Camera {i + 1} {'paused' if on else 'goes on'} at {past // 60}:{past % 60:02d}.")
+
+    def _spawn_ffmpeg(self, cmd, **kw):
         """Start ffmpeg. For a Wayland screen, also start the GStreamer process that feeds it."""
         feed, self.feed = self.feed, None
         clocked = any(str(a).startswith(CLOCK) for a in cmd)
@@ -3819,6 +4150,8 @@ class Recorder:
         if portal is not None:
             threading.Thread(target=portal.close, daemon=True).start()
         p.feeder = p.portal = None
+        for f in getattr(p, "feeds", ()):
+            f.stop()
 
     # ---- hearing the video files and network cameras
     def _add_players(self, cmd, multi, recording=False):
@@ -3836,7 +4169,9 @@ class Recorder:
                 # large. Else the sound waits for them.
                 info = media_info(self._path_of(i), wait=False) or {"w": 0, "h": 0, "fps": 30}
                 wait = 0.0
-                if recording or info["w"] * info["h"] > 2560 * 1440:
+                if str(src).startswith(FEED):    # its pictures are decoded already, but three are kept on the way (reading, rate, joining), and two more in a
+                    wait = (5 if recording and len(self._ctl_ids()) > 1 else 3) / info["fps"]      # recording of several (measured)
+                elif recording or info["w"] * info["h"] > 2560 * 1440:
                     wait = min(os.cpu_count() or 1, 15) / info["fps"]
                 else:
                     more.append(k)
@@ -4796,7 +5131,7 @@ class Recorder:
 
     def build_command(self, out_path, preview=False, test=False):
         self._know_sources()
-        cmd = rewrite_inputs(self._build_command_raw(out_path, preview, test))
+        cmd = rewrite_inputs(self._build_command_raw(out_path, preview, test), feed=not test)
         self._timed = {}
         if (not test and self.v["auto_sync"].get() and self.main_cam() is not None
                 and (self.src_kind() != "camera" or self.extra_cams())):
@@ -5101,7 +5436,7 @@ class Recorder:
 
     def build_preview_command(self):
         self._know_sources()
-        cmd = rewrite_inputs(self._build_preview_command_raw(), rates=False)     # (the graph has the rate of the preview)
+        cmd = rewrite_inputs(self._build_preview_command_raw(), rates=False, feed=True, most=self.preview_fps())     # (the graph has the rate of the preview)
         if self.v["auto_sync"].get() and self.extra_cams() and cmd.count("-i") > 1:     # as in a recording: see build_command
             delays = [self._vdelay(i) for i in self._ctl_ids()]
             cmd, timed = one_clock(cmd, delays)

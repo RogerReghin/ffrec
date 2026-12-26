@@ -3,6 +3,14 @@
 Every version is one commit; `git diff vA..vB` (by commit) shows the exact changes.
 Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 
+## v1.65.9
+- New on the Preview tab: a button "Pause Camera N" for each network camera and video file that is used as a camera. It works during the preview
+  and during a recording. The picture stands still, without sound, and everything else goes on. A video file then goes on from the same
+  point; a network camera is live again. The log says when a camera was paused in a recording.
+- A network camera that stops answering no longer disturbs the recording or the preview: its last picture stays, without sound, and it comes
+  back by itself. One that does not answer at the start is black until it does. The log says it.
+- Several network cameras are opened at the same time, not one after the other.
+
 ## v1.65.8
 - The background of the "Background image" layout can also be a video. It starts again at its end, is cut at the edges when its shape is
   different, like a picture, and is not heard.

@@ -21,7 +21,7 @@
      <property name="handleWidth"><number>15</number></property>
      <property name="childrenCollapsible"><bool>false</bool></property>
      <widget class="QWidget" name="panel_left">
-    <layout class="QVBoxLayout" name="col_left" stretch="1,0,0,0,0">
+    <layout class="QVBoxLayout" name="col_left" stretch="1,0,0,0,0,0">
      <property name="leftMargin"><number>0</number></property>
      <property name="topMargin"><number>0</number></property>
      <property name="rightMargin"><number>0</number></property>
@@ -65,6 +65,33 @@
        </item>
        <item>
         <spacer name="spacer_pb"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+       </item>
+      </layout>
+     </item>
+     <item>
+      <layout class="QHBoxLayout" name="row_pause">
+       <item>
+        <widget class="QPushButton" name="btn_pause1">
+         <property name="text"><string>⏸ Pause Camera 1</string></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QPushButton" name="btn_pause2">
+         <property name="text"><string>⏸ Pause Camera 2</string></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QPushButton" name="btn_pause3">
+         <property name="text"><string>⏸ Pause Camera 3</string></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QPushButton" name="btn_pause4">
+         <property name="text"><string>⏸ Pause Camera 4</string></property>
+        </widget>
+       </item>
+       <item>
+        <spacer name="spacer_pause"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer>
        </item>
       </layout>
      </item>

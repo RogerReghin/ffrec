@@ -92,6 +92,7 @@ More names for the `.ui` files:
 | `btn_start`, `btn_stop`, `btn_open`, `btn_open_more` | **Controls bar.** Start, Stop, Open video, Open folder. `lbl_state` is the status line, `lbl_saved` the last file. |
 | `lbl_picture` | **Preview tab.** The live picture (any QLabel). The program sets its height to what the picture needs for its width. `split_preview` is the `QSplitter` with the picture on the left and `grp_ctl` on the right; `btn_ctl_panel` hides `grp_ctl`. `lbl_result` shows the verdict of the camera test and the zoom check. |
 | `btn_preview`, `btn_detach`, `btn_detach_more`, `btn_test`, `btn_zcheck`, `btn_zreset`, `btn_image`, `btn_reselect` | Live preview, detach (the arrow lists each camera), camera test, Check zoom, Reset zoom, Image adjustments, Choose what to share (Wayland). |
+| `btn_pause1` … `btn_pause4` | Pause or resume that camera. Only shown for network cameras and video files. |
 | `btn_area`, `lbl_area_note` | Select area (a screen as Camera 1), and the area that is captured. |
 | `cfg_zoom_mode`, `cfg_zoom_digital`, `cfg_zoom_hw`, `cfg_pan_x/y`, `cfg_hw_pan`, `cfg_hw_tilt`, `cfg_focus`, `cfg_autofocus`, `cfg_flip_h/v` | Zoom, pan, focus and flip. The digital and the hardware sliders share a place; the program shows the one in use. `lbl_pan_note`, `lbl_flip_note`, `lbl_focus_note`, `lbl_zoom_hint` are filled in. |
 | `img_<control>`, `val_img_<control>`, `chk_auto_wb`, `btn_reset_all`, `btn_close` | **image_dialog.ui.** One slider per camera control (brightness... `img_white_balance_temperature`). |
@@ -121,7 +122,7 @@ runs these, several at the same time (needs PySide6 and ffmpeg; with `xvfb-run` 
 | `t_qt_sound.py tracks` | Every sound in its own track: what is in each track of real files, in every kind of layout. |
 | `t_qt_preview.py` | The running preview follows effects, settings and presets; closing the program closes the detached windows. |
 | `t_qt_sources.py` | Network cameras and video files: add, rename, change, delete, what the presets do; the status, with real servers on this computer that answer with errors; the rate of the preview. |
-| `t_qt_files.py` | Video files and network cameras as a camera: original size and FPS, own sound, the repeat in the preview. With the argument `rec`: real recordings; `net`: a live camera that sends its video in blocks, and the sound delay; `bg`: a video as the background; `listen`: the sound that is played with the preview and during a recording. |
+| `t_qt_files.py` | Video files and network cameras as a camera: original size and FPS, own sound, the repeat in the preview. With the argument `rec`: real recordings; `net`: a live camera that sends its video in blocks, and the sound delay; `bg`: a video as the background; `listen`: the sound that is played with the preview and during a recording; `pause`: pausing them, and a camera that goes away. |
 | `t_qt_sizes.py` | Controls of one group have the same height and width, with a normal and a bigger font; the flat style, light and dark. |
 | `t_qt_navbar.py` | The bar on the left: every entry shows its tab, icons only or with names, remembered, keyboard, low window. |
 | `t_qt_systems.py` | The modules in `systems/`: what they give to `ffrec.py`, the programs they start, the files of a package. |

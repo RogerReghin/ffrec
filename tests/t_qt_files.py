@@ -373,7 +373,7 @@ def background():
     close(w)
 
 
-def network():
+def live_camera():
     """A live camera (HLS) that sends 2 seconds at once, every 2 seconds, with a flash and a beep in each."""
     hls, began, wait = tmp / "hls", [], [0]
     hls.mkdir()
@@ -405,6 +405,11 @@ def network():
     threading.Thread(target=web.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{web.server_port}/live.m3u8"
     core.save_custom_inputs(core.load_custom_inputs() + [{"label": "Live", "url": url}])
+    return web, url, began, wait
+
+
+def network():
+    web, url, began, wait = live_camera()
     one = {"device": "Live", "res": "Original", "fps": "Original", "aud1": core.AUD_OWN, "xcams": "[]"}
     two = {"layout": core.LAYOUT_SIDE, "aud2": core.AUD_OWN, "xcams": json.dumps([{"on": True, "dev": "Live", "res": "Original", "fps": "Original"}])}
     half = "crop=iw/4:ih/4:iw*5/8:ih*3/8"
@@ -444,7 +449,7 @@ def network():
     length = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(out)], capture_output=True, text=True).stdout)
     check("8f a camera that opens late: the recording is not behind when it ends", length > 6.5, f"{length} of {w.took:.1f}")
     check("8g and Stop adds nothing", not w.engine._stop_extra and not w.engine._stop_waited and not any("behind" in x for x in w.log_lines), f"{w.took:.1f} {[x for x in w.log_lines if 'behind' in x]}")
-    check("8h only a recording reads ahead", "-readrate_initial_burst" in w.cmds[-1] and "-readrate_initial_burst" not in w.engine.build_preview_command())
+    check("8h it comes through a feed, which keeps the pace itself", any(str(a).startswith(core.FEED) for a in w.cmds[-1]) and "-re" not in w.cmds[-1])
     print(f"     a camera that opens after 2.5 s: {length:.1f} s in the file of {w.took:.1f} s")
     off, _seen = flash_and_beep(out, half)
     check("8i with its sound in place", len(off) >= 2 and all(abs(x) < 0.09 for x in off[1:]), str(off))
@@ -457,6 +462,187 @@ def network():
     check("8d and off without it", not v.get("cfg_sdelay1").isEnabled())
     v.get("cfg_sdelay1").setValue(-150)
     check("8e it is saved", (w.save_current(), json.loads(PRES.read_text())["presets"]["P"]["sdelay1"])[1] == -150)
+    close(w)
+    web.shutdown()
+
+
+def alive():
+    """The ffmpeg programs that still read one of the sources of this test (not those of another test that runs beside it)."""
+    ours = [str(tmp).encode()] + [x["url"].encode() for x in core.load_custom_inputs()]
+    out = []
+    for p in Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            words = p.read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if words[0].endswith(b"ffmpeg") and any(o in x for o in ours for x in words):
+            out.append(b" ".join(words).decode())
+    return out
+
+
+def pausing():
+    """A video file waits while it is paused, a network camera is live again afterwards."""
+    half, OWN = "crop=iw/4:ih/4:iw*5/8:ih*3/8", {"aud2": core.AUD_OWN, "box_s1": "None", "box_s2": "None"}
+    LONG = "color=black:s=320x180:r=25:d=20,format=yuv420p,geq=lum='20+N':cb=128:cr=128"
+    slow = tmp / "slow.mp4"                       # 20 s that get brighter by 25 per second for 8 s, with a tone
+    ff("-f", "lavfi", "-i", LONG.replace("20+N", "min(20+N\\,230)"), "-f", "lavfi", "-i", "sine=f=880:d=20", *V, "-c:a", "aac", slow)
+    core.save_custom_inputs(core.load_custom_inputs() + [{"label": "File: slow.mp4", "url": str(slow)}])
+
+    # ---- the buttons and the preview
+    w = make({"layout": core.LAYOUT_SIDE, "preview_fps": "30", **OWN}, **second(slow))
+    w.show_tab("preview")
+    pv, e, seen = w.preview, w.engine, []
+    b = pv.get("btn_pause2")
+    check("10a a button only for the file, off while nothing runs", b.isVisible() and not b.isEnabled() and not any(pv.get(f"btn_pause{n}").isVisible() for n in (1, 3, 4)))
+    show = pv.show_frame
+    pv.show_frame = lambda img: (seen.append((time.time(), img.pixelColor(img.width() * 3 // 4, img.height() // 2).lightness())), show(img))[1]
+    pv.get("btn_preview").click()
+    check("10b on with the preview", pump(8, lambda: len(seen) > 30 and b.isEnabled()) and b.text() == "⏸ Pause Camera 2", b.text())
+    b.click()
+    check("10c it says what it does next", b.text() == "▶ Resume Camera 2", b.text())
+    pump(0.6)
+    k = len(seen)
+    pump(2)
+    still = seen[k:]
+    b.click()
+    pump(1.5)
+    after = seen[k + len(still):]
+    check("10d the picture stands still, and the preview goes on", len(still) > 40 and max(y for _t, y in still) - min(y for _t, y in still) <= 2, str(still[:3] + still[-3:]))
+    check("10e then it goes on from the same point", max(y for _t, y in after[:3]) - still[-1][1] < 15 and after[-1][1] > still[-1][1] + 20, f"{still[-1]} {after[:3]} {after[-1]}")
+    b.click()
+    pv.get("btn_preview").click()
+    check("10f off again with the preview, and not paused the next time", pump(3, lambda: not b.isEnabled()) and b.text() == "⏸ Pause Camera 2")
+    check("10g nothing is left running", pump(3, lambda: not alive()), str(alive()))
+
+    # ---- a file in a recording
+    def record_paused(w, before, paused, then, n=2):
+        """Start, wait, pause Camera n with its button, resume, wait, stop. Returns the file."""
+        e, b = w.engine, w.preview.get(f"btn_pause{n}")
+        w.controls.get("btn_start").click()
+        pump(10, lambda: e.proc is not None and b.isEnabled())
+        t0 = time.time()
+        pump(before)
+        b.click()
+        pump(paused)
+        b.click()
+        pump(then)
+        e.stop()
+        pump(20, lambda: e.proc is None and not e.fixing)
+        w.took = time.time() - t0
+        return Path(e.out_path)
+
+    def quiet(path, track=0):
+        """The silences of more than 0.3 s in a sound track: (start, length)."""
+        a, out, begin = audio(path, track), [], None
+        for i in range(0, len(a) + 80, 80):
+            if i < len(a) and max(map(abs, a[i:i + 80]), default=0) < 200:
+                begin = i if begin is None else begin
+            elif begin is not None:
+                if i - begin > 2400:
+                    out.append((begin / 8000, (i - begin) / 8000))
+                begin = None
+        return out
+
+    def stills(ys):
+        """The parts of more than 0.5 s without a change: (start, length, brightness after minus before)."""
+        out, k = [], 0
+        for i in range(1, len(ys) + 1):
+            if i == len(ys) or abs(ys[i] - ys[k]) > 1:
+                if i - k > 12:
+                    out.append((k / 25, (i - k) / 25, ys[min(i + 2, len(ys) - 1)] - ys[k]))
+                k = i
+        return out
+    out = None
+    close(w)
+    w = make({"layout": core.LAYOUT_SIDE, "template": "paused", "sound_tracks": True, **MIC, **OWN}, **second(slow))
+    out = record_paused(w, 2, 2, 2)
+    dur, st, q2 = float(info(out)["format"]["duration"]), stills(video(out, half)), quiet(out, 2)
+    st = [x for x in st if x[0] > 0.8]
+    check("10h recording: the file stands still for 2 s and goes on from there", len(st) == 1 and abs(st[0][1] - 2) < 0.3 and st[0][2] < 12, str(st))
+    q2 = [x for x in q2 if x[0] > 0.8]
+    check("10i and is not heard then", len(q2) == 1 and abs(q2[0][1] - 2) < 0.3 and st and abs(q2[0][0] - st[0][0]) < 0.15, f"{q2} {st}")
+    check("10j the microphone goes on", not [x for x in quiet(out, 1) if x[0] > 0.8], str(quiet(out, 1)))
+    check("10k it is complete", abs(dur - w.took) < 1.2, f"{dur} {w.took:.1f}")
+    check("10l the log says when", sum(" paused at 0:0" in x or " goes on at 0:0" in x for x in w.log_lines) == 2, str(w.log_lines[-6:]))
+    check("10m nothing is left running", pump(3, lambda: not alive()), str(alive()))
+    close(w)
+    w = make({"layout": core.LAYOUT_SIDE, "template": "beeps", **OWN}, **second(beep))
+    out = record_paused(w, 2.8, 1.3, 5)
+    off, seen = flash_and_beep(out, half)
+    check("10n picture and sound of the file stay together", len(off) >= 3 and all(abs(x) < 0.09 for x in off), f"{off} {seen}")
+    print("     sound against picture with a pause, s:", off)
+    close(w)
+
+    # ---- a network camera
+    web, url, began, _wait = live_camera()
+    core.save_custom_inputs(core.load_custom_inputs() + [{"label": "Live", "url": url}])
+    core.media_info("url:" + url)
+    began.clear()
+    w = make({"layout": core.LAYOUT_SIDE, "template": "live", **OWN, "xcams": json.dumps([{"on": True, "dev": "Live", "res": "Original", "fps": "Original"}])})
+    out = record_paused(w, 3.3, 3, 6)
+    off, seen = flash_and_beep(out, half)
+    light = [i / 25 for i, (x, y) in enumerate(zip(video(out, half)[:-1], video(out, half)[1:])) if y > 120 >= x]
+    grid = [abs((x - light[-1] + 1) % 2 - 1) for x in light]
+    full = [x for x in off if abs(x) < 0.09]
+    check("10o a network camera is live again: its flashes are where they would be without the pause", len(light) >= 3 and max(grid) < 0.12 and any(b - a > 3 for a, b in zip(light, light[1:])), f"{light}")
+    check("10p with its sound in place", len(full) >= len(off) - 1 and len(full) >= 3, f"{off} {seen}")
+    close(w)
+    web.shutdown()
+
+    # ---- a network camera that goes away and comes back
+    up, feeders = [True], []
+
+    class Cam(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if not up[0]:
+                return self.send_error(503)
+            self.send_response(200)
+            self.end_headers()
+            p = subprocess.Popen(["ffmpeg", "-v", "error", "-nostdin", "-re", "-i", str(slow), "-c", "copy", "-f", "mpegts", "-"], stdout=subprocess.PIPE)
+            feeders.append(p)
+            try:
+                while data := p.stdout.read1(4096):
+                    self.wfile.write(data)
+            except OSError:
+                pass
+            p.kill()
+
+        def log_message(self, *a):
+            pass
+
+    web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Cam)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{web.server_port}/cam.ts"
+    core.save_custom_inputs(core.load_custom_inputs() + [{"label": "Cam", "url": url}])
+    core.media_info("url:" + url)
+    w = make({"layout": core.LAYOUT_SIDE, "template": "gone", **MIC, **OWN, "xcams": json.dumps([{"on": True, "dev": "Cam", "res": "Original", "fps": "Original"}])})
+    e = w.engine
+    w.controls.get("btn_start").click()
+    pump(10, lambda: e.proc is not None)
+    t0 = time.time()
+    pump(6)
+    up[0] = False
+    for p in feeders:
+        p.kill()
+    pump(4)
+    up[0] = True
+    pump(8)
+    e.stop()
+    pump(20, lambda: e.proc is None and not e.fixing)
+    took, out = time.time() - t0, Path(e.out_path)
+    dur, ys = float(info(out)["format"]["duration"]), video(out, half)
+    check("10q a network camera that goes away does not end the recording", abs(dur - took) < 1.2, f"{dur} {took:.1f}")
+    check("10r its last picture stays, and it comes back by itself", any(ln > 2 for _t, ln, _d in stills(ys)) and ys[-1] != ys[len(ys) * 6 // 10] and ys[len(ys) // 2] > 40, str(stills(ys)))
+    check("10s the log says both", any("its last picture stays" in x for x in w.log_lines) and any("is back" in x for x in w.log_lines), str(w.log_lines[-8:]))
+    close(w)
+    up[0] = False                                 # and one that is not there at all when the recording starts
+    core.SourceFeed.WAIT = 3
+    w = make({"layout": core.LAYOUT_SIDE, "template": "none", **MIC, **OWN, "xcams": json.dumps([{"on": True, "dev": "Cam", "res": "Original", "fps": "Original"}])})
+    out = record(w, 5)
+    left = video(out, "crop=iw/4:ih/4:iw/8:ih*3/8")
+    check("10t one that does not answer is black, the others are recorded", len(left) > 75 and 100 < left[-1] < 150 and video(out, half)[-1] < 20 and any("no picture yet" in x for x in w.log_lines),
+          f"{len(left)} {w.log_lines[-6:]}")
+    check("10u nothing is left running", pump(3, lambda: not [x for x in alive() if "-re" not in x.split()]), str(alive()))
     close(w)
     web.shutdown()
 
@@ -526,14 +712,17 @@ while data := sys.stdin.buffer.read(1920):         # 10 ms
     close(w)
 
     # what is heard and what is seen
-    for name, cfg, late in (("a file", one, 0), ("a file beside a camera", two, 0), ("its sound 300 ms later", {**two, "sdelay2": 300}, .3), ("held back by 400 ms", {**two, "vdelay2": 400}, 0)):
+    for name, cfg, late in (("a file", one, 0), ("a file beside a camera", two, 0), ("its sound 300 ms later", {**two, "sdelay2": 300}, .3), ("held back by 400 ms", {**two, "vdelay2": 400}, 0),
+                            ("a file, while recording", {**one, "listen_rec": True, "rec_preview": True}, 0),
+                            ("beside a camera, while recording", {**two, "listen_rec": True, "rec_preview": True}, 0)):
         del started[:]
         w = make({"listen": True, "preview_fps": "30", **cfg})
         w.show_tab("preview")
         pv, seen = w.preview, []
         show = pv.show_frame
         pv.show_frame = lambda img, show=show, seen=seen: (seen.append((time.time(), img.pixelColor(img.width() * 3 // 4, img.height() // 2).lightness())), show(img))[1]
-        pv.get("btn_preview").click()
+        rec = "while recording" in name
+        (w.controls.get("btn_start") if rec else pv.get("btn_preview")).click()
         pump(9, lambda: started and len(beeps()) >= 4)
         pump(0.5)
         check(f"9i0 {name}: there is a picture at once", seen and seen[0][0] < beeps()[0][0] + 0.3, f"{seen[:1]} {beeps()[:1]}")
@@ -541,6 +730,9 @@ while data := sys.stdin.buffer.read(1920):         # 10 ms
         off = [round(min((t - x for t, _h in beeps()), key=abs, default=9), 2) for x in flash[1:]]
         check(f"9i {name}: it is heard when it is seen", len(off) >= 2 and all(-0.15 < x - late < 0.2 for x in off), f"{off}")
         print(f"     heard after it is seen, {name}: {off} s")
+        if rec:
+            w.engine.stop()
+            pump(20, lambda: w.engine.proc is None and not w.engine.fixing)
         close(w)
 
     # during a recording: only when asked for, and nothing that a sound card does may harm the recording
@@ -569,6 +761,6 @@ while data := sys.stdin.buffer.read(1920):         # 10 ms
     close(w)
 
 
-(listening if "listen" in sys.argv else network if "net" in sys.argv else background if "bg" in sys.argv else recordings if "rec" in sys.argv else lists_and_preview)()
+(pausing if "pause" in sys.argv else listening if "listen" in sys.argv else network if "net" in sys.argv else background if "bg" in sys.argv else recordings if "rec" in sys.argv else lists_and_preview)()
 print("\n" + ("ALL QT FILES PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
 sys.exit(1 if fails else 0)

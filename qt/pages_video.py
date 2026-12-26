@@ -860,6 +860,41 @@ class PreviewPage(EnginePage):
             fill_combo(cb, texts, data)
         widget_set(cb, cur)
 
+    # ---- pausing network cameras and video files
+    def refresh_pause(self, eng):
+        """A button for each camera that is a file or a network camera; it works while there is a preview or recording of it."""
+        used = self.camera_ids() if eng is not None else []
+        for i in range(4):
+            wd = self.get(f"btn_pause{i + 1}")
+            if wd is None:
+                continue
+            path = str(eng._path_of(i)) if i in used else ""
+            wd.setVisible(self.core.is_source(path))
+            feed = eng.feed_of(i) if self.core.is_source(path) else None
+            wd.setEnabled(feed is not None)
+            wd.setText(f"▶ Resume Camera {i + 1}" if feed is not None and feed.paused else f"⏸ Pause Camera {i + 1}")
+            wd.setToolTip("Its picture stands still, without sound. " + ("When it goes on, it is live again." if self.core.is_network(path[4:])
+                                                                         else "The video goes on from the same point."))
+
+    def toggle_pause(self, i):
+        eng = self.engine()
+        feed = eng.feed_of(i) if eng is not None else None
+        if feed is not None:
+            eng.pause_source(i, not feed.paused)
+        self.refresh_pause(eng)
+
+    def on_pause1(self):
+        self.toggle_pause(0)
+
+    def on_pause2(self):
+        self.toggle_pause(1)
+
+    def on_pause3(self):
+        self.toggle_pause(2)
+
+    def on_pause4(self):
+        self.toggle_pause(3)
+
     def refresh_listen(self, eng):
         on, rec = bool(self.cfg.get("listen")), bool(eng is not None and eng.proc)
         for name in ("cfg_listen_vol", "val_listen_vol", "label_listen_vol", "cfg_listen_dev", "label_listen_dev"):
@@ -1179,6 +1214,7 @@ class PreviewPage(EnginePage):
         self.refresh_preview_fps()
         eng = self.engine()
         self.refresh_listen(eng)
+        self.refresh_pause(eng)
         hw = bool(eng._hw_mode()) if eng is not None else False
         for name in ("cfg_zoom_digital", "val_zoom_digital", "cfg_pan_x", "val_pan_x", "cfg_pan_y", "val_pan_y"):
             wd = self.get(name)

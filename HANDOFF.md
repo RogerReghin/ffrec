@@ -1,10 +1,13 @@
 # Where things stand
 
-Last updated 2026-12-25. Update this file when something here changes.
+Last updated 2026-12-26. Update this file when something here changes.
 
 ## Versions
 
-- **v1.65.8**: a video as the background (`_bg_video` and `_bg_input` in `ffrec.py`), and `audio_delay` for own sounds (`_sound_graph`).
+- **v1.65.9**: network cameras and video files can be paused (`SourceFeed` in `ffrec.py`). ffmpeg cannot pause one input, so each of them has an
+  ffmpeg of its own that decodes it, and ffrec passes its pictures and sound on to the main ffmpeg as a Matroska stream in a pipe. In a
+  command it is `@feed:SIZE:RATE:ADDRESS` until `_spawn` starts it. Only the camera test and a background video are still read directly.
+- v1.65.8, on `main`: a video as the background (`_bg_video` and `_bg_input` in `ffrec.py`), and `audio_delay` for own sounds (`_sound_graph`).
   Its AppImage has `pacat`, for the sound that is played; the older ones do not.
 - v1.65.7, on `main`: the rate of the preview (`preview_fps`, `pick_preview_mode`), and the page Other Sources of the Video tab (`qt/sources.py`;
   `change_source` and `follow_source` in `ffrec.py` keep the presets right when a source is renamed, changed or deleted; `source_status` is
@@ -54,6 +57,11 @@ Last updated 2026-12-25. Update this file when something here changes.
 - v1.65.8, the AppImage with its own Python, Qt and ffmpeg: 30 tests passed. (Keep the `v4l2-ctl` of `tests/env.sh` first in PATH: the one of the
   image reaches the real cameras.)
 - v1.65.5, the AppImage with its own Python, Qt and ffmpeg: 24 tests passed; the sync tests, the simulated share and the screen cases cannot run there.
+- v1.65.9: the sound that is played waits for as many pictures of its source as ffmpeg keeps on the way to the window: 3, or 5 in a
+  recording of several sources (`_add_players`).
+- v1.65.9: `t_qt_files.py pause`, with made-up files, a made-up live camera and one that goes away: file and camera go on where they should, sound
+  and picture stay within 0.09 s, and no program is left running. With two real HLS streams and a simulated camera, a recording was 0.1 to
+  0.2 s behind, and the two feeds took 0.1 of a CPU core together. At 1080p a feed was measured to add about 0.15 of a core, at 4K about 0.6.
 - v1.65.7: `t_qt_files.py`, real recordings with made-up video files and a simulated camera and microphone: files repeat without a stop, and
   their sound is less than 0.09 s from their picture at every repeat.
 - v1.65.7: `t_qt_files.py listen`, a made-up sound card: what is heard is within 0.1 s of the picture, and a recording is complete when the card
@@ -80,13 +88,15 @@ Last updated 2026-12-25. Update this file when something here changes.
 
 - `.github/workflows/appimage.yml` runs the tests (`tests/run_ci.sh`: a failed one is repeated once, nothing may be skipped), builds the AppImage
   from scratch and checks it (`packaging/check_appimage.sh`). The first run, on 2026-12-26, built it; `engine_v49` failed there,
-  because it records an X11 screen and GitHub has none (now it gets one from xvfb). What fails is said on the page of the run. Up to v1.65.8 every AppImage was made
+  because it records an X11 screen and GitHub has none (now it gets one from xvfb). The second run passed, and its AppImage worked on Zorin OS 18. The draft release was not
+  made by GitHub yet: the next tag is its first use. What fails is said on the page of the run. Up to v1.65.8 every AppImage was made
   from the one before it, so the first ones built from scratch need a careful look on the real machine.
 - Qt (`.github/actions/setup/action.yml`) and the tools (`packaging/get_tools.sh`) have fixed versions.
 - For Windows and macOS: a `build` job for each, whose files the `release` job also takes.
 
 ## To check on the real machine
 
+- v1.65.9: pause a real network camera (also RTSP) and a long video, in the preview and in a recording made by the graphics card; sync afterwards.
 - v1.65.8: a real camera, encoded by the graphics card, in front of a background video, also one of 4K.
 - A real recording with a real camera and microphone.
 - v1.65.7: "Listen to network cameras and video files" with real speakers and headphones, also when they are unplugged.
