@@ -136,7 +136,7 @@ shutil.copy2(APP, f"{AD}/usr/share/ffrec/ffrec.py")
 subprocess.run([f"{BIN}/python3.12", "-I", "-m", "py_compile", f"{AD}/usr/share/ffrec/ffrec.py"], check=False,
                env={"PYTHONHOME": f"{AD}/usr"})
 
-shutil.copyfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../qt/ffrec.png"), f"{AD}/ffrec.png")
+shutil.copyfile(os.path.join(os.path.dirname(os.path.abspath(APP)), "qt/ffrec.png"), f"{AD}/ffrec.png")
 shutil.copy2(f"{AD}/ffrec.png", f"{AD}/.DirIcon")
 os.makedirs(f"{AD}/usr/share/icons/hicolor/256x256/apps", exist_ok=True)
 shutil.copy2(f"{AD}/ffrec.png", f"{AD}/usr/share/icons/hicolor/256x256/apps/ffrec.png")

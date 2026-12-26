@@ -68,6 +68,20 @@ and your devices.
 `packaging/build_appimage.sh` builds a self-contained `ffrec.vX.Y.Z.appimage` with the Qt window (Python, Qt, GTK,
 ffmpeg, GStreamer and the helper tools inside). See the comments in the script for what it needs.
 
+GitHub builds it too (`.github/workflows/appimage.yml`), on Ubuntu 24.04 and after all the tests:
+
+- A tag with the version, such as `v1.66.0`, makes a draft release with the AppImage and the notes of `CHANGELOG.md`.
+- "Run workflow" on the Actions page only builds it, to try it: it is under "Artifacts" of that run.
+
+The same steps on an own Ubuntu 24.04 or Zorin OS 18:
+
+```
+sudo apt install $(grep -v '^#' packaging/ubuntu-packages.txt)
+packaging/get_tools.sh
+packaging/build_appimage.sh
+packaging/check_appimage.sh ffrec.vX.Y.Z.appimage --tests
+```
+
 ## Versions
 
 Every version is one commit (v1 to the latest), so `git log` and `git diff` show what changed.

@@ -76,6 +76,14 @@ Last updated 2026-12-25. Update this file when something here changes.
   were run again after their last change).
 - The tests use simulated cameras, microphones, Wayland portal and tray.
 
+## The workflow on GitHub
+
+- `.github/workflows/appimage.yml` runs the tests (`tests/run_ci.sh`: a failed one is repeated once, nothing may be skipped), builds the AppImage
+  from scratch and checks it (`packaging/check_appimage.sh`). Not run on GitHub yet. Up to v1.65.8 every AppImage was made
+  from the one before it, so the first ones built from scratch need a careful look on the real machine.
+- Qt (`.github/actions/setup/action.yml`) and the tools (`packaging/get_tools.sh`) have fixed versions.
+- For Windows and macOS: a `build` job for each, whose files the `release` job also takes.
+
 ## To check on the real machine
 
 - v1.65.8: a real camera, encoded by the graphics card, in front of a background video, also one of 4K.

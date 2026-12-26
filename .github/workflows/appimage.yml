@@ -1,0 +1,119 @@
+# Tests ffrec and builds its AppImage.
+#   A tag such as v1.66.0 also makes a DRAFT release with it: try the file, then press Publish on GitHub.
+#   "Run workflow" on the Actions page only builds: the AppImage is under "Artifacts" of that run.
+name: AppImage
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: appimage-${{ github.ref }}
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: version
+        name: The tag, APP_VERSION and CHANGELOG.md agree
+        run: |
+          version=$(sed -n 's/^APP_VERSION = "\(.*\)"/\1/p' ffrec.py)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but APP_VERSION in ffrec.py is $version"; exit 1
+          fi
+          python3 packaging/release_notes.py "$version" > /dev/null
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Tests
+        run: LOGS=$RUNNER_TEMP/logs tests/run_ci.sh
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: test-logs
+          path: ${{ runner.temp }}/logs
+
+  build:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      IMAGE: ffrec.${{ needs.version.outputs.version }}.appimage
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Build
+        run: |
+          packaging/get_tools.sh
+          packaging/build_appimage.sh
+          sha256sum "$IMAGE" | tee "$IMAGE.sha256"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: appimage
+          path: |
+            ${{ env.IMAGE }}
+            ${{ env.IMAGE }}.sha256
+          compression-level: 0
+          if-no-files-found: error
+      - name: Check
+        run: LOGS=$RUNNER_TEMP/logs packaging/check_appimage.sh "$IMAGE" --tests
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: check-logs
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: ignore
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [version, test, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: appimage
+          path: files
+      - name: Draft release
+        run: |
+          (cd files && sha256sum --check ./*.sha256)
+          state=$(gh release view "$VERSION" --json isDraft --jq .isDraft 2>/dev/null || echo none)
+          if [ "$state" = false ]; then
+            echo "::error::$VERSION is published already. Its files are not replaced."; exit 1
+          elif [ "$state" = true ]; then
+            gh release upload "$VERSION" files/* --clobber
+          else
+            before=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2>/dev/null || true)
+            python3 packaging/release_notes.py "$VERSION" "$before" > notes.md
+            gh release create "$VERSION" files/* --draft --verify-tag --title "ffrec $VERSION" --notes-file notes.md
+          fi
+          echo "The draft of $VERSION is ready: try the AppImage, then publish it on the Releases page." >> "$GITHUB_STEP_SUMMARY"

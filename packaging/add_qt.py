@@ -88,7 +88,7 @@ if not os.path.exists(f"{AD}/usr/bin/pacat"):
 # ---- an older AppImage had Tk
 for p in (f"{AD}/usr/share/tcltk", f"{AD}/usr/lib/python3.12/tkinter"):
     shutil.rmtree(p, ignore_errors=True)
-for p in glob.glob(f"{AD}/usr/lib/python3.12/lib-dynload/_tkinter*") + glob.glob(f"{LIB}/libt[ck]l*8.6*") + glob.glob(f"{LIB}/libtk8.6*"):
+for p in glob.glob(f"{AD}/usr/lib/python3.12/lib-dynload/_tkinter*") + glob.glob(f"{LIB}/libt[ck]l*8.6*") + glob.glob(f"{LIB}/libtk8.6*") + glob.glob(f"{LIB}/libBLT*"):
     os.remove(p)
 
 # ---- the program

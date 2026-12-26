@@ -17,7 +17,9 @@ gets to Windows and macOS.
 - Always answer and write everything in plain US English, even when the request is in Portuguese.
 - A delivery is the source code (`APP_VERSION` in `ffrec.py` is the version). Go up one version per delivery, unless told to
   stay on the current one.
-- Build the AppImage (`ffrec.v1.NN.P.appimage`) only when asked.
+- Build the AppImage (`ffrec.v1.NN.P.appimage`) only when asked. A release is made by GitHub, from a tag with the version
+  (`.github/workflows/appimage.yml`): the user pushes the tag, tries the file of the draft release and publishes it.
+  New system packages go into `packaging/ubuntu-packages.txt`.
 - Before each delivery, run the full regression suite and add tests for what changed. Do not break what worked.
 - Say what was tested only with simulated devices, so it can be checked on the real machine.
 - Interface: flat look, system default font. Never set the main window's position. Keep camera and

@@ -1,0 +1,7 @@
+# What the tests and the AppImage need from Ubuntu 24.04. Install: sudo apt install $(grep -v '^#' packaging/ubuntu-packages.txt)
+python3 python3-venv python3-gi
+ffmpeg v4l-utils pulseaudio-utils x11-xserver-utils dbus imagemagick fonts-dejavu-core xvfb patchelf
+gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1
+gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-sync1 libxcb-util1 libxcb-xkb1
+libxkbcommon-x11-0 libegl1 libgl1

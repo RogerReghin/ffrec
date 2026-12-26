@@ -1,0 +1,17 @@
+name: Set up ffrec
+description: Install what the tests and the AppImage need, and make the .venv with Qt
+runs:
+  using: composite
+  steps:
+    - name: Ubuntu packages
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $(grep -v '^#' packaging/ubuntu-packages.txt)
+    - name: Qt
+      shell: bash
+      # a fixed version, so that the same source gives the same AppImage; try a new one with the tests before changing it
+      run: |
+        /usr/bin/python3 -m venv --system-site-packages .venv
+        .venv/bin/pip install --quiet PySide6-Essentials==6.12.1
+        ffmpeg -version | head -1
