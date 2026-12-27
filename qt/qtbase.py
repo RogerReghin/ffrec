@@ -317,6 +317,11 @@ def make_scrollable(page):
     guard_wheel(page.widget)
 
 
+# the fields of what a system cannot do (LACKS in systems/): they are not shown there
+ABSENT = {"tray": ("cfg_tray_hide",), "system sound": ("cfg_audio_sys",), "VAAPI": ("cfg_lowpower", "label_vaapi", "cfg_vaapi_device"),
+          "virtual webcam": ("cfg_vcam_on", "cfg_vcam_dev", "lbl_vcam")}
+
+
 class UiPage(QObject):
     """A .ui file, loaded. The part every tab shares: reading the file, finding widgets by their
     object name, connecting btn_<name> / chk_<name> to on_<name>(), and saying things in labels."""
@@ -328,6 +333,11 @@ class UiPage(QObject):
         self.problems = []           # things wrong in the .ui file, shown to whoever edits it
         self.widget = self._load()
         self.w = {o.objectName(): o for o in self.widget.findChildren(QWidget) if o.objectName()}
+        self.absent = {n for what in core.LACKS for n in ABSENT.get(what, ()) if n in self.w}
+        if "cfg_vcam_on" in self.absent and "btn_rescan" in self.w:
+            self.absent.add("btn_rescan")        # (the one beside it)
+        for name in self.absent:
+            self.w[name].hide()
 
     def _load(self):
         f = QFile(str(self.ui_path))
@@ -355,7 +365,7 @@ class UiPage(QObject):
         lab = self.get(name)
         if isinstance(lab, QLabel):
             lab.setText(text)
-            lab.setVisible(bool(text))     # an empty note takes no room
+            lab.setVisible(bool(text) and name not in self.absent)     # an empty note takes no room
 
     def bind_actions(self):
         for name, wd in sorted(self.w.items()):

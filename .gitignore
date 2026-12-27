@@ -3,3 +3,7 @@ AppDir/
 __pycache__/
 packaging/tools/
 .venv/
+/ffmpeg/
+/build/
+/dist/
+*.windows.zip

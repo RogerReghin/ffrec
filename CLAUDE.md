@@ -10,7 +10,7 @@ gets to Windows and macOS.
   regenerate a file that was edited. `qt/README.md` has the naming rules.
 - `systems/`: what differs between operating systems, one module for each, with the same names in all of them. No other
   file asks which system it runs on, or starts programs such as `v4l2-ctl`, `pactl` or `xdg-open`.
-- `tests/`, `packaging/` (AppImage). `packaging/copy_program.py` lists the files of the program: add new folders there.
+- `tests/`, `packaging/` (AppImage; `packaging/windows/` for the .zip). `packaging/copy_program.py` lists the files of the program: add new folders there.
 
 ## Rules
 
@@ -20,6 +20,7 @@ gets to Windows and macOS.
 - Build the AppImage (`ffrec.v1.NN.P.appimage`) only when asked. A release is made by GitHub, from a tag with the version
   (`.github/workflows/appimage.yml`): the user pushes the tag, tries the file of the draft release and publishes it.
   New system packages go into `packaging/ubuntu-packages.txt`.
+- The Windows .zip is made and tested by GitHub on every push to `windows-port` (`.github/workflows/windows.yml`).
 - Before each delivery, run the full regression suite and add tests for what changed. Do not break what worked.
 - Say what was tested only with simulated devices, so it can be checked on the real machine.
 - Interface: flat look, system default font. Never set the main window's position. Keep camera and
@@ -49,7 +50,7 @@ packaging/build_appimage.sh [OLD.appimage]                # writes ffrec.v1.NN.P
 ## Test
 
 ```
-tests/run_qt.sh                 # everything: 28 tests, a few minutes
+tests/run_qt.sh                 # everything: 42 tests, a few minutes
 tests/run_qt.sh tabs engine_v54 # only these
 ```
 

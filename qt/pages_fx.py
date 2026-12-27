@@ -396,7 +396,7 @@ class EffectsPage(SettingsPage):
         if not isinstance(cb, QComboBox):
             return
         cur = cb.currentText() or self.cfg.get("asource", "")
-        names = list(self.mic_map()) + [self.SYSTEM]
+        names = list(self.mic_map()) + ([] if "system sound" in self.core.LACKS else [self.SYSTEM])
         cb.blockSignals(True)
         cb.clear()
         cb.addItems(names)

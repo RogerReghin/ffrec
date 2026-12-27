@@ -41,14 +41,23 @@ Run ffrec on Windows and macOS as well as Linux, from the same code, without cha
 | Sound playback | `paplay`, `ffplay` | `ffplay` or Qt | `afplay` |
 | Videos folder | `xdg-user-dir` | the Videos folder of the user | `~/Movies` |
 
-Still in the common code, to change with step 2b:
+How the common code stays common:
 
-- The kinds of source are `camera`, `x11` and `wayland` (`src_kind`, `_kind_of`, and `qt/pages_video.py`).
-- `HW_ENGINES`, `HW_ENCODERS`, `hw_codecs()` and `video_encoder_args()` in `ffrec.py` know only VAAPI and NVENC. (`HW_APIS`, what the system has, is
-  in `systems/`.)
-- The tray icon is a separate GTK program (`_tray_start`, `TRAY_CODE`).
-- The menu entry (`qt/desktop.py`) is only for Linux: `MENU_ENTRY` in `systems/` is False elsewhere.
-- Messages name Linux tools (`sudo apt install`, `pactl`, `/dev/dri`).
+- Commands are written as for Linux: `v4l2`, `pulse`, and `x11grab` for a screen that ffmpeg reads itself (the kind of source `x11`). `native()` in
+  `systems/` translates the finished command when ffmpeg is started. The log shows the translated one.
+- `LACKS` in `systems/` is what a system cannot do yet; `ABSENT` in `qt/qtbase.py` are the fields that are hidden for it.
+- `HW_APIS` in `systems/` are the ways to encode; with `HW_TESTED` each one is tried first (`test_encoders` in `ffrec.py`).
+- `KNOWN_ERRORS` in `systems/` explains what ffmpeg says on that system.
+- The tray icon is a separate GTK program (`_tray_start`, `TRAY_CODE`), only on Linux. So is the menu entry (`qt/desktop.py`).
+
+### Windows: what was found out
+
+- Every DirectShow input has the clock of Windows since it was started. `clock_shift()` makes it the time of day. A camera made by a program (OBS) can
+  have other times: those are replaced by the time of arrival.
+- `ddagrab` (light) reaches only the screens of the first graphics card, one at a time, and did not work on every PC: `gdigrab` is used then. The
+  ffmpeg from gyan.dev tells Windows that it knows scaled screens, so sizes are real pixels.
+- A hardware encoder that does not work can crash ffmpeg (seen with Media Foundation and an old Intel driver).
+- Links with ffmpeg are sockets on 127.0.0.1. ffmpeg is stopped with the key `q`, so there it has a stdin and no `-nostdin`.
 
 ### Hardware encoders
 
@@ -56,7 +65,7 @@ Still in the common code, to change with step 2b:
 few made-up frames with each one, and offer only those that work. Each one has its own options for quality and bitrate.
 Software H.264 is always there when none works.
 
-### Fails outright on Windows
+### Fails outright on Windows (solved in step 2b)
 
 1. `send_signal(signal.SIGINT)` raises `ValueError`. `stop_ffmpeg()` has to send `q` to ffmpeg's stdin there. Today the commands
    use `-nostdin` and `stdin=DEVNULL`, so both must change there. Keep SIGINT on Linux: with a Wayland screen, stdin
@@ -80,7 +89,7 @@ All three work on macOS.
 2. **Basic Windows**, approved on 2026-12-26, on the branch `windows-port`:
    - `packaging/windows/check_pc.cmd` is run on the Windows PCs; its answers decide the details. They have device names: keep them out of the repository.
    - 2a (v1.66.0): the shared code, only on Linux.
-   - 2b: `systems/windows.py`, a portable `.zip` built by GitHub, and the tests there with made-up devices. Sound of the system, several cameras,
+   - 2b (v1.66.0, to be tried on the real PCs): `systems/windows.py`, a portable `.zip` built by GitHub, and the tests there with made-up devices. Sound of the system, several cameras,
      sync, tray icon and installer are in step 3.
 
    One camera, screen, microphone, preview, H.264 in software and with the hardware encoders that pass the
@@ -103,4 +112,4 @@ Add regression tests at every step and run the full suite before each delivery.
 - An ffmpeg build with libx264 is under the GPL: shipping it brings its obligations, including the source code. No licence
   has been chosen for ffrec; do not add one until it is.
 
-ffrec itself was not tried on Windows or macOS yet. The notes about them come from reading the code and the documentation.
+The notes about macOS come from reading the code and the documentation.

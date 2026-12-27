@@ -54,7 +54,7 @@ for word in ('"v4l2-ctl"', '"pactl"', '"xdg-open"', '"gdbus"', '"notify-send"', 
     check(f"1d {word} is only used in systems/", word not in text)
 r = subprocess.run([sys.executable, "-c", f"import sys; sys.path.insert(0, {str(ROOT)!r}); sys.platform = 'plan9'; import ffrec"],
                    capture_output=True, text=True)
-check("1e another system gets a clear message", r.returncode == 1 and r.stderr.strip() == "ffrec does not run on this system yet: it needs Linux.", r.stderr)
+check("1e another system gets a clear message", r.returncode == 1 and r.stderr.strip() == "ffrec does not run on this system yet: it needs Linux or Windows.", r.stderr)
 r = subprocess.run([sys.executable, "-c", "import importlib.util as u; s = u.spec_from_file_location('x', " + repr(str(ROOT / "ffrec.py")) + ");"
                     "m = u.module_from_spec(s); s.loader.exec_module(m); print(m.DEFAULT_MIC)"], cwd=tmp, capture_output=True, text=True)
 check("1f ffrec.py can be loaded from any folder", r.stdout.strip() == "Default microphone", r.stderr)
@@ -78,6 +78,19 @@ check("1j every way to encode has an engine and its encoders", all(ffrec.HW_ENCO
 check("1k the presets are where they were", ffrec.PRESETS_FILE == os.path.expanduser("~/.config/ffrec/presets.json") and ffrec.CONFIG_FILE == os.path.expanduser("~/.config/ffrec.json"))
 for word in ("import fcntl", "text=True", "sudo apt install ffmpeg", '"/dev/video0"'):
     check(f"1l {word} is only in systems/", word not in text)
+check("1m nothing changes in a command for Linux", linux.native(["ffmpeg", "-nostdin", "-f", "v4l2", "-i", "/dev/video0"], keys=True) == ["ffmpeg", "-nostdin", "-f", "v4l2", "-i", "/dev/video0"]
+      and linux.source_start("video4linux2,v4l2", 5.5) == 5.5 and not linux.LACKS and linux.STDIN == subprocess.DEVNULL)
+
+# file names inside filters and the options of the tee output: everything that is special there
+odd = tmp / "a:b, 'c'[d];e|f\\g"
+odd.mkdir()
+(odd / "t.txt").write_text("hello", encoding="utf-8")
+subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=d=1:s=320x240", "-frames:v", "1", str(odd / "p.png")], check=True)
+r = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=d=1:s=320x240", "-filter_complex", f"movie={ffrec._fpath(odd / 'p.png')}[p];[0:v][p]overlay[o]",
+                    "-map", "[o]", "-c:v", "libx264", "-flags", "+global_header", "-f", "tee",
+                    ffrec.tee_member("mp4", str(odd / "o.mp4")) + "|" + ffrec.tee_member("hls", str(odd / "i.m3u8"), hls_segment_filename=str(odd / "s%03d.ts"))],
+                   capture_output=True, text=True)
+check("1n strange folder names in filters and in tee", r.returncode == 0 and all((odd / n).exists() for n in ("p.png", "o.mp4", "i.m3u8", "s000.ts")), r.stderr[-500:])
 
 
 # ------------------------------------------------------------------ 2. the small functions: the commands of v1.64.1

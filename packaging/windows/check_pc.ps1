@@ -14,7 +14,7 @@ $Lines = New-Object System.Collections.Generic.List[string]
 $Verdicts = New-Object System.Collections.Generic.List[string]
 
 function Clean([string]$text) {
-    foreach ($name in @($env:USERNAME, $env:COMPUTERNAME)) {          # nobody needs to know these
+    foreach ($name in @($env:USERNAME, $env:COMPUTERNAME, $(if ($env:USERPROFILE) { Split-Path -Leaf $env:USERPROFILE }))) {          # nobody needs to know these
         if ($name -and $name.Length -gt 2) { $text = $text -replace [regex]::Escape($name), "***" }
     }
     return $text
@@ -122,6 +122,7 @@ try {
     }
     Attempt "Screens" {
         Add-Type -AssemblyName System.Windows.Forms
+        Say "Used from another computer (remote session): $([System.Windows.Forms.SystemInformation]::TerminalServerSession)"
         foreach ($s in [System.Windows.Forms.Screen]::AllScreens) { Say "Screen: $($s.DeviceName) $($s.Bounds) main: $($s.Primary)" }
         $k = Get-ItemProperty "HKCU:\Control Panel\Desktop\WindowMetrics" -ErrorAction SilentlyContinue
         if ($k) { Say "Scale: $($k.AppliedDPI) dots per inch (96 is 100%)" }
@@ -199,6 +200,29 @@ try {
             $more = $(if ($enc -like "*_mf") { @("-hw_encoding", "1") } else { @() })
             $r = Run (@("-hide_banner", "-y", "-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30:d=4", "-pix_fmt", $pix, "-c:v", $enc) + $more + @("-b:v", "6M", $temp)) 10 40
             Verdict $enc ($r.Code -eq 0 -and (Frames $r.Text) -eq 120) "$(Frames $r.Text) of 120 pictures, $($r.Seconds) s"
+        }
+    }
+
+    # ---- a PC can have two graphics cards: the first one is what ffmpeg takes when it is not told
+    Head "Each graphics card"
+    foreach ($n in 0, 1) {
+        $card = @("-hide_banner", "-init_hw_device", "d3d11va=d:$n")
+        $test = @("-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=2")
+        Attempt "Card $n" {
+            $r = Run (@("-v", "verbose") + $card + @("-f", "lavfi", "-i", "color=d=0.1", "-f", "null", "-")) 25
+            Verdict "Card $($n + 1) can be used" ($r.Code -eq 0)
+        }
+        Attempt "Card $n, ddagrab" {
+            $r = Run ($card + @("-filter_hw_device", "d", "-filter_complex", "ddagrab=output_idx=0:framerate=30,hwdownload,format=bgra", "-t", "3", "-f", "null", "-")) 12
+            Verdict "Card $($n + 1), ddagrab" ($r.Code -eq 0 -and (Frames $r.Text) -gt 60) "$(Frames $r.Text) pictures in 3 s"
+        }
+        Attempt "Card $n, h264_amf" {
+            $r = Run ($card + @("-filter_hw_device", "d") + $test + @("-vf", "format=nv12,hwupload", "-c:v", "h264_amf", "-f", "null", "-")) 12
+            Verdict "Card $($n + 1), h264_amf" ($r.Code -eq 0 -and (Frames $r.Text) -eq 60) "$(Frames $r.Text) of 60 pictures"
+        }
+        Attempt "Card $n, h264_qsv" {
+            $r = Run ($card + @("-init_hw_device", "qsv=q@d") + $test + @("-pix_fmt", "nv12", "-c:v", "h264_qsv", "-f", "null", "-")) 12
+            Verdict "Card $($n + 1), h264_qsv" ($r.Code -eq 0 -and (Frames $r.Text) -eq 60) "$(Frames $r.Text) of 60 pictures"
         }
     }
 

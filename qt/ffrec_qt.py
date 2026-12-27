@@ -939,6 +939,8 @@ def main(argv=None):
     if args.screenshot:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     core = load_core()
+    if core.HW_TESTED:
+        core.test_encoders()                     # (they are ready when the Video tab asks)
     if args.presets:
         use_presets_file(core, args.presets)
     app = QApplication(["ffrec"])                # (the name X11 desktops see)

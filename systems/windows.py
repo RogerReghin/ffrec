@@ -1,0 +1,741 @@
+"""Windows 10 and 11: cameras and microphones with DirectShow, screens with ddagrab (Desktop Duplication) or gdigrab, and the small things
+that ffrec asks of the system, with its own libraries. What could be asked of ffmpeg only once it runs is found out by a short try.
+
+This file can also be loaded on Linux: the tests use what does not need Windows."""
+import ctypes
+import functools
+import io
+import os
+import re
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import wave
+from contextlib import contextmanager
+
+from . import DEFAULT_MIC
+
+__all__ = [
+    "audio_play", "audio_stream", "CAM_FORMAT", "config_dir", "current_modes", "DEFAULT_CAMERA", "default_monitor",
+    "default_videos_dir", "desktop_modes", "detect_caps", "detect_modes", "feeder_cmd", "feeder_started", "find_font", "gpu_present",
+    "grab_zoom_frame", "HIDDEN_CAMS", "host_env", "HW_APIS", "HW_FLIP_CTRL_ALL", "HW_PAN_CTRL_ALL", "HW_TESTED", "INSTALL_FFMPEG",
+    "kernel_modes", "KNOWN_ERRORS", "LACKS", "Link", "links_for", "list_ctrls", "list_loopbacks",
+    "list_microphones", "list_screens", "list_speakers", "_list_v4l2_cameras", "MENU_ENTRY", "native", "notify", "open_path", "probe_stream",
+    "PROGRAM", "read_camera_control", "real_size", "ScreenPortal", "session_type", "set_camera_control", "show_in_folder",
+    "source_info", "source_start", "started", "STDIN", "stop_ffmpeg", "TEXT", "TRAY_CODE", "user_temp_dir", "write_tray_icon"
+]
+
+DEFAULT_CAMERA = ""                              # none has a name that is known before: the first one of the list
+HW_APIS = ("Automatic", "NVIDIA (NVENC)", "Intel (Quick Sync)", "AMD (AMF)", "Windows (Media Foundation)")
+HW_TESTED = True
+INSTALL_FFMPEG = "ffmpeg.exe has to be in the folder \"ffmpeg\" of ffrec. Unpack the whole .zip file of ffrec again."
+KNOWN_ERRORS = (
+    (r"could not set video options", "The camera rejected this resolution/FPS. Press 'Rescan' and pick a listed mode."),
+    (r"could not run graph|device already in use|could not start", "The camera or microphone could not be started. Another app (browser, Teams, OBS…) may be using it: "
+     "close it and try again. Else look in the Windows settings, under Privacy: desktop apps must be allowed to use the camera and the microphone."),
+    (r"could not find (video|audio) (only )?device|could not enumerate (video|audio)", "A camera or microphone was not found. Check its connection and press 'Rescan'."),
+    (r"ddagrab|gdigrab|duplicat", "The screen could not be captured. Windows does not allow it while it shows the lock screen or asks for permission."),
+)
+LACKS = frozenset(("system sound", "tray", "VAAPI", "virtual webcam"))
+MENU_ENTRY = False
+STDIN = subprocess.PIPE                          # for the key q: see stop_ffmpeg
+PROGRAM = {"creationflags": 0x08000000} if os.name == "nt" else {}              # CREATE_NO_WINDOW
+TEXT = {"text": True, "encoding": "utf-8", "errors": "replace", **PROGRAM}
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if os.name == "nt":
+    # ffmpeg has a folder of its own, beside ffrec.exe, or in the folder of the source code
+    for _d in (os.path.join(os.path.dirname(sys.executable), "ffmpeg"), os.path.join(HERE, "ffmpeg")):
+        if os.path.exists(os.path.join(_d, "ffmpeg.exe")):
+            os.environ["PATH"] = _d + os.pathsep + os.environ.get("PATH", "")
+            break
+    # an ffmpeg that crashes in the driver of a graphics card (see test_encoders in ffrec.py) must not show a message
+    ctypes.windll.kernel32.SetErrorMode(0x0001 | 0x0002)                         # SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX
+
+
+def config_dir():
+    """The folder of the presets and settings."""
+    return os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "ffrec")
+
+
+# ------------------------------------------------------------------ connections with the programs that ffrec starts
+class Link:
+    """A one-way connection with a program that ffrec starts, besides its normal input and output: from it, or to it with
+    to_program=True. `address` is what its command says. After it was started (see `started`): open(), or close().
+    Windows has no pipes that ffmpeg could open by a number: this is a socket that only this computer reaches."""
+
+    def __init__(self, to_program=False, large=False):
+        self.mode, self.proc, self.closed = "wb" if to_program else "rb", None, False
+        self.wait = socket.socket()
+        if large:                                # pictures: with more room they need fewer turns
+            for side in (socket.SO_SNDBUF, socket.SO_RCVBUF):
+                self.wait.setsockopt(socket.SOL_SOCKET, side, 2 ** 20)
+        self.wait.bind(("127.0.0.1", 0))
+        self.wait.listen(1)
+        self.wait.settimeout(0.1)
+        self.address = f"tcp://127.0.0.1:{self.wait.getsockname()[1]}"
+
+    def open(self, buffering=-1):
+        """Our end, as a file. It does not wait for the program: the first reading or writing does."""
+        raw = _LinkFile(self)
+        if buffering == 0:
+            return raw
+        return io.BufferedReader(raw) if self.mode == "rb" else io.BufferedWriter(raw)
+
+    def close(self):
+        """It is not needed after all."""
+        self.closed = True
+        self.wait.close()
+
+
+class _LinkFile(io.RawIOBase):
+    def __init__(self, link):
+        self.link, self.sock = link, None
+
+    def readable(self):
+        return self.link.mode == "rb"
+
+    def writable(self):
+        return self.link.mode == "wb"
+
+    def _socket(self):
+        """The connection, or None when the program has ended without making it."""
+        link = self.link
+        while self.sock is None and not link.closed:
+            ended = link.proc is not None and link.proc.poll() is not None       # (asked first: it can connect and end at once)
+            try:
+                sock = link.wait.accept()[0]
+            except TimeoutError:
+                if ended:
+                    link.close()
+                continue
+            except OSError:                      # closed meanwhile
+                break
+            sock.settimeout(None)
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            self.sock = sock
+            link.wait.close()
+        return self.sock
+
+    def readinto(self, room):
+        sock = self._socket()
+        try:
+            return sock.recv_into(room) if sock else 0
+        except OSError:                          # the program was stopped: the end, as with a pipe
+            return 0
+
+    def write(self, data):
+        sock = self._socket()
+        if sock is None:
+            raise BrokenPipeError("the program has ended")
+        return sock.send(data)
+
+    def close(self):
+        if not self.closed:
+            self.link.close()
+            sock = self.sock
+            if sock is not None:
+                try:
+                    sock.shutdown(socket.SHUT_WR if self.link.mode == "wb" else socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                sock.close()
+        super().close()
+
+
+def links_for(links):
+    """The options of subprocess for a program that uses these links."""
+    return {}
+
+
+def started(proc, links):
+    """The program that uses these links has been started (None: it could not be)."""
+    for link in links:
+        link.proc = proc
+        if proc is None:
+            link.closed = True
+
+
+def stop_ffmpeg(proc):
+    """Ask ffmpeg to finish, with the key q: it writes the end of the file and quits."""
+    try:
+        proc.stdin.write(b"q")
+        proc.stdin.flush()
+    except (OSError, ValueError):                # it has ended already
+        pass
+
+
+# ------------------------------------------------------------------ the commands
+RAW_FORMATS = ("yuyv422", "nv12", "yuv420p", "uyvy422", "bgr24", "rgb24", "bgr0", "bgra")     # in the order in which they are chosen
+CAM_FORMAT = {}                                  # camera -> the ffmpeg input_format that it is read with
+_RATES = {}                                      # (camera, size, fps) -> that rate as DirectShow has it (29.97 for 30)
+
+
+def native(cmd, keys=False):
+    """An ffmpeg command as this system needs it. ffrec writes cameras, microphones and screens as on Linux: v4l2, pulse and x11grab.
+    `keys`: ffmpeg gets STDIN."""
+    out, seg = [], []
+    clocked, i = "-copyts" in cmd, 0
+    while i < len(cmd):
+        if cmd[i] == "-nostdin" and keys:
+            i += 1
+        elif cmd[i] == "-i" and i + 1 < len(cmd):
+            out += _input(seg, str(cmd[i + 1]), clocked)
+            seg, i = [], i + 2
+        else:
+            seg.append(cmd[i])
+            i += 1
+    return out + seg
+
+
+def _input(seg, src, clocked):
+    """One input: its options, then -i and its source."""
+    seg = list(seg)
+
+    def take(name):
+        """The value of an option, which is taken out."""
+        if name not in seg:
+            return None
+        k = seg.index(name)
+        value = seg[k + 1]
+        del seg[k:k + 2]
+        return value
+    kind = seg[seg.index("-f") + 1] if "-f" in seg else ""
+    if kind not in ("v4l2", "pulse", "x11grab"):
+        return seg + ["-i", src]
+    take("-f")
+    if kind == "x11grab":
+        w, h = (int(x) for x in take("-video_size").split("x"))
+        x, y = (int(n) for n in re.search(r"\+(-?\d+),(-?\d+)$", src).groups())
+        return seg + _screen_input((x, y, w, h), take("-framerate"), take("-draw_mouse") or "1")
+    take("-ts")
+    if clocked and "-itsoffset" in seg:          # ffrec counts from the time of day; DirectShow has a clock of its own
+        k = seg.index("-itsoffset") + 1
+        if not str(seg[k]).startswith("@"):      # (not known yet: only for the log)
+            seg[k] = f"{float(seg[k]) + clock_shift(new=True):.6f}"
+    if kind == "pulse":
+        return seg + ["-f", "dshow", "-rtbufsize", "20M", "-audio_buffer_size", "50", "-i", "audio=" + _microphone(src)]
+    fmt, size, rate = take("-input_format"), take("-video_size"), take("-framerate")
+    how = ["-f", "dshow", "-rtbufsize", "300M"]
+    if src.startswith("@device_sw_"):            # a camera made by a program (OBS) can have times that mean nothing
+        how += ["-use_video_device_timestamps", "0"]
+    if fmt:
+        how += ["-pixel_format", fmt] if fmt in RAW_FORMATS else ["-vcodec", fmt]
+    if size:
+        how += ["-video_size", size]
+    if rate:
+        how += ["-framerate", _RATES.get((src, size, str(rate)), str(rate))]
+    return seg + how + ["-i", "video=" + src]
+
+
+_SHIFT = [None]
+
+
+def clock_shift(new=False):
+    """Seconds from the clock of DirectShow (the milliseconds since Windows was started) to the time of day."""
+    if _SHIFT[0] is None or new:
+        ticks = ctypes.windll.winmm.timeGetTime
+        ticks.restype = ctypes.c_uint32
+        first, end = ticks(), time.perf_counter() + 0.05
+        while (now := ticks()) == first and time.perf_counter() < end:           # (it can move in steps of 15 ms: at a step it is right)
+            pass
+        _SHIFT[0] = time.time() - now / 1000
+    return _SHIFT[0]
+
+
+def source_start(kind, seconds):
+    """The time of day of what ffmpeg calls the start of an input of this kind."""
+    return seconds + clock_shift() if kind == "dshow" else seconds
+
+
+# ------------------------------------------------------------------ cameras and microphones
+HIDDEN_CAMS = set()                              # (cameras that ffrec writes to: only on Linux)
+HW_PAN_CTRL_ALL = {"pan_x": "pan_absolute", "pan_y": "tilt_absolute"}
+HW_FLIP_CTRL_ALL = {"flip_h": "horizontal_flip", "flip_v": "vertical_flip"}
+
+
+def _dshow(*args):
+    """What ffmpeg says about DirectShow devices."""
+    try:
+        return subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", *args], stdin=subprocess.DEVNULL, capture_output=True, **TEXT, timeout=15).stderr
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def read_devices(text):
+    """({name shown: name for ffmpeg} of the cameras, the same of the microphones), from ffmpeg's list. ffmpeg gets the long names: they
+    stay the same, and two devices never share one."""
+    found, last = {"video": {}, "audio": {}}, None
+    for line in text.splitlines():
+        m = re.search(r'\] +"(.*)" \((video|audio|none|audio, video|video, audio)\)\s*$', line)
+        if m:
+            last = (m.group(1), m.group(2))
+            continue
+        m = re.search(r'\] +Alternative name "(.*)"\s*$', line)
+        if m and last:
+            name, kinds = last
+            for kind in found:
+                if kind in kinds:
+                    label, n = name, 2
+                    while label in found[kind]:
+                        label, n = f"{name} ({n})", n + 1
+                    found[kind][label] = m.group(1)
+            last = None
+    return found["video"], found["audio"]
+
+
+_SEEN = [0.0, None]
+
+
+def _devices():
+    """The cameras and the microphones. Windows needs half a second for the answer, and several lists ask at the same time: it is good
+    for two seconds."""
+    if _SEEN[1] is None or time.monotonic() - _SEEN[0] > 2:
+        _SEEN[1] = read_devices(_dshow("-list_devices", "true", "-f", "dshow", "-i", "dummy"))
+        _SEEN[0] = time.monotonic()
+    return _SEEN[1]
+
+
+def _list_v4l2_cameras():
+    """[(label, name for ffmpeg)] of every camera. (It has the name that it has on Linux.)"""
+    return list(_devices()[0].items())
+
+
+_MICS = {}                                       # name for ffmpeg -> label
+
+
+def list_microphones():
+    """[(label, name for ffmpeg)]: the default of the system first, then every input device."""
+    mics = _devices()[1]
+    _MICS.clear()
+    _MICS.update((path, label) for label, path in mics.items())
+    return [(DEFAULT_MIC, "default"), *mics.items()]
+
+
+def _microphone(name):
+    """The name for ffmpeg of a microphone; "default": the one that is chosen in Windows now."""
+    if name not in ("", "default"):
+        return name
+    if not _MICS:
+        list_microphones()
+    wanted = _default_microphone().lower()
+    return next((path for path in _MICS if wanted and wanted in path.lower()), next(iter(_MICS), "default"))
+
+
+def source_info(name):
+    """{'name', 'mute', 'volume'} of a microphone; the last two are not known here."""
+    path = _microphone(name)
+    return {"name": _MICS.get(path, path), "mute": None, "volume": None}
+
+
+def read_modes(text):
+    """{format: {size: {rounded fps: the rate as it is written}}} from ffmpeg's list of what a camera can do."""
+    out = {}
+    for m in re.finditer(r"(vcodec|pixel_format)=(\S+)\s+min s=(\d+x\d+) fps=([\d.]+) max s=(\d+x\d+) fps=([\d.]+)", text):
+        _what, fmt, small, low, big, high = m.groups()
+        for size in {small, big}:
+            rates = out.setdefault(fmt, {}).setdefault(size, {})
+            for rate in (high, *(str(r) for r in (60, 50, 30, 25, 24, 20, 15, 10, 5) if float(low) <= r <= float(high))):
+                rates.setdefault(round(float(rate)), rate)
+    return out
+
+
+def detect_modes(device):
+    """{'3840x2160': [30, 15], ...} of MJPEG when the camera has it, else of the first other format that ffmpeg can read, or {}."""
+    found = read_modes(_dshow("-list_options", "true", "-f", "dshow", "-i", "video=" + device))
+    pick = next((f for f in ("mjpeg", *RAW_FORMATS, "h264") if f in found), None)
+    if pick is None:
+        return {}
+    CAM_FORMAT[device] = pick
+    for size, rates in found[pick].items():
+        for fps, rate in rates.items():
+            _RATES[(device, size, str(fps))] = rate if float(rate) < fps else str(fps)
+
+    def pixels(size):
+        w, h = size.split("x")
+        return int(w) * int(h)
+    return {s: sorted((r for r in found[pick][s] if r), reverse=True) for s in sorted(found[pick], key=pixels, reverse=True)}
+
+
+def detect_caps(dev, screen=False):
+    """What a camera can do by itself. Its controls are not used here yet."""
+    return {"hw_zoom": None, "hw_pan": {"pan_x": None, "pan_y": None},
+            "hw_flip": {"flip_h": False, "flip_v": False}, "hw_af": None, "hw_focus": None}
+
+
+def list_ctrls(device):
+    return {}
+
+
+def set_camera_control(device, name, value):
+    return subprocess.CompletedProcess([], 1, "", "camera controls are not available on Windows yet")
+
+
+def read_camera_control(device, name):
+    return None
+
+
+def grab_zoom_frame(device, res, fps, out_png, zoom_value, seconds=5):
+    return 1, "camera controls are not available on Windows yet"
+
+
+def list_loopbacks():
+    return []
+
+
+def default_monitor():
+    return ""                                    # the system sound is not recorded here yet
+
+
+# ------------------------------------------------------------------ screens
+class _Rect(ctypes.Structure):
+    _fields_ = [(n, ctypes.c_int32) for n in ("left", "top", "right", "bottom")]
+
+
+class _OutputDesc(ctypes.Structure):             # DXGI_OUTPUT_DESC
+    _fields_ = [("name", ctypes.c_uint16 * 32), ("rect", _Rect), ("attached", ctypes.c_int32), ("rotation", ctypes.c_uint32),
+                ("monitor", ctypes.c_void_p)]
+
+
+class _MonitorInfo(ctypes.Structure):            # MONITORINFOEXW
+    _fields_ = [("size", ctypes.c_uint32), ("rect", _Rect), ("work", _Rect), ("flags", ctypes.c_uint32), ("name", ctypes.c_uint16 * 32)]
+
+
+def _text(units):
+    return bytes(units).decode("utf-16-le", "replace").split("\0")[0]
+
+
+def _place(r):
+    """(x, y, w, h) of a rectangle."""
+    return r.left, r.top, r.right - r.left, r.bottom - r.top
+
+
+@contextmanager
+def _real_pixels():
+    """Inside it Windows gives the real pixels of a scaled screen, whatever the program said about itself."""
+    fn = getattr(ctypes.windll.user32, "SetThreadDpiAwarenessContext", None)
+    if fn is None:
+        yield
+        return
+    fn.restype, fn.argtypes = ctypes.c_void_p, [ctypes.c_void_p]
+    old = fn(-4)                                 # PER_MONITOR_AWARE_V2
+    try:
+        yield
+    finally:
+        if old:
+            fn(old)
+
+
+def _method(obj, number, *types):
+    """Method `number` of a COM object."""
+    table = ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+    call = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *types)(table[number])
+    return lambda *args: call(obj, *args)
+
+
+def _release(obj):
+    if obj:
+        _method(obj, 2)()
+
+
+def _guid(text):
+    out = (ctypes.c_byte * 16)()
+    ctypes.windll.ole32.CLSIDFromString(ctypes.c_wchar_p(text), ctypes.byref(out))
+    return out
+
+
+def monitors():
+    """[(name, (x, y, w, h), is it the main one?)] in real pixels."""
+    out = []
+    user = ctypes.windll.user32
+    user.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+
+    def one(monitor, _dc, _rect, _data):
+        info = _MonitorInfo(size=ctypes.sizeof(_MonitorInfo))
+        if user.GetMonitorInfoW(monitor, ctypes.byref(info)):
+            out.append((_text(info.name).replace("\\\\.\\", ""), _place(info.rect), bool(info.flags & 1)))
+        return 1
+    callback = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(one)
+    user.EnumDisplayMonitors.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    with _real_pixels():
+        user.EnumDisplayMonitors(None, None, ctypes.cast(callback, ctypes.c_void_p), None)
+    return out
+
+
+def _outputs():
+    """[(number, (x, y, w, h))] of the screens that ddagrab reaches: those of the first graphics card, that are not turned."""
+    out, factory, card = [], ctypes.c_void_p(), ctypes.c_void_p()
+    p = ctypes.POINTER(ctypes.c_void_p)
+    try:
+        with _real_pixels():
+            if ctypes.windll.dxgi.CreateDXGIFactory1(ctypes.byref(_guid("{770AAE78-F26F-4DBA-A829-253C83D1B387}")), ctypes.byref(factory)) < 0:
+                return []
+            if _method(factory, 7, ctypes.c_uint, p)(0, ctypes.byref(card)) >= 0:                # EnumAdapters
+                for n in range(16):
+                    screen, desc = ctypes.c_void_p(), _OutputDesc()
+                    if _method(card, 7, ctypes.c_uint, p)(n, ctypes.byref(screen)) < 0:          # EnumOutputs
+                        break
+                    if _method(screen, 7, ctypes.c_void_p)(ctypes.addressof(desc)) >= 0 and desc.attached and desc.rotation in (0, 1):
+                        out.append((n, _place(desc.rect)))
+                    _release(screen)
+    except (OSError, AttributeError):
+        pass
+    finally:
+        _release(card)
+        _release(factory)
+    return out
+
+
+@functools.lru_cache(None)
+def _ddagrab_works(number, place):
+    """Does ddagrab give pictures of this screen? (On some computers with two graphics cards it does not.) Asked once for each screen and
+    size of it."""
+    said = _dshow("-f", "lavfi", "-i", f"ddagrab=output_idx={number}:framerate=30,hwdownload,format=bgra", "-frames:v", "3", "-f", "null", "-")
+    return bool(re.search(r"frame=\s*3\b", said))
+
+
+def _screen_input(place, rate, mouse):
+    """The input for a part (x, y, w, h) of the desktop. ddagrab is much lighter, but reaches only one screen at a time.
+    (Both use real pixels: ffmpeg.exe tells Windows that it knows scaled screens.)"""
+    x, y, w, h = place
+    for number, (sx, sy, sw, sh) in _outputs():
+        if sx <= x and sy <= y and x + w <= sx + sw and y + h <= sy + sh and _ddagrab_works(number, (sx, sy, sw, sh)):
+            # its times begin at 0: they become the time of day of each picture, like those of the others
+            clock = "setpts='st(0,if(eq(N,0),RTCTIME/(1000000*TB)-PTS,ld(0)));PTS+ld(0)'"
+            return ["-f", "lavfi", "-i", f"ddagrab=output_idx={number}:framerate={rate}:offset_x={x - sx}:offset_y={y - sy}:"
+                    f"video_size={w}x{h}:draw_mouse={mouse},hwdownload,format=bgra,{clock}"]
+    return ["-use_wallclock_as_timestamps", "1", "-f", "gdigrab", "-framerate", str(rate), "-draw_mouse", mouse, "-offset_x", str(x),
+            "-offset_y", str(y), "-video_size", f"{w}x{h}", "-i", "desktop"]
+
+
+def session_type():
+    return "windows"
+
+
+def list_screens(session, fallback_size):
+    """[(label, 'screen:x11:WxH+X+Y')] of all the screens together, and of each one. (x11: a screen that ffmpeg reads itself, see native.)"""
+    found = monitors()
+    if not found:
+        w, h = fallback_size
+        return [("Screen", f"screen:x11:{w}x{h}+0+0")]
+    out = []
+    if len(found) > 1:
+        x, y = min(p[0] for _n, p, _m in found), min(p[1] for _n, p, _m in found)
+        w, h = max(p[0] + p[2] for _n, p, _m in found) - x, max(p[1] + p[3] for _n, p, _m in found) - y
+        out.append(("Screen: all displays", f"screen:x11:{w}x{h}+{x}+{y}"))
+    for name, (x, y, w, h), _main in found:
+        n = re.sub(r"\D", "", name)
+        out.append((f"Screen: display {n or name}" if len(found) > 1 else "Screen", f"screen:x11:{w}x{h}+{x}+{y}"))
+    return out
+
+
+def desktop_modes():
+    return {}
+
+
+def real_size(connector, w, h, scale, desktop):
+    """The real pixels of a screen that Qt calls w x h with this scale."""
+    return round(w * scale), round(h * scale)
+
+
+# only for Linux: a shared Wayland screen, the menu and the tray icon
+current_modes = kernel_modes = feeder_cmd = feeder_started = probe_stream = ScreenPortal = TRAY_CODE = write_tray_icon = None
+
+
+def host_env():
+    return None
+
+
+# ------------------------------------------------------------------ sound: the default microphone, and playing
+def _default_microphone():
+    """The {...} of the microphone that is chosen in Windows, which is also in its name for ffmpeg, or ""."""
+    ole, found = ctypes.windll.ole32, ""
+    ole.CoInitializeEx(None, 0)                  # (it says no when the thread has done it in another way: that is fine too)
+    maker, device, name = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
+    try:
+        if ole.CoCreateInstance(ctypes.byref(_guid("{BCDE0395-E52F-467C-8E3D-C4579291692E}")), None, 23,
+                                ctypes.byref(_guid("{A95664D2-9614-4F35-A746-DE8DB63617E6}")), ctypes.byref(maker)) < 0:
+            return ""
+        p = ctypes.POINTER(ctypes.c_void_p)
+        if _method(maker, 4, ctypes.c_int, ctypes.c_int, p)(1, 0, ctypes.byref(device)) >= 0 \
+                and _method(device, 5, p)(ctypes.byref(name)) >= 0:              # GetDefaultAudioEndpoint, GetId
+            m = re.search(r"\{[0-9a-fA-F-]{36}\}$", ctypes.wstring_at(name.value))
+            found = m.group(0) if m else ""
+            ole.CoTaskMemFree(name)
+    except OSError:
+        pass
+    finally:
+        _release(device)
+        _release(maker)
+    return found
+
+
+class _OutCaps(ctypes.Structure):                # WAVEOUTCAPSW
+    _pack_ = 1
+    _fields_ = [("maker", ctypes.c_uint16), ("product", ctypes.c_uint16), ("version", ctypes.c_uint32), ("name", ctypes.c_uint16 * 32),
+                ("formats", ctypes.c_uint32), ("channels", ctypes.c_uint16), ("reserved", ctypes.c_uint16), ("support", ctypes.c_uint32)]
+
+
+class _WaveHeader(ctypes.Structure):             # WAVEHDR
+    _fields_ = [("data", ctypes.c_char_p), ("length", ctypes.c_uint32), ("recorded", ctypes.c_uint32), ("user", ctypes.c_void_p),
+                ("flags", ctypes.c_uint32), ("loops", ctypes.c_uint32), ("next", ctypes.c_void_p), ("reserved", ctypes.c_void_p)]
+
+
+def _speakers():
+    """{name: number}"""
+    mm, out = ctypes.windll.winmm, {}
+    for n in range(mm.waveOutGetNumDevs()):
+        caps = _OutCaps()
+        if mm.waveOutGetDevCapsW(ctypes.c_size_t(n), ctypes.byref(caps), ctypes.sizeof(caps)) == 0:
+            name, k = _text(caps.name), 2
+            while name in out:
+                name, k = f"{_text(caps.name)} ({k})", k + 1
+            out[name] = n
+    return out
+
+
+def list_speakers():
+    """[(label, name)] of the devices that can play sound, without the one chosen in the system ("default")."""
+    return [(name, name) for name in _speakers()]
+
+
+class _Player:
+    """Plays what is written to its stdin (stereo, 16 bits). It behaves like the program that does this on Linux."""
+    WAITING = 0.1                                # seconds of sound that may wait in Windows
+
+    def __init__(self, number, rate):
+        self.mm, self.handle, self.stdin = ctypes.windll.winmm, ctypes.c_void_p(), self
+        for name in ("waveOutPrepareHeader", "waveOutUnprepareHeader", "waveOutWrite"):
+            getattr(self.mm, name).argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint]
+        for name in ("waveOutReset", "waveOutClose"):
+            getattr(self.mm, name).argtypes = [ctypes.c_void_p]
+        self.most, self.parts, self.lock, self.ended = int(self.WAITING * rate) * 4, [], threading.RLock(), False
+        form = struct.pack("<HHIIHHH", 1, 2, rate, rate * 4, 4, 16, 0)           # WAVEFORMATEX
+        if self.mm.waveOutOpen(ctypes.byref(self.handle), ctypes.c_uint(number), form, None, None, 0):
+            raise OSError("the sound device cannot be opened")
+
+    def _tidy(self):
+        """Forget what has been played. Returns the bytes that still wait."""
+        while self.parts and self.parts[0].flags & 1:                            # WHDR_DONE
+            self.mm.waveOutUnprepareHeader(self.handle, ctypes.byref(self.parts[0]), ctypes.sizeof(_WaveHeader))
+            self.parts.pop(0)
+        return sum(h.length for h in self.parts)
+
+    def write(self, data):
+        while True:
+            with self.lock:
+                if self.ended:
+                    raise BrokenPipeError("the player was stopped")
+                if not data:
+                    return 0
+                if self._tidy() < self.most:
+                    head = _WaveHeader(data=bytes(data), length=len(data))
+                    size = ctypes.sizeof(head)
+                    if self.mm.waveOutPrepareHeader(self.handle, ctypes.byref(head), size) or self.mm.waveOutWrite(self.handle, ctypes.byref(head), size):
+                        raise OSError("the sound device is gone")
+                    self.parts.append(head)
+                    return len(data)
+            time.sleep(0.005)
+
+    def flush(self):
+        pass
+
+    def close(self):
+        pass
+
+    def poll(self):
+        return 0 if self.ended else None
+
+    def wait(self, timeout=None):
+        return 0
+
+    def kill(self):
+        with self.lock:
+            if not self.ended:
+                self.ended = True
+                self.mm.waveOutReset(self.handle)
+                self._tidy()
+                self.mm.waveOutClose(self.handle)
+    terminate = kill
+
+
+def audio_stream(device, rate):
+    """Something that plays what is written to its stdin (stereo, 16 bits) on a device of list_speakers or on "default". None: it cannot."""
+    try:
+        return _Player(0xFFFFFFFF if device in ("", "default") else _speakers()[device], rate)
+    except (OSError, KeyError):
+        return None
+
+
+class _Wav:
+    """A wav file that is being played, with what ffrec asks of a program that does it."""
+
+    def __init__(self, path):
+        import winsound
+        self.sound = winsound
+        with wave.open(path) as f:
+            self.end = time.monotonic() + f.getnframes() / f.getframerate() + 0.3
+        winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+
+    def poll(self):
+        return None if time.monotonic() < self.end else 0
+
+    def terminate(self):
+        self.end = 0
+        self.sound.PlaySound(None, 0)
+    kill = terminate
+
+    def wait(self, timeout=None):
+        return 0
+
+
+def audio_play(path):
+    """Start playing a wav; returns what can be asked and stopped like a process, or None."""
+    try:
+        return _Wav(path)
+    except (OSError, RuntimeError, EOFError, wave.Error):
+        return None
+
+
+# ------------------------------------------------------------------ small things that ffrec asks of the system
+def gpu_present(api):
+    return True                                  # each way to encode is tried: see tested_codecs in ffrec.py
+
+
+def find_font():
+    """A bold font file for the text effects, or ""."""
+    fonts = os.path.join(os.environ.get("WINDIR") or "C:\\Windows", "Fonts")
+    return next((p for p in (os.path.join(fonts, n) for n in ("segoeuib.ttf", "arialbd.ttf", "tahomabd.ttf")) if os.path.exists(p)), "")
+
+
+def default_videos_dir():
+    path = ctypes.c_wchar_p()
+    try:
+        if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(_guid("{18989B1D-99B5-455B-841C-AB7C74E4DDFC}")), 0, None, ctypes.byref(path)) == 0:
+            return path.value                    # (its few bytes are not given back: it is asked once or twice)
+    except (OSError, AttributeError):
+        pass
+    return os.path.join(os.path.expanduser("~"), "Videos")
+
+
+def user_temp_dir(name):
+    """A folder for small temporary files; the temporary folder is that of the user already. It may not exist yet."""
+    return os.path.join(tempfile.gettempdir(), f"ffrec-{name}")
+
+
+def open_path(target):
+    """Open a file, a folder or a web address with the program that Windows uses for it."""
+    os.startfile(target)
+
+
+def show_in_folder(path):
+    """Open the folder of a file, with the file selected."""
+    subprocess.Popen(f'explorer /select,"{os.path.normpath(path)}"')
+
+
+def notify(text):
+    """(The window shows a message of its own, and is never hidden here.)"""

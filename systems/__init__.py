@@ -7,5 +7,7 @@ DEFAULT_MIC = "Default microphone"               # what the lists of microphones
 
 if sys.platform.startswith("linux"):
     from .linux import *  # noqa: F401,F403      (its __all__)
+elif sys.platform == "win32":
+    from .windows import *  # noqa: F401,F403
 else:
-    raise SystemExit("ffrec does not run on this system yet: it needs Linux.")
+    raise SystemExit("ffrec does not run on this system yet: it needs Linux or Windows.")

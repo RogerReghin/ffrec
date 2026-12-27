@@ -297,11 +297,12 @@ class VideoPage(SourceList, EnginePage):
 
     def sound_choices(self):
         """What a camera's Sound box offers: the mixes, and the microphones ticked in the Audio tab."""
-        out = ["None", "Mix of all sources", self.core.AUD_MICS, self.core.AUD_MICS_SYS]
+        system = "system sound" not in self.core.LACKS
+        out = ["None", "Mix of all sources", self.core.AUD_MICS] + ([self.core.AUD_MICS_SYS] if system else [])
         if self.cfg.get("audio"):
             out.append("Microphone 1")
         out += [f"Microphone {i + 2}" for i, r in enumerate(self.extras("mic")) if r["on"]]
-        return out + ["System sound"]
+        return out + (["System sound"] if system else [])
 
     def sound_label(self, choice):
         m = re.fullmatch(r"Microphone (\d)", choice)
@@ -341,7 +342,7 @@ class VideoPage(SourceList, EnginePage):
         self.resolve_duplicates()
         self.fill_sound()
         ids = self.camera_ids()
-        want_sys = any(self.cfg.get(f"aud{i + 1}") in ("System sound", core.AUD_MICS_SYS) for i in ids) if ids else bool(self.cfg.get("audio_sys"))
+        want_sys = "system sound" not in core.LACKS and any(self.cfg.get(f"aud{i + 1}") in ("System sound", core.AUD_MICS_SYS) for i in ids) if ids else bool(self.cfg.get("audio_sys")) and "system sound" not in core.LACKS
         if bool(self.cfg.get("monitor")) != want_sys:
             eng = self.engine()
             if eng is not None and eng.page("audio") is not None and "monitor" in eng.page("audio").bound:
@@ -747,7 +748,7 @@ class VideoPage(SourceList, EnginePage):
             or core.sw_encoder(v["codec"])
         note = f"Encoding with {enc} ({'GPU' if eng != 'sw' else 'CPU'})."
         if raw_hw and eng == "sw":
-            note += f" The {cfg.get('hwapi')} hardware cannot encode {v['codec']} here: the CPU does it."
+            note += (" The graphics card" if cfg.get("hwapi") == core.HW_AUTO else f" The {cfg.get('hwapi')} hardware") + f" cannot encode {v['codec']} here: the CPU does it."
         self.say("lbl_enc_note", note)
         modes = core.CAPTURE_MODES
         self.say("lbl_capture", {

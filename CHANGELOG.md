@@ -4,9 +4,17 @@ Every version is one commit; `git diff vA..vB` (by commit) shows the exact chang
 Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 
 ## v1.66.0
-- Preparation for Windows, nothing new to see: how ffrec is connected with the programs it starts, how their text is read, the list of
+- First version for Windows 10 and 11 (`systems/windows.py`), for trying out: cameras and microphones, the screen or a part of it, preview,
+  effects, layouts, presets, network cameras and video files. Not there yet: the system sound, the controls of the camera itself (zoom,
+  focus, image), the tray icon and the virtual webcam; their fields are not shown.
+- Hardware encoding on Windows, H.264: AMD, Intel, NVIDIA and Media Foundation. Each one is tried when ffrec starts, and only those that
+  work are offered. "Automatic" takes the first of them, or the processor when there is none.
+- GitHub makes `ffrec.vX.Y.Z.windows.zip`, with its own Python, Qt and ffmpeg.
+- Folder names with `'`, `:` and other special characters work in the text and picture effects, and when one encode feeds the file and the
+  live outputs. On Linux this was wrong too.
+- For this, how ffrec is connected with the programs it starts, how their text is read, the list of
   hardware encoders, and the names and folders of the system are in `systems/` now. The ffmpeg commands are the same.
-- `packaging/windows/check_pc.cmd` tells what ffrec can use on a Windows PC: cameras, microphones, screens and encoders.
+- `packaging/windows/check_pc.cmd` tells what ffrec can use on a Windows PC: cameras, microphones, screens, graphics cards and encoders.
 
 ## v1.65.9
 - New on the Preview tab: a button "Pause Camera N" for each network camera and video file that is used as a camera. It works during the preview

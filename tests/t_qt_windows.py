@@ -1,0 +1,344 @@
+"""systems/windows.py: how it reads ffmpeg's lists and writes its commands, the connections with ffmpeg, and the whole window with real
+recordings, stopped with the key q. Cameras, microphones and the screen are made up, with the clock that DirectShow has. It runs on Linux
+and on Windows; there it also asks the real system what it can."""
+import ctypes  # noqa: F401            (before sys.platform is changed)
+import json
+import os
+import re
+import socket  # noqa: F401
+import subprocess
+import sys
+import tempfile
+import time
+import wave
+from pathlib import Path
+
+REAL = os.name == "nt"
+for stream in (sys.stdout, sys.stderr):
+    stream.reconfigure(encoding="utf-8", errors="replace")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+PART = sys.argv[1] if len(sys.argv) > 1 else ""                     # "": what is quick; "record", "files": real recordings; "real": what Windows itself says
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT), str(ROOT / "qt")]
+tmp = Path(tempfile.mkdtemp(prefix="ffrec windows, it's "))         # (a folder name that needs care)
+fails = []
+
+
+def check(name, cond, extra=""):
+    print(("ok   " if cond else "FAIL ") + name + (f"  [{extra}]" if (extra and not cond) else ""), flush=True)
+    if not cond:
+        fails.append(name)
+
+
+was, sys.platform = sys.platform, "win32"
+import systems  # noqa: E402
+sys.platform = was
+from systems import linux, windows  # noqa: E402
+import ffrec_qt as q  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+# ------------------------------------------------------------------ 1. what ffmpeg says about the devices
+LIST = r'''[in#0 @ 00000235e7c2e780] "Desk Camera" (video)
+[in#0 @ 00000235e7c2e780]   Alternative name "@device_pnp_\\?\usb#vid_0001&pid_0001&mi_00#1&2&0&0000#{65e8773d-8f56-11d0-a3b9-00a0c9223196}\global"
+[in#0 @ 00000235e7c2e780] "Desk Camera" (video)
+[in#0 @ 00000235e7c2e780]   Alternative name "@device_pnp_\\?\usb#vid_0001&pid_0002&mi_00#1&2&0&0000#{65e8773d-8f56-11d0-a3b9-00a0c9223196}\global"
+[in#0 @ 00000235e7c2e780] "Made by a program" (video)
+[in#0 @ 00000235e7c2e780]   Alternative name "@device_sw_{860BB310-5D01-11D0-BD3B-00A0C911CE86}\{00000000-0000-0000-0000-000000000001}"
+[in#0 @ 00000235e7c2e780] "Câmera (card)" (audio, video)
+[in#0 @ 00000235e7c2e780]   Alternative name "@device_sw_{both}"
+[in#0 @ 00000235e7c2e780] "Microfone (Áudio)" (audio)
+[in#0 @ 00000235e7c2e780]   Alternative name "@device_cm_{33D9A762-90C8-11D0-BD43-00A0C911CE86}\wave_{AAAAAAAA-0000-0000-0000-000000000001}"
+[in#0 @ 00000235e7c2e780] "Desk Mic" (audio)
+[in#0 @ 00000235e7c2e780]   Alternative name "@device_cm_{33D9A762-90C8-11D0-BD43-00A0C911CE86}\wave_{AAAAAAAA-0000-0000-0000-000000000002}"
+Error opening input file dummy.
+'''
+MODES = '''[in#0 @ 0000022ca7d0cc80] DirectShow video device options (from video devices)
+[in#0 @ 0000022ca7d0cc80]  Pin "Capture" (alternative pin name "0")
+[in#0 @ 0000022ca7d0cc80]   pixel_format=yuyv422  min s=640x480 fps=30 max s=640x480 fps=30
+[in#0 @ 0000022ca7d0cc80]   vcodec=mjpeg  min s=640x480 fps=5 max s=640x480 fps=30
+[in#0 @ 0000022ca7d0cc80]   vcodec=mjpeg  min s=640x480 fps=5 max s=640x480 fps=30 (pc, bt470bg/bt709/unknown, center)
+[in#0 @ 0000022ca7d0cc80]   vcodec=mjpeg  min s=1280x720 fps=29.97 max s=1280x720 fps=60.0002
+'''
+cams, mics = windows.read_devices(LIST)
+check("1a cameras by name, two with the same one", list(cams) == ["Desk Camera", "Desk Camera (2)", "Made by a program", "Câmera (card)"]
+      and cams["Desk Camera (2)"].endswith("pid_0002&mi_00#1&2&0&0000#{65e8773d-8f56-11d0-a3b9-00a0c9223196}\\global"), str(cams))
+check("1b microphones, and a device that is both", list(mics) == ["Câmera (card)", "Microfone (Áudio)", "Desk Mic"], str(mics))
+check("1c a computer without devices", windows.read_devices("[in#0 @ 1] Could not enumerate video devices (or none found).\n") == ({}, {}))
+SAID = {"-list_devices": LIST, "-list_options": MODES}
+windows._dshow = lambda *args: SAID.get(args[0], "")
+CAM, MIC = cams["Desk Camera"], mics["Desk Mic"]
+got = windows.detect_modes(CAM)
+check("1d the sizes and rates of MJPEG", got == {"1280x720": [60, 50, 30], "640x480": [30, 25, 24, 20, 15, 10, 5]}, str(got))
+SAID["-list_options"] = MODES.replace("mjpeg", "h999").replace("fps=30", "fps=29.97")
+got = windows.detect_modes(cams["Desk Camera (2)"])
+check("1e a camera without MJPEG, at 29.97", got == {"640x480": [30]} and windows.CAM_FORMAT[cams["Desk Camera (2)"]] == "yuyv422", str(got))
+SAID["-list_options"] = ""
+check("1f a camera that says nothing", windows.detect_modes("@none") == {})
+SAID["-list_options"] = MODES
+
+# ------------------------------------------------------------------ 2. the commands
+windows._default_microphone = lambda: "{aaaaaaaa-0000-0000-0000-000000000002}"
+windows._outputs = lambda: [(0, (0, 0, 1920, 1080)), (1, (-1280, 0, 1280, 720))]
+windows._ddagrab_works = lambda n, place: n == 0
+SHIFT = 1_700_000_000.0                          # what the clock of DirectShow is behind the time of day
+windows.clock_shift = lambda new=False: SHIFT
+cam = ["-thread_queue_size", "1024", "-f", "v4l2", "-ts", "mono2abs", "-input_format", "mjpeg", "-video_size", "1280x720", "-framerate", "30"]
+got = windows.native(["ffmpeg", "-nostdin", *cam, "-i", CAM, "-f", "pulse", "-i", "default", "-c", "copy", "o.mkv"], keys=True)
+check("2a camera and microphone", got == ["ffmpeg", "-thread_queue_size", "1024", "-f", "dshow", "-rtbufsize", "300M", "-vcodec", "mjpeg", "-video_size", "1280x720",
+      "-framerate", "30", "-i", "video=" + CAM, "-f", "dshow", "-rtbufsize", "20M", "-audio_buffer_size", "50", "-i", "audio=" + MIC, "-c", "copy", "o.mkv"], str(got))
+got = windows.native(["ffmpeg", *cam[:2], "-f", "v4l2", "-input_format", "yuyv422", "-video_size", "640x480", "-framerate", "30", "-i", cams["Desk Camera (2)"], "o"])
+check("2b the own format and exact rate of a camera", got[got.index("-pixel_format") + 1] == "yuyv422" and got[got.index("-framerate") + 1] == "29.97", str(got))
+got = windows.native(["ffmpeg", "-nostdin", "-copyts", "-itsoffset", "-1700000100.5", *cam, "-i", cams["Made by a program"], "o"])
+check("2c its clock becomes the time of day", float(got[got.index("-itsoffset") + 1]) == -100.5 and got[1] == "-nostdin", str(got))
+check("2d a camera that is a program: the time of arrival", "-use_video_device_timestamps" in got)
+screen = lambda size, at: windows.native(["ffmpeg", "-thread_queue_size", "16", "-f", "x11grab", "-framerate", "30", "-video_size", size, "-draw_mouse", "1", "-i", f":0+{at}", "o"])
+got = screen("800x600", "100,50")
+check("2e a part of the first screen", "ddagrab=output_idx=0:framerate=30:offset_x=100:offset_y=50:video_size=800x600:draw_mouse=1," in got[got.index("-i") + 1], str(got))
+for name, args in (("a screen where that does not work", ("1280x720", "-1280,0")), ("all the screens", ("3200x1080", "-1280,0"))):
+    got = screen(*args)
+    check(f"2f {name}", got[got.index("-f") + 1] == "gdigrab" and got[got.index("-offset_x") + 1] == "-1280" and got[got.index("-video_size") + 1] == args[0], str(got))
+same = ["ffmpeg", "-f", "lavfi", "-i", "testsrc2", "-i", "a b.mp4", "-map", "0:v", "-f", "null", "-"]
+check("2g other commands stay as they are", windows.native(same) == same)
+check("2h the module has the names of the one for Linux", set(windows.__all__) == set(linux.__all__) and all(hasattr(windows, n) for n in windows.__all__))
+
+# ------------------------------------------------------------------ 3. connections, and stopping
+if PART == "":
+    a, b = windows.Link(to_program=True, large=True), windows.Link()
+    p = subprocess.Popen(["ffmpeg", "-v", "error", "-nostdin", "-f", "s16le", "-ar", "8000", "-ac", "1", "-i", a.address, "-f", "s16le", b.address], stdin=subprocess.DEVNULL,
+                         **windows.PROGRAM, **windows.links_for([a, b]))
+    windows.started(p, [a, b])
+    out, back = a.open(0), b.open()
+    view = memoryview(bytes(range(200)) * 200)
+    while view:
+        view = view[out.write(view):]
+    out.close()
+    got = back.read()
+    check("3a sound goes to a program and comes back", got == bytes(range(200)) * 200 and p.wait(10) == 0, str(len(got)))
+    back.close()
+    a, b = windows.Link(), windows.Link(to_program=True)
+    p = subprocess.Popen([sys.executable, "-c", "pass"], stdin=subprocess.DEVNULL, **windows.PROGRAM)
+    windows.started(p, [a, b])
+    t, end = time.time(), a.open(0).read(10)
+    try:
+        b.open(0).write(b"x")
+        end = "it was written"
+    except BrokenPipeError:
+        pass
+    check("3b a program that ends without connecting is the end", not end and time.time() - t < 10, str(end))
+    a = windows.Link()
+    a.close()
+    check("3c nor does one wait that is not needed", a.open(0).read(1) in (b"", None))
+    p = subprocess.Popen(["ffmpeg", "-v", "error", "-re", "-f", "lavfi", "-i", "testsrc2=size=320x240", "-y", str(tmp / "q.mp4")], stdin=windows.STDIN, **windows.PROGRAM)
+    time.sleep(2)
+    windows.stop_ffmpeg(p)
+    check("3d the key q ends a recording", p.wait(10) == 0)
+    windows.stop_ffmpeg(p)                           # (once more: nothing happens)
+
+# ------------------------------------------------------------------ 4. the window
+app = QApplication([])
+core = q.load_core()
+q.use_presets_file(core, tmp / "presets.json")
+
+
+def fake(cmd):
+    """The command with a made-up picture or sound for each DirectShow device and screen, with the times that a real one has."""
+    out, i = [], 0
+    while i < len(cmd):
+        k = cmd.index("-i", i) if "-i" in cmd[i:] else len(cmd)
+        seg, src = cmd[i:k], cmd[k + 1] if k < len(cmd) else ""
+        kind = seg[seg.index("-f") + 1] if "-f" in seg else ""
+        if k < len(cmd) and (kind == "dshow" or "ddagrab" in src):
+            val = lambda name, other: seg[seg.index(name) + 1] if name in seg else other
+            size, rate = val("-video_size", "640x480"), val("-framerate", "30")
+            keep = [x for n in ("-thread_queue_size", "-itsoffset") if n in seg for x in (n, val(n, ""))]
+            head = seg[:next(j for j, x in enumerate(seg) if x in ("-thread_queue_size", "-itsoffset", "-f"))]
+            behind = 0 if "ddagrab" in src else SHIFT
+            times = f"PTS='N/{{}}/TB+st(0,if(eq(N,0),(RTCTIME/1000000-{behind:.0f})/TB,ld(0)))'"
+            if src.startswith("audio="):
+                new = "aevalsrc=0.3*sin(2*PI*440*t):s=48000,arealtime,a" + "setpts=" + "'st(0,if(eq(N,0),(RTCTIME/1000000-%d)/TB-PTS,ld(0)));PTS+ld(0)'" % behind
+            else:
+                if "ddagrab" in src:
+                    size, rate = re.search(r"video_size=(\w+)", src).group(1), re.search(r"framerate=(\d+)", src).group(1)
+                new = f"testsrc2=size={size}:rate={rate},realtime,setpts='st(0,if(eq(N,0),(RTCTIME/1000000-{behind:.0f})/TB-PTS,ld(0)));PTS+ld(0)'"
+            out += head + keep + ["-f", "lavfi", "-i", new]
+        else:
+            out += cmd[i:k + 2]
+        i = k + 2
+    return out
+
+
+made = []
+native = core.native
+core.native = lambda cmd, keys=False: (made.append(native(cmd, keys)), fake(made[-1]))[1]
+core.source_start = lambda kind, t: t + SHIFT if t < SHIFT / 2 else t
+if not REAL:
+    windows.monitors = lambda: [("DISPLAY1", (0, 0, 1920, 1080), True)]
+    windows.default_videos_dir = lambda: str(tmp)
+core.list_cameras = lambda: windows._list_v4l2_cameras() + core.list_extra_inputs()
+
+
+def pump(seconds, until=lambda: False):
+    end = time.time() + seconds
+    while time.time() < end and not until():
+        app.processEvents()
+        time.sleep(0.01)
+    return until()
+
+
+def window(**preset):
+    base = {"folder": str(tmp / "vídeos"), "hw": False, "stop_delay": 0, "res": "640x480", "fps": "30", "template": "rec", "device": "Desk Camera"}
+    Path(core.PRESETS_FILE).write_text(json.dumps({"current": "P", "presets": {"P": dict(base, **preset)}}), encoding="utf-8")
+    w = q.Window(core, q.DEFAULT_UI_DIR, "P", watch=False)
+    w.engine.messagebox.silent = True
+    w.show()
+    pump(0.3)
+    return w
+
+
+def probe(path):
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,codec_type,start_time,duration,width,height:format=duration", "-of", "json", str(path)],
+                       capture_output=True, text=True)
+    return json.loads(r.stdout or "{}")
+
+
+def record(w, seconds=4, during=lambda: None):
+    """(the streams of the file, the log)"""
+    e = w.engine
+    w.controls.get("btn_start").click()
+    if not pump(10, lambda: e.proc is not None):
+        return [], "it did not start"
+    pump(20, lambda: e._prog[0] not in (None, "N/A") and not str(e._prog[0]).startswith("00:00:00.0"))
+    pump(seconds)
+    during()
+    w.controls.get("btn_stop").click()
+    pump(30, lambda: e.proc is None and not e.fixing)
+    pump(0.3)
+    log = w.pages["log"].get("txt_log").toPlainText()
+    return (probe(e.last_saved).get("streams", []) if e.last_saved else []), log
+
+
+if PART in ("", "record"):
+    w = window()
+    check("4a no problem while the window is made", not [x for pg in w.pages.values() for x in pg.problems], str([pg.problems for pg in w.pages.values()]))
+    shown = [n for pg in w.pages.values() for names in q.ABSENT.values() for n in names if pg.get(n) is not None and not pg.get(n).isHidden()]
+    check("4b what Windows cannot do is not shown", not shown, str(shown))
+    v = w.pages["video"]
+    sounds = [v.get("cfg_aud1").itemText(i) for i in range(v.get("cfg_aud1").count())]
+    check("4c nor is the system sound a choice", sounds and not [s for s in sounds if "system" in s.lower()], str(sounds))
+    check("4d the cameras and the screen are in the list", all(x in w.pages["video"].cam_labels for x in ("Desk Camera", "Desk Camera (2)")) and any(x.startswith("Screen") for x in v.cam_labels), str(v.cam_labels))
+if PART == "record":
+    e = w.engine
+    e._start_preview()
+    pump(12, lambda: e._photo is not None)
+    check("4e the live preview has a picture", e._photo is not None and "dshow" in made[-1], str(e.preview_err[-3:]))
+    t = time.time()
+    e._stop_preview()
+    check("4f it ends at once", time.time() - t < 2.5, f"{time.time() - t:.1f} s")
+    got, log = record(w)
+    check("4g camera and microphone are recorded, stopped with q", [s["codec_name"] for s in got] == ["h264", "aac"] and 3 < float(got[0]["duration"]) < 9 and "terminating" not in log, str(got) + log[-600:])
+    m = re.search(r"the audio started ([+-]\d+) ms", log)
+    check("4h their start times are compared", bool(m) and abs(int(m.group(1))) < 3000, log[-800:])
+    check("4i the log shows the command of Windows", "-f dshow" in log or "lavfi" in log)
+    w.close()
+
+    screen = next(x for x in v.cam_labels if x.startswith("Screen"))
+    core.native = lambda cmd, keys=False: (made.append(native(cmd, keys)), fake(made[-1]))[1]
+    if REAL:                                         # (the made-up answers of above: the first screen of any size)
+        size = re.search(r"x11:(\d+)x(\d+)\+(-?\d+)\+(-?\d+)", dict(v.cam_map)[screen]).groups()
+        windows._outputs = lambda: [(0, tuple(int(n) for n in (size[2], size[3], size[0], size[1])))]
+    w = window(device=screen, res="1280x720", hw=True)
+    got, log = record(w)
+    check("4j screen and microphone, on one clock", [s["codec_name"] for s in got] == ["h264", "aac"] and "on one clock" in log, str(got) + log[-900:])
+    m = re.search(r"started after: screen (-?\d+) ms, microphone (-?\d+) ms", log)
+    check("4k both clocks are understood", bool(m) and all(-500 < int(x) < 5000 for x in m.groups()), log[-900:])
+    check("4l they start together in the file", len(got) == 2 and abs(float(got[0]["start_time"]) - float(got[1]["start_time"])) < 0.2, str(got))
+    w.close()
+
+if PART == "files":
+    # a video file as a camera, with its sound, that is paused; text on the picture
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=20", "-f", "lavfi", "-i", "sine=duration=20", str(tmp / "clip.mp4")], check=True)
+    core.add_source(str(tmp / "clip.mp4"))
+    name = next(x["label"] for x in core.load_custom_inputs())
+    core.media_info("url:" + str(tmp / "clip.mp4"))
+    fx = [{"f": "text", "on": True, "p": dict(core.fx_defaults(core.VFX, "text"), text="It's: 100 %")}]
+    w = window(device=name, res="Original", fps="Original", aud1=core.AUD_OWN, listen=False, vfx=json.dumps({"0": fx}))
+    w.engine._start_preview()
+    pump(12, lambda: w.engine._photo is not None)
+    check("4m a video file with text in the preview", w.engine._photo is not None, str(w.engine.preview_err[-3:]))
+
+
+    def pause():
+        w.engine.pause_source(0, True)
+        pump(1)
+        w.engine.pause_source(0, False)
+        pump(1)
+
+
+    got, log = record(w, 2, pause)
+    check("4n it is recorded with its sound, and paused", [s["codec_name"] for s in got] == ["h264", "aac"] and "Camera 1 paused" in log and "goes on" in log, str(got) + log[-900:])
+    check("4o its pictures come through a socket", any("tcp://127.0.0.1:" in str(a) for a in made[-1]), str(made[-1])[:600])
+    w.close()
+
+    # live output beside the file, through "tee": file names of Windows inside its options
+    w = window(hls_on=True, one_encode=True, hls_dir=str(tmp / "live"))
+    got, log = record(w, 5)
+    check("4p file and live output from one encode", [s["codec_name"] for s in got] == ["h264", "aac"] and (tmp / "live/index.m3u8").exists(), str(got) + log[-900:])
+    w.close()
+
+# ------------------------------------------------------------------ 5. encoders of graphics cards
+if PART == "":
+    args = lambda **k: core.video_encoder_args(dict({"quality": 20, "vkbps": 5000}, **k), engine=k.pop("eng"))
+    check("5a AMD", args(eng="amf") == ["-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp", "-qp_i", "20", "-qp_p", "20", "-pix_fmt", "nv12"], str(args(eng="amf")))
+    check("5b Intel, a steady bitrate", args(eng="qsv", rc=core.RATE_MODES[2]) == ["-c:v", "h264_qsv", "-preset", "veryfast", "-b:v", "5000k", "-maxrate", "5000k", "-bufsize", "10000k", "-pix_fmt", "nv12"])
+    got = core.video_encoder_args({"stream_kbps": 3000, "fps": 30}, "live", engine="mf")
+    check("5c Media Foundation, live", got == ["-c:v", "h264_mf", "-hw_encoding", "1", "-rate_control", "cbr", "-b:v", "3000k", "-maxrate", "3000k", "-g", "60", "-pix_fmt", "nv12"], str(got))
+    works = core.tested_codecs("amf")
+    check("5d a card that this computer does not have is not offered", works == set(), str(works))
+    core._TESTS.clear()
+    core._CAPS["encoders"] = {"h264_amf", "h264_mf", "libx264"}
+    run = subprocess.run
+    subprocess.run = lambda cmd, **k: subprocess.CompletedProcess(cmd, 0 if "h264_mf" in cmd else -1073741819, "", "frame=   15 fps=0.0" if "h264_mf" in cmd else "")
+    try:
+        v = dict(core.DEFAULTS, hw=True)
+        check("5e Automatic takes the one that works, also after another one crashed", core.effective_engine(v) == "mf" and core.effective_engine(dict(v, hwapi="AMD (AMF)")) == "sw")
+        check("5f and the processor does the other codecs", core.effective_engine(dict(v, codec="H.265 (HEVC)")) == "sw")
+    finally:
+        subprocess.run = run
+    check("5g what goes wrong is explained", "Privacy" in core.explain_error("[in#0 @ 1] Could not run graph (sometimes caused by a device already in use by other application)", True)
+          and "resolution" in core.explain_error("[in#0] Could not set video options", False))
+
+# ------------------------------------------------------------------ 6. the real Windows
+if PART == "real":
+    import importlib
+    real = importlib.reload(windows)
+    check("6a the screens", real.monitors() and all(m[1][2] > 0 for m in real.monitors()), str(real.monitors()))
+    print("     screens:", real.monitors(), "reached by ddagrab:", real._outputs())
+    check("6b the folders of the user", os.path.isabs(real.default_videos_dir()) and os.path.isabs(real.config_dir()), real.default_videos_dir())
+    check("6c a font", os.path.exists(real.find_font()))
+    print("     microphone:", repr(real._default_microphone()), " speakers:", real.list_speakers(), " cameras:", real._list_v4l2_cameras())
+    check("6d the clock of DirectShow", abs(real.clock_shift(new=True) - (time.time() - time.monotonic())) < 5, f"{real.clock_shift()} {time.time() - time.monotonic()}")
+    with wave.open(str(tmp / "s.wav"), "wb") as f:
+        f.setparams((2, 2, 48000, 0, "NONE", ""))
+        f.writeframes(bytes(48000))
+    p = real.audio_play(str(tmp / "s.wav"))
+    check("6e a sound that is played can be stopped", p is None or (p.poll() is None, p.terminate(), p.poll())[2] == 0)
+    p = real.audio_stream("default", 48000)      # (a computer without speakers has none)
+    print("     a player:", p)
+    if p:
+        t = time.time()
+        for _ in range(25):
+            p.stdin.write(bytes(7680))
+        took = time.time() - t
+        p.kill()
+        check("6f sound is played at its own pace", 0.7 < took < 1.5 and p.poll() == 0, f"{took:.2f} s")
+    x, y, wide, high = real.monitors()[0][1]
+    cmd = real.native(["ffmpeg", "-hide_banner", "-y", "-f", "x11grab", "-framerate", "15", "-video_size", f"{wide // 2 * 2}x{high // 2 * 2}", "-draw_mouse", "1", "-i", f":0+{x},{y}",
+                       "-t", "2", "-pix_fmt", "yuv420p", str(tmp / "screen.mp4")])
+    r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, **real.TEXT, timeout=60)
+    print("     ", " ".join(cmd))
+    check("6g the real screen is recorded", r.returncode == 0 and probe(tmp / "screen.mp4").get("streams", [{}])[0].get("width") == wide // 2 * 2, r.stderr[-500:])
+    print("     encoders:", {k: core.tested_codecs(k) for k in ("nvenc", "qsv", "amf", "mf")} if not core._TESTS.clear() and not core._CAPS.clear() else "")
+
+print("\n" + ("ALL WINDOWS PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
+sys.stdout.flush()
+os._exit(1 if fails else 0)

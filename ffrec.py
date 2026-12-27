@@ -36,9 +36,9 @@ if _HERE not in sys.path:                        # qt/ and the tests load this f
 from systems import (  # noqa: E402,F401         (the tests replace some of these with made-up devices)
     DEFAULT_MIC, audio_play, audio_stream, CAM_FORMAT, config_dir, current_modes, DEFAULT_CAMERA, default_monitor, default_videos_dir,
     desktop_modes, detect_caps, detect_modes, feeder_cmd, feeder_started, find_font, gpu_present, grab_zoom_frame, HIDDEN_CAMS, host_env,
-    HW_APIS, HW_FLIP_CTRL_ALL, HW_PAN_CTRL_ALL, INSTALL_FFMPEG, kernel_modes, Link, links_for, list_ctrls, list_loopbacks, list_microphones, list_screens, list_speakers,
-    _list_v4l2_cameras, MENU_ENTRY, notify, open_path, probe_stream, PROGRAM, read_camera_control, real_size, ScreenPortal, session_type,
-    set_camera_control, show_in_folder, source_info, stop_ffmpeg, TEXT, TRAY_CODE, user_temp_dir, write_tray_icon)
+    HW_APIS, HW_FLIP_CTRL_ALL, HW_PAN_CTRL_ALL, HW_TESTED, INSTALL_FFMPEG, kernel_modes, KNOWN_ERRORS, LACKS, Link, links_for, list_ctrls, list_loopbacks, list_microphones, list_screens, list_speakers,
+    _list_v4l2_cameras, MENU_ENTRY, native, notify, open_path, probe_stream, PROGRAM, read_camera_control, real_size, ScreenPortal, session_type,
+    set_camera_control, show_in_folder, source_info, source_start, started, STDIN, stop_ffmpeg, TEXT, TRAY_CODE, user_temp_dir, write_tray_icon)
 
 CONFIG_FILE = config_dir() + ".json"   # the single settings file of v31 and older
 PRESETS_FILE = os.path.join(config_dir(), "presets.json")
@@ -277,8 +277,11 @@ SW_ENCODERS = {"H.264": ("libx264",), "H.265 (HEVC)": ("libx265",),
 VAAPI_ENCODERS = {"H.264": "h264_vaapi", "H.265 (HEVC)": "hevc_vaapi", "AV1": "av1_vaapi",
                   "VP9": "vp9_vaapi"}
 NVENC_ENCODERS = {"H.264": "h264_nvenc", "H.265 (HEVC)": "hevc_nvenc", "AV1": "av1_nvenc"}
-HW_ENCODERS = {"vaapi": VAAPI_ENCODERS, "nvenc": NVENC_ENCODERS}     # one for each of HW_APIS, by the name of its engine
-HW_ENGINES = {"VAAPI": "vaapi", "NVENC": "nvenc"}
+HW_ENCODERS = {"vaapi": VAAPI_ENCODERS, "nvenc": NVENC_ENCODERS,       # one for each of HW_APIS, by the name of its engine
+               "amf": {"H.264": "h264_amf"}, "qsv": {"H.264": "h264_qsv"}, "mf": {"H.264": "h264_mf"}}
+HW_ENGINES = {"VAAPI": "vaapi", "NVENC": "nvenc", "AMD (AMF)": "amf", "Intel (Quick Sync)": "qsv", "NVIDIA (NVENC)": "nvenc",
+              "Windows (Media Foundation)": "mf"}
+HW_AUTO = "Automatic"                            # as one of HW_APIS: the first of the others that works
 VAAPI_PROFILES = {"H.264": "VAProfileH264", "H.265 (HEVC)": "VAProfileHEVCMain",
                   "AV1": "VAProfileAV1Profile0", "VP9": "VAProfileVP9Profile0"}
 AUDIO_ENCODERS = {"AAC": ("aac", "-b:a"), "Opus": ("libopus", "-b:a"), "FLAC": ("flac", None),
@@ -348,20 +351,57 @@ def nvenc_codecs():
     return found
 
 
+_TESTS = {}                                      # engine -> (thread, {codec: does it work?}), see tested_codecs
+
+
+def test_encoders():
+    """Find out which hardware encoders really work, all at the same time in the background: that ffmpeg has them says nothing about the
+    computer, and one that does not work can even crash ffmpeg."""
+    def work(engine, found):
+        for codec, name in HW_ENCODERS[engine].items():
+            if codec != "H.264" or not have_encoder(name):
+                continue
+            cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:duration=0.5"] + video_encoder_args(
+                {}, codec=codec, engine=engine) + ["-f", "null", "-"]
+            try:
+                r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, **TEXT, timeout=20)
+                found[codec] = r.returncode == 0 and bool(re.search(r"frame=\s*1[0-9]\b", r.stderr))
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+    for engine in [HW_ENGINES[a] for a in HW_APIS if a != HW_AUTO]:
+        if engine not in _TESTS:
+            found = {}
+            _TESTS[engine] = (threading.Thread(target=work, args=(engine, found), daemon=True), found)
+            _TESTS[engine][0].start()
+
+
+def tested_codecs(engine):
+    """The codecs that this engine can really encode here. The first time it waits a moment for the answer."""
+    test_encoders()
+    thread, found = _TESTS[engine]
+    thread.join()
+    return {codec for codec, works in found.items() if works}
+
+
 def hw_codecs(api, v):
     """The codecs that the graphics card can encode in this way (one of HW_APIS)."""
+    if api == HW_AUTO:
+        return set().union(*(hw_codecs(a, v) for a in HW_APIS if a != HW_AUTO))
+    if HW_TESTED:
+        return tested_codecs(HW_ENGINES[api])
     return nvenc_codecs() if api == "NVENC" else vaapi_codecs(v.get("vaapi_device", "/dev/dri/renderD128"))
 
 
 def effective_engine(v):
-    """'sw', or one of HW_ENGINES ('vaapi', 'nvenc'): what really encodes (the chosen hardware falls back to software
+    """'sw', or one of HW_ENGINES ('vaapi', 'nvenc'...): what really encodes (the chosen hardware falls back to software
     when it cannot do the chosen codec)."""
     if not v.get("hw"):
         return "sw"
     codec = v.get("codec", "H.264")
     api = v.get("hwapi")
     api = api if api in HW_APIS else HW_APIS[0]
-    return HW_ENGINES[api] if codec in hw_codecs(api, v) else "sw"
+    apis = [a for a in HW_APIS if a != HW_AUTO] if api == HW_AUTO else [api]
+    return next((HW_ENGINES[a] for a in apis if codec in hw_codecs(a, v)), "sw")
 
 
 def sw_encoder(codec):
@@ -434,6 +474,23 @@ def video_encoder_args(v, mode="rec", codec=None, engine=None):
         if live:
             a += ["-g", str(gop)]
         return a + ["-pix_fmt", "yuv420p"]
+    if eng in ("amf", "qsv", "mf"):
+        slow = ENC_PRESETS.index(preset)         # 0 to 6
+        rates = ["-b:v", f"{kb}k", "-maxrate", f"{kb if rc == RATE_MODES[2] else int(kb * 1.5)}k", "-bufsize", f"{2 * kb}k"]
+        by_quality = rc == RATE_MODES[0] and mode != "tee"
+        a += ["-c:v", HW_ENCODERS[eng][codec]]
+        if eng == "amf":
+            a += ["-quality", "speed" if slow < 3 else "balanced" if slow < 5 else "quality"]
+            a += (["-rc", "cqp", "-qp_i", str(q), "-qp_p", str(q)] if by_quality
+                  else ["-rc", "cbr" if rc == RATE_MODES[2] else "vbr_peak"] + rates)
+        elif eng == "qsv":
+            a += ["-preset", preset if slow > 1 else "veryfast"] + (["-q:v", str(q)] if by_quality else rates)
+        else:                                    # its quality goes from 0 to 100, the best
+            a += ["-hw_encoding", "1"] + (["-rate_control", "quality", "-quality", str(max(1, min(100, 100 - 2 * q)))] if by_quality
+                                          else ["-rate_control", "cbr" if rc == RATE_MODES[2] else "pc_vbr"] + rates[:4])
+        if live:
+            a += ["-g", str(gop)]
+        return a + ["-pix_fmt", "nv12"]
     enc = sw_encoder(codec)
     a += ["-c:v", enc, "-pix_fmt", "yuv420p"]
     quality = rc == RATE_MODES[0] and mode != "tee"
@@ -642,11 +699,13 @@ def _fx_label(tag):
 
 
 def _fpath(path):
-    """A file name inside a filter option."""
-    out = str(path).replace("\\", "\\\\")
-    for ch in ":',[];":
-        out = out.replace(ch, "\\" + ch)
-    return out
+    """A file name inside a filter option. ffmpeg reads it twice: as part of the graph, then as an option."""
+    return _escape(_slashes(path), "\\':", "\\'[],;")
+
+
+def _slashes(path):
+    """A file name with / between the folders, which ffmpeg understands on every system."""
+    return str(path).replace(os.sep, "/")
 
 
 def _font_file():
@@ -968,12 +1027,16 @@ def fx_chain(catalog, stack, ctx=None):
     return ",".join(parts)
 
 
+def _escape(text, *turns):
+    """The text with \\ before special characters, once for each time that ffmpeg reads it (what is special then)."""
+    for special in turns:
+        text = "".join("\\" + ch if ch in special else ch for ch in str(text))
+    return text
+
+
 def tee_escape(text):
-    """A value inside the tee muxer's [options]: it splits on : and | and treats ' [ ] \\ specially."""
-    out = ""
-    for ch in str(text):
-        out += "\\" + ch if ch in "\\:'[]|, " else ch
-    return out
+    """A value inside the tee muxer's [options]: ffmpeg divides the text into outputs first, then into options."""
+    return _escape(text, "\\':]", "\\'|")
 
 
 def tee_member(fmt, target, **opts):
@@ -985,18 +1048,18 @@ def tee_member(fmt, target, **opts):
             parts.append("select=\\'" + str(val).replace(",", "\\,") + "\\'")
         else:
             parts.append(f"{k}={tee_escape(val)}")
-    return "[" + ":".join(parts) + "]" + target
+    return "[" + ":".join(parts) + "]" + _escape(_slashes(target), "\\'|")
 
 
 def hls_member(folder, seg_time=2, list_size=6):
-    folder = folder.rstrip("/")
+    folder = _slashes(folder).rstrip("/")
     return ("hls", folder + "/index.m3u8", dict(
         hls_time=seg_time, hls_list_size=list_size, hls_flags="delete_segments+independent_segments",
         hls_segment_filename=folder + "/seg%05d.ts"))
 
 
 def dash_member(folder, seg_time=2, window=6):
-    folder = folder.rstrip("/")
+    folder = _slashes(folder).rstrip("/")
     return ("dash", folder + "/manifest.mpd", dict(
         seg_duration=seg_time, window_size=window, extra_window_size=2, remove_at_exit=0,
         use_template=1, use_timeline=1))
@@ -1543,6 +1606,7 @@ class SourceFeed:
             self.dec = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **PROGRAM, **links_for(links))
         except OSError as e:
             self.dec, self.why = None, str(e)
+        started(self.dec, links)
         for work, link in zip((self._read_pics, self._read_sound), links):
             threading.Thread(target=work, args=(link.open(0), self.dec), daemon=True).start()
         if self.dec:
@@ -2410,6 +2474,9 @@ class FrameReader(threading.Thread):
 def explain_error(text, hw):
     """Short human explanation for a failed ffmpeg run, based on its output."""
     t = text.lower()
+    for pattern, msg in KNOWN_ERRORS:            # those of this system
+        if re.search(pattern, t):
+            return msg
     rules = [
         (hw and any(k in t for k in ("vaapi", "va display", "device creation failed",
                                      "no usable encoding", "hwupload", "low_power", "/dev/dri")),
@@ -2529,8 +2596,8 @@ def audio_record(inputs, seconds=5):
     d = tempfile.mkdtemp(prefix="ffrec_atest_")
     raw = os.path.join(d, "raw.wav")
     try:
-        r = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y"] + inputs +
-                           ["-t", str(seconds), "-ac", "2", "-ar", "48000", raw],
+        r = subprocess.run(native(["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y"] + inputs +
+                                  ["-t", str(seconds), "-ac", "2", "-ar", "48000", raw]), stdin=subprocess.DEVNULL,
                            capture_output=True, **TEXT, timeout=seconds + 25)
     except (OSError, subprocess.TimeoutExpired) as e:
         return None, str(e)
@@ -2613,7 +2680,7 @@ class Recorder:
 
     def sounds_ticked(self):
         """Keys of the sounds selected on the Audio tab: 'mic', 'sys', 'x0'..."""
-        return (["mic"] if self.v["audio"].get() else []) + (["sys"] if self.v["monitor"].get() else []) + [
+        return (["mic"] if self.v["audio"].get() else []) + (["sys"] if self.v["monitor"].get() and "system sound" not in LACKS else []) + [
             f"x{i}" for i, r in enumerate(self.xmic) if r["on"].get()]
 
     def sounds_in_use(self):
@@ -2633,7 +2700,8 @@ class Recorder:
                 and (media_info(path, wait=False) or {"audio": False})["audio"])
 
     def src_kind(self):
-        """'camera', 'x11' (ffmpeg x11grab) or 'wayland' (PipeWire portal) for the main source."""
+        """'camera', 'x11' (a screen that ffmpeg reads itself: X11, and Windows, see native) or 'wayland' (PipeWire portal) for the
+        main source."""
         p = self.cam_path()
         if p.startswith("screen:wayland"):
             return "wayland"
@@ -3194,13 +3262,13 @@ class Recorder:
 
     def _track_start(self, line):
         """Remember the 'start:' time ffmpeg prints for each input (used for the sync check)."""
-        m = re.match(r"\s*Input #(\d+),", line)
+        m = re.match(r"\s*Input #(\d+), (.*?), from ", line)
         if m:
-            self._cur_in = int(m.group(1))
+            self._cur_in, self._cur_fmt = int(m.group(1)), m.group(2)
             return
         m = re.search(r"Duration:.*start:\s*(-?[\d.]+)", line)
         if m and self._cur_in is not None:
-            self._starts[self._cur_in] = float(m.group(1))
+            self._starts[self._cur_in] = source_start(self._cur_fmt, float(m.group(1)))
             self._cur_in = None
 
     # ------------------------------------------- cameras and microphones
@@ -4023,7 +4091,9 @@ class Recorder:
                     cmd[k] = feeds[k].link.address
             now = time.time()
             clocked = any(str(a).startswith(CLOCK) for a in cmd)
-            p = self._spawn_ffmpeg(cmd, **PROGRAM, **links_for([*links, *(f.link for f in feeds.values())]), **kw)
+            links = [*links, *(f.link for f in feeds.values())]
+            p = self._spawn_ffmpeg(cmd, **PROGRAM, **links_for(links), **kw)
+            started(p, links)
         except OSError:
             for f in feeds.values():
                 f.close()
@@ -4058,7 +4128,7 @@ class Recorder:
             if clocked:
                 self._clock_t0 = time.time()
                 cmd = set_clock(cmd, self._clock_t0)
-            return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, **kw)
+            return subprocess.Popen(native(cmd, keys=True), stdin=STDIN, **kw)
         self._screen_t0 = None
         if self._feed_size:  # the size the command was built for (see _video_input)
             feed["w"], feed["h"] = self._feed_size
@@ -4193,7 +4263,7 @@ class Recorder:
         cmd = self.build_preview_command()
         if self.v["listen"].get():
             cmd = self._add_players(cmd, any(str(a).startswith(CLOCK) for a in cmd))
-        self._log("$ " + " ".join(shlex.quote(c) for c in cmd))
+        self._log("$ " + " ".join(shlex.quote(c) for c in native(cmd, keys=True)))
         try:
             p = self._spawn(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             links=self._spawn_taps() + [x for x, _delay in self._player_links])
@@ -4330,7 +4400,7 @@ class Recorder:
         finally:
             self._solo = None
         self._test_info = info
-        self._log("$ " + " ".join(shlex.quote(c) for c in cmd))
+        self._log("$ " + " ".join(shlex.quote(c) for c in native(cmd, keys=True)))
         try:
             p = self._spawn(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         except OSError as e:
@@ -5509,6 +5579,8 @@ class Recorder:
     def _tray_start(self):
         """Start the tray icon; the window is hidden as soon as the icon is confirmed to be there."""
         self._tray_stop()
+        if "tray" in LACKS:
+            return
         icon_dir = user_temp_dir("tray")
         try:
             write_tray_icon(icon_dir)
@@ -5611,7 +5683,7 @@ class Recorder:
         self._starts, self._cur_in, self._screen_t0 = {}, None, None
         self._enc_hist, self._rec_t0, self._lag_min, self._stop_target = [], time.time(), None, None
         self._noise_seen = self._noise_noted = False
-        self._log("$ " + " ".join(shlex.quote(c) for c in cmd))
+        self._log("$ " + " ".join(shlex.quote(c) for c in native(cmd, keys=True)))
         self._log_audio_sources()
         if self._player_links and self.heard_twice():
             self._log("Note: what you listen to is also part of the system sound, so the recording has it twice.")

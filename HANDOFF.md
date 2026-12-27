@@ -4,7 +4,11 @@ Last updated 2026-12-26. Update this file when something here changes.
 
 ## Versions
 
-- **v1.66.0**, on the branch `windows-port`: step 2a of `PORTING.md`. `Link` and `links_for` in `systems/linux.py` are the pipes with ffmpeg
+- **v1.66.0** is the whole Windows port: all its steps keep this number, in several commits, until it is released. On the branch `windows-port`: step 2b of `PORTING.md`, the first version for Windows. `native()` in `systems/` turns a finished
+  command (v4l2, pulse, x11grab) into the one for the system; on Linux it changes nothing. Tested on Linux with made-up DirectShow devices
+  (`t_qt_windows.py`). **Not tried on a real Windows PC yet**: the calls to Windows itself (screens, default microphone, playing sound), and
+  everything with real cameras and microphones.
+- Before that, also v1.66.0: step 2a of `PORTING.md`. `Link` and `links_for` in `systems/linux.py` are the pipes with ffmpeg
   (`SourceFeed`, played sound, windows of single cameras); `PROGRAM` and `TEXT` are the options of every program that is started.
 - v1.65.9, on `main`: network cameras and video files can be paused (`SourceFeed` in `ffrec.py`). ffmpeg cannot pause one input, so each of them has an
   ffmpeg of its own that decodes it, and ffrec passes its pictures and sound on to the main ffmpeg as a Matroska stream in a pipe. In a

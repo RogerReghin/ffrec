@@ -18,17 +18,21 @@ from . import DEFAULT_MIC
 __all__ = [
     "audio_play", "audio_stream", "CAM_FORMAT", "config_dir", "current_modes", "DEFAULT_CAMERA", "default_monitor",
     "default_videos_dir", "desktop_modes", "detect_caps", "detect_modes", "feeder_cmd", "feeder_started", "find_font", "gpu_present",
-    "grab_zoom_frame", "HIDDEN_CAMS", "host_env", "HW_APIS", "HW_FLIP_CTRL_ALL", "HW_PAN_CTRL_ALL", "INSTALL_FFMPEG",
-    "kernel_modes", "Link", "links_for", "list_ctrls", "list_loopbacks",
-    "list_microphones", "list_screens", "list_speakers", "_list_v4l2_cameras", "MENU_ENTRY", "notify", "open_path", "probe_stream",
+    "grab_zoom_frame", "HIDDEN_CAMS", "host_env", "HW_APIS", "HW_FLIP_CTRL_ALL", "HW_PAN_CTRL_ALL", "HW_TESTED", "INSTALL_FFMPEG",
+    "kernel_modes", "KNOWN_ERRORS", "LACKS", "Link", "links_for", "list_ctrls", "list_loopbacks",
+    "list_microphones", "list_screens", "list_speakers", "_list_v4l2_cameras", "MENU_ENTRY", "native", "notify", "open_path", "probe_stream",
     "PROGRAM", "read_camera_control", "real_size", "ScreenPortal", "session_type", "set_camera_control", "show_in_folder",
-    "source_info", "stop_ffmpeg", "TEXT", "TRAY_CODE", "user_temp_dir", "write_tray_icon"
+    "source_info", "source_start", "started", "STDIN", "stop_ffmpeg", "TEXT", "TRAY_CODE", "user_temp_dir", "write_tray_icon"
 ]
 
 DEFAULT_CAMERA = "/dev/video0"
 HW_APIS = ("VAAPI", "NVENC")                     # the ways to encode with a graphics card; the first one is the default
+HW_TESTED = False                                # is each one tried before it is offered? (here vainfo and the driver tell)
 INSTALL_FFMPEG = "Install it with: sudo apt install ffmpeg"
+KNOWN_ERRORS = ()                                # (what ffmpeg says in small letters, what it means), before those that are common
+LACKS = frozenset()                              # what ffrec cannot do here: its fields are not shown
 MENU_ENTRY = True                                # does ffrec add itself to the menu of applications? (see qt/desktop.py)
+STDIN = subprocess.DEVNULL                       # what an ffmpeg that ffrec stops itself reads: see stop_ffmpeg
 PROGRAM = {}                                     # how a program is started (options of subprocess)
 TEXT = {"text": True, "encoding": "utf-8", "errors": "replace"}      # the same, when it is read as text
 
@@ -73,6 +77,21 @@ class Link:
 def links_for(links):
     """The options of subprocess for a program that uses these links."""
     return {"pass_fds": tuple(x.theirs for x in links)}
+
+
+def started(proc, links):
+    """The program that uses these links has been started (None: it could not be)."""
+
+
+def native(cmd, keys=False):
+    """An ffmpeg command as this system needs it. ffrec writes cameras, microphones and screens as here: v4l2, pulse and x11grab.
+    `keys`: ffmpeg gets STDIN."""
+    return cmd
+
+
+def source_start(kind, seconds):
+    """The time of day of what ffmpeg calls the start of an input of this kind ("video4linux2,v4l2")."""
+    return seconds
 
 
 def is_loopback(node):

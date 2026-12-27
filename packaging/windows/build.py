@@ -1,0 +1,120 @@
+"""Make ffrec.vX.Y.Z.windows.zip: the program with its own Python, Qt (PyInstaller) and ffmpeg. Run it on Windows, with a Python that has
+PySide6-Essentials and pyinstaller:   python packaging/windows/build.py [--ffmpeg FOLDER]
+Without --ffmpeg, the build of FFmpeg named below is downloaded and checked."""
+import argparse
+import ast
+import hashlib
+import importlib.util
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import urllib.request
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packaging"))
+from copy_program import copy_program  # noqa: E402
+
+FFMPEG = "https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-essentials_build.zip"
+FFMPEG_SHA256 = "60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba"
+FFMPEG_SOURCE = "https://github.com/FFmpeg/FFmpeg/commit/946fcce07b"             # (from the README.txt of that build)
+WORK, EXE = ROOT / "build", ".exe" if os.name == "nt" else ""
+OTHER_SYSTEMS = {"fcntl", "winsound", "gi", "gi.repository", "PIL"}             # what one system does not have; PIL: ffrec does without
+README = """ffrec {version} for Windows 10 and 11
+===================================
+
+Start it with ffrec.exe. Keep all the files of this folder together. There is nothing to install.
+
+Windows may show "Windows protected your PC", because the program is not signed: choose More info, then Run anyway.
+
+If the cameras or microphones cannot be opened: Windows settings, Privacy (Windows 11: Privacy & security), Camera and Microphone:
+desktop apps must be allowed to use them.
+
+Your presets are in %APPDATA%\\ffrec. The recordings go to your Videos folder.
+
+The folder "ffmpeg" has FFmpeg, a program of its own under the GNU General Public License, version 3 (see ffmpeg\\LICENSE.txt), built by
+www.gyan.dev. Its source code: {source}
+How it was built, with which libraries: ffmpeg\\README.txt
+"""
+
+
+def imports(folder):
+    """The modules that the program takes from Python and Qt. PyInstaller cannot see them: the program is not part of the .exe."""
+    own = {p.stem for p in folder.rglob("*.py")} | {"systems"}
+    found = set()
+    for path in folder.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                found |= {a.name for a in node.names}
+            elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+                found.add(node.module)
+                found |= {f"{node.module}.{a.name}" for a in node.names if node.module == "PySide6"}
+    found = {m for m in found if m.split(".")[0] not in own}
+    missing = {m for m in found if not importlib.util.find_spec(m.split(".")[0])}
+    if lost := missing - OTHER_SYSTEMS:
+        raise SystemExit(f"This Python does not have: {', '.join(sorted(lost))}")
+    return sorted(found - missing)
+
+
+def icon(png, ico):
+    """An .ico file with the picture as it is (Windows reads .png in it)."""
+    data = png.read_bytes()
+    w, h = struct.unpack(">II", data[16:24])
+    ico.write_bytes(struct.pack("<HHH", 0, 1, 1) + struct.pack("<BBBBHHII", w % 256, h % 256, 0, 0, 1, 32, len(data), 22) + data)
+
+
+def get_ffmpeg(target):
+    """Download FFmpeg and unpack what is needed."""
+    file = WORK / FFMPEG.rsplit("/", 1)[1]
+    if not file.exists():
+        print("Downloading", FFMPEG, flush=True)
+        urllib.request.urlretrieve(FFMPEG, file)
+    if hashlib.sha256(file.read_bytes()).hexdigest() != FFMPEG_SHA256:
+        file.unlink()
+        raise SystemExit("The download of ffmpeg is not the file that was expected.")
+    target.mkdir()
+    with zipfile.ZipFile(file) as z:
+        for name in z.namelist():
+            to = {"ffmpeg.exe": "ffmpeg.exe", "ffprobe.exe": "ffprobe.exe", "LICENSE": "LICENSE.txt", "README.txt": "README.txt"}.get(name.rsplit("/", 1)[-1])
+            if to:
+                with z.open(name) as a, open(target / to, "wb") as b:
+                    shutil.copyfileobj(a, b)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--ffmpeg", help="use the files of this folder")
+    args = ap.parse_args()
+    version = re.search(r'^APP_VERSION = "(.*)"', (ROOT / "ffrec.py").read_text(encoding="utf-8"), re.M).group(1)
+    result = ROOT / f"ffrec.{version}.windows.zip"
+    result.unlink(missing_ok=True)
+    WORK.mkdir(exist_ok=True)
+    app, out = WORK / "app", WORK / "out"
+    copy_program(str(app))
+    shutil.rmtree(out, ignore_errors=True)
+    icon(ROOT / "qt/ffrec.png", WORK / "ffrec.ico")
+    hidden = imports(app)
+    print("From Python and Qt:", " ".join(hidden), flush=True)
+    subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--log-level", "WARN", "--onedir", "--windowed", "--name", "ffrec",
+                    *(["--icon", str(WORK / "ffrec.ico")] if EXE else []),
+                    "--distpath", str(out), "--workpath", str(WORK / "pyinstaller"), "--specpath", str(WORK), "--add-data", f"{app}{os.pathsep}app",
+                    *(x for m in hidden for x in ("--hidden-import", m)), str(ROOT / "packaging/windows/start.py")], check=True)
+    folder = out / "ffrec"
+    if args.ffmpeg:
+        shutil.copytree(args.ffmpeg, folder / "ffmpeg")
+    else:
+        get_ffmpeg(folder / "ffmpeg")
+    (folder / "README.txt").write_text(README.format(version=version, source=FFMPEG_SOURCE), encoding="utf-8", newline="\r\n")
+    with zipfile.ZipFile(result, "w", zipfile.ZIP_DEFLATED) as z:
+        for path in sorted(folder.rglob("*")):
+            if path.is_file() and "__pycache__" not in path.parts:
+                z.write(path, path.relative_to(out))
+    print(f"{result.name}: {result.stat().st_size / 1e6:.0f} MB")
+
+
+if __name__ == "__main__":
+    main()
