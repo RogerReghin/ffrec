@@ -4,12 +4,11 @@ Last updated 2026-12-28. Update this file when something here changes.
 
 ## Versions
 
-- **v1.65.12**, on the branch `save-each-source`: "Also save each source" (`save_sources`, `save_bg`). `_saving` tells whether and how; in `_build_multi`
+- **v1.65.12**, on `main`: "Also save each source" (`save_sources`, `save_bg`). `_saving` tells whether and how; in `_build_multi`
   every input is split after its own zoom, flip and effects: one copy goes to the joined picture, the other to the list `alone`, which gives the
   extra files or tracks. `_camera_sound` picks the sound of a camera; the mix "chosen" is all sounds without own sounds of files and background audio.
   The files go in a folder of their own (`_own_folder`). `old_layout` translates presets with the two old layouts. A still background is now laid
   on a black source: the `loop` filter never ended with ffmpeg 8.
-  To check on the real machine: two real cameras with this setting, with VAAPI (nothing here has tested that), and whether the computer keeps up.
 - v1.65.11: shapes, boxes and background audio. `new_look` in `ffrec.py` translates the look of older presets
   (they have no setting `look`). The background audio is the sound `bg` in `sounds_in_use`, always the last one; its input is the clip or one more
   file. With it one camera is on one clock too. `first_run` writes the first list of other sources (`FIRST_SOURCES`), only when `presets.json` does not exist.
@@ -87,6 +86,7 @@ Last updated 2026-12-28. Update this file when something here changes.
 - On Zorin OS 18, v1.65.4: all 31 tests passed, with the six screen cases.
 - v1.65.12, with simulated devices, ffmpeg 6.1 and 8.1: 38 tests and four of the six screen cases passed. `t_qt_save.py` checks what is seen and heard in every
   file and track, and that a flash is in all files at the same time (2 frames). VAAPI could not be tried.
+- On Zorin OS 18, v1.65.12: all 44 tests passed, with the six screen cases, and recordings with real devices were fine (which encoder was not noted).
 - On Zorin OS 18, v1.65.11: all 41 tests passed, with the six screen cases.
 - On Zorin OS 18, v1.65.10: all 39 tests passed, with the six screen cases.
 - On Zorin OS 18, v1.65.3: all 30 tests passed, with the six screen cases, and a recording with real devices was checked.
