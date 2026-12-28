@@ -1,12 +1,10 @@
 # Where things stand
 
-Last updated 2026-12-26. Update this file when something here changes.
+Last updated 2026-12-28. Update this file when something here changes.
 
 ## Versions
 
-- **The Windows port is paused** (2026-12-28). It is on the branch `windows-port` and has no version yet: `v1.xx.x`, until the user chooses one
-  (its first commits say v1.66.0, which was never released). To go on: the first run on GitHub built a good .zip, but its tests stopped at once, by a
-  mistake in the test; `tests/run_windows.py` is new since then. Next: a run with it, then the .zip on the real PCs.
+- **The Windows port is paused** (2026-12-28): see the next section. It has no version yet, `v1.xx.x`, until the user chooses one.
 - **v1.xx.x**, step 2b of `PORTING.md`, the first version for Windows. `native()` in `systems/` turns a finished
   command (v4l2, pulse, x11grab) into the one for the system; on Linux it changes nothing. Tested on Linux with made-up DirectShow devices
   (`t_qt_windows.py`). **Not tried on a real Windows PC yet**: the calls to Windows itself (screens, default microphone, playing sound), and
@@ -45,6 +43,45 @@ Last updated 2026-12-26. Update this file when something here changes.
 - v1.63.2: the Tk window is removed; `ffrec.py` has only the recording code.
 - v1.63.0 was the last version with both windows. Both of its test suites passed on Zorin OS 18.
 - v62, the last release with only the Tk window, is under the tag `v62`. The branch `qt-poc` was merged into `main`.
+
+## The Windows port: where it stopped, 2026-12-28
+
+Everything is on the branch `windows-port`; `main` has nothing of it. `PORTING.md` has the plan (this is step 2b) and what was found out.
+The titles of its first two commits say v1.66.0, which was never released: that number is free.
+
+What there is:
+
+- `systems/windows.py`: all that asks something of Windows. `packaging/windows/`: `build.py` makes the .zip (PyInstaller, ffmpeg from gyan.dev),
+  `check.py` starts what was made, `start.py` is what `ffrec.exe` runs, `check_pc.cmd` and `check_pc.ps1` tell what a PC can do.
+- `.github/workflows/windows.yml`: on every push to `windows-port`, builds the .zip ("Artifacts", `ffrec-windows`), tests and checks it.
+- `tests/t_qt_windows.py` has four parts: quick, `record`, `files` and `real`. `tests/run_qt.sh windows windowsrec windowsfiles` runs the first three on
+  Linux with made-up devices; `tests/run_windows.py` runs all of them on Windows. `real` asks Windows itself and cannot pass on Linux.
+
+What is known:
+
+- Works on GitHub's Windows: the build, and `ffrec.exe` starts and draws its six tabs.
+- The first run there (commit `ec7810b`) failed in the step Tests after one second: the test loaded `systems/linux.py`, which needs `fcntl`. Corrected
+  in `5452e60`. So the tests have **not really run on Windows yet**: new errors there are to be expected.
+- **Nobody has reported trying ffrec on a real Windows PC yet.** Only `check_pc.cmd` was run, on a Windows 11 and a Windows 10 PC. On the first one the fast screen
+  capture (`ddagrab`) and the AMD encoder work. On the second one only `gdigrab` and the processor do, and Media Foundation crashes ffmpeg.
+  Used directly, not from another computer. Its encoder manages about 19 pictures per second in 1080p: use 720p there.
+
+To go on, in this order:
+
+1. Bring `main` into `windows-port` (the folder name fix is in both; keep the version with `_slashes`, which `C:\...` needs).
+2. Look at the newest run of the workflow Windows. What failed is in its notes, which can be read without signing in:
+   `https://api.github.com/repos/RogerReghin/ffrec/check-runs/JOB/annotations` (JOB from `.../actions/runs/RUN/jobs`). Correct, push, repeat.
+3. The user tries the .zip on both PCs:
+   - The window opens; cameras, microphones and screens have the right names.
+   - Preview of the camera. A minute of camera and microphone: in sync, Stop leaves a file that plays.
+   - Screen and microphone: the whole screen is there, also on a scaled screen.
+   - The encoder engine "Automatic" (Video tab).
+   - Listen, a text effect, a layout, a preset; a video file as a camera, paused during a recording.
+   - A folder with an accent or a `'` in its name; "open file" and "open folder".
+4. `check_pc.cmd` once more on the Windows 10 PC: since `ec7810b` it tries each graphics card on its own.
+5. Then step 3 of `PORTING.md`, a version, and a job that puts the .zip in the release.
+
+Still open: no licence is chosen for ffrec, and the .zip contains an ffmpeg under the GPL; the program is not signed, so SmartScreen warns.
 
 ## Tested
 
