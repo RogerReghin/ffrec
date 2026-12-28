@@ -606,6 +606,7 @@ class Window(QMainWindow):
         cfg = dict(self.core.DEFAULTS)
         cfg.update(store["presets"][preset])
         cfg.update(self.core.new_look(store["presets"][preset]))
+        cfg.update(self.core.old_layout(store["presets"][preset]))
         if not cfg.get("folder"):
             cfg["folder"] = self.core.default_videos_dir()
         return normalise(self.core, cfg)

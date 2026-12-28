@@ -59,6 +59,7 @@ def normalise(core, cfg):
     clamp(("bg_gain",), 0, 200)
     pick("stream_res", core.STREAM_RES)
     pick("layout", core.LAYOUTS, core.LAYOUTS[0])
+    pick("save_sources", core.SAVE_SOURCES)
     pick("pip_grid", core.PIP_GRIDS, "3x3")
     for k in core.BOX_KEYS:
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", str(cfg.get(k, ""))):
@@ -350,6 +351,7 @@ class Host(QObject):
         self._players, self._player_pipes = [], []   # the sound that is played (SoundPlayer)
         self._enc_hist, self._rec_t0, self._lag_min, self._stop_target = [], 0.0, None, None
         self._cam_photos, self._box_after, self._modes_cache, self._out_extras = {}, None, {}, []
+        self._own_folder = None                      # of the files of this recording, when each source is saved
         self.proc = self.out_path = self.last_saved = None
         self._fps_of = (None, None)                  # see recorded_fps
         self._feeds_seen = []                        # see _tick_preview
@@ -717,7 +719,7 @@ class Host(QObject):
     def preview_state(self):
         """Every setting that changes the picture of the live preview."""
         c = self.core
-        keys = (("cam1_on", "device", "area", "res", "fps", "layout", "pip_grid", "preview_fps", "preview_all", "fx_bypass", "vfx") + c.BG_KEYS
+        keys = (("cam1_on", "device", "area", "res", "fps", "layout", "pip_grid", "preview_fps", "fx_bypass", "vfx") + c.BG_KEYS
                 + c.BOX_KEYS + c.BOXS_KEYS + c.POS_KEYS + c.SHAPE_KEYS + c.ROUND_KEYS + c.BSIZE_KEYS
                 + c.MX_KEYS + c.MY_KEYS)
         if self.v["listen"].get():               # also what is heard

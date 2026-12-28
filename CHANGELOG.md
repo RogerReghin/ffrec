@@ -3,6 +3,22 @@
 Every version is one commit; `git diff vA..vB` (by commit) shows the exact changes.
 Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 
+## v1.65.12
+- New on the Video tab, Layout: "Also save each source". Besides the joined video, which stays as it was, every camera is saved by itself: its
+  whole picture with its zoom, flip and effects, without shape, box and position, and with the sound chosen in its Sound box. With the
+  "Background image" layout, "The background too" adds the background picture or video, with the background audio.
+  - "In separate files": the recording gets a folder with its name, and in it are the joined video and a file for each source (`_cam1`,
+    `_cam2`, `_background`). All files start at the same moment.
+  - "In separate tracks (mkv)": everything in one mkv file, the joined video and its sound first.
+  - Every source is one more video to encode at the same time. A camera on Auto is then at least 1280 pixels wide. Live streams only get
+    the joined video.
+- The layouts "Separate files" and "Separate video tracks (mkv)" are gone: a preset with one of them now has the layout "Side by side" and
+  the matching choice of the new setting, so it also records a joined video. "Show all cameras" on the Preview tab is gone with them: the
+  preview always shows them all.
+- Two-pass encoding and "Record raw, encode afterwards" work on every file and track of a recording. "Open folder" also works after a raw
+  recording was encoded.
+- With ffmpeg 8 (not the one in the AppImage), a recording with a background picture did not end at Stop, and its file was lost.
+
 ## v1.65.11
 - Shape and box (Video tab, Appearance): a camera has the shape "None" by default, the whole picture without a box. Every other shape has its box
   at once, also around a camera that is alone in the picture. The box is "None" (only the shape is cut out), "Transparent 20%" to

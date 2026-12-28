@@ -131,7 +131,8 @@ for scale in (1.0, 1.35):
     w.show()
     w.video.get("cfg_cam2_on").setChecked(True)
     w.effects.fx_video.add(next(iter(core.VFX)))
-    for layout in (core.LAYOUT_TRACKS, core.LAYOUT_PIP, core.LAYOUT_BG):
+    w.video.get("cfg_save_sources").setCurrentText(core.SAVE_FILES)       # (it has the longest note)
+    for layout in (core.LAYOUT_SIDE, core.LAYOUT_PIP, core.LAYOUT_BG):
         w.video.get("cfg_layout").setCurrentText(layout)
         w.resize(w.minimumSizeHint().width(), 420)
         for key in ("preview", "video", "audio", "effects", "output"):

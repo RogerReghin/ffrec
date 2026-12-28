@@ -35,7 +35,7 @@ class EnginePage(SettingsPage):
 
 class VideoPage(SourceList, EnginePage):
     """Sources, Other Sources (sources.py), Layout, Appearance and Encoding."""
-    STATIC = (("layout", "LAYOUTS"), ("bg_arr", "BG_ARRANGEMENTS"), ("bg_size", "BG_SIZES"), ("bg_audio", "BG_AUDIO"),
+    STATIC = (("layout", "LAYOUTS"), ("save_sources", "SAVE_SOURCES"), ("bg_arr", "BG_ARRANGEMENTS"), ("bg_size", "BG_SIZES"), ("bg_audio", "BG_AUDIO"),
               ("pip_grid", "PIP_GRIDS"), ("capture", "CAPTURE_MODES"), ("codec", "VIDEO_CODECS"),
               ("preset", "ENC_PRESETS"), ("hwapi", "HW_APIS"), ("rc", "RATE_MODES"),
               ("container", "CONTAINERS"))
@@ -349,12 +349,19 @@ class VideoPage(SourceList, EnginePage):
                 eng.page("audio").set_value("monitor", want_sys)
             else:
                 self.cfg["monitor"] = want_sys
-        if (self.cfg.get("layout") == core.LAYOUT_TRACKS and len(ids) >= 2
-                and self.cfg.get("container") != "mkv"):
+        if self.in_tracks() and self.cfg.get("container") != "mkv":
             self.put_setting("container", "mkv")      # several video tracks need Matroska
             widget_set(self.bound["container"], "mkv") if "container" in self.bound else None
-            self.log("Layout 'Separate video tracks' needs the mkv container: switched to mkv.")
+            self.log("A track for each source needs the mkv container: switched to mkv.")
         self.fix_positions()
+
+    def joined(self):
+        """Is the recording a picture that is made of several (or of one on a background)?"""
+        n = len(self.camera_ids())
+        return n >= 2 or (n == 1 and self.cfg.get("layout") == self.core.LAYOUT_BG)
+
+    def in_tracks(self):
+        return self.joined() and self.cfg.get("save_sources") == self.core.SAVE_TRACKS
 
     def resolve_duplicates(self):
         """One device cannot be two inputs: a ticked camera that is the same device as another input
@@ -440,8 +447,6 @@ class VideoPage(SourceList, EnginePage):
                 eng._refresh_zoom_state()
         elif key == "pip_grid":
             self.pip_grid_changed()
-        elif key == "preview_all" and eng is not None:
-            eng._restart_preview()
 
     # ------------------------------------------------------------ picture-in-picture places
     def pip_n(self):
@@ -624,7 +629,7 @@ class VideoPage(SourceList, EnginePage):
         for name in ("cfg_device", "cfg_res", "cfg_fps"):
             self.enable(name, 0 in ids)
         lay = cfg.get("layout")
-        joined = (any_cam or lay == core.LAYOUT_BG) and lay not in core.SPLIT_LAYOUTS
+        joined = any_cam or lay == core.LAYOUT_BG
         # sources
         for n, row in zip((2, 3, 4), rows):
             for f in ("dev", "res", "fps"):
@@ -646,6 +651,12 @@ class VideoPage(SourceList, EnginePage):
             for key in (f"cfg_mx{i + 1}", f"cfg_my{i + 1}", f"btn_centre{i + 1}"):
                 self.enable(key, movable)
         # layout page
+        saving = cfg.get("save_sources")
+        self.enable("cfg_save_sources", self.joined())
+        self.enable("cfg_save_bg", self.joined())
+        self.show("cfg_save_bg", saving != core.SAVE_NO and lay == core.LAYOUT_BG)
+        self.say("lbl_save_note", self.save_note(saving))
+        self.show("lbl_save_note", saving != core.SAVE_NO)
         self.show("grp_bg", lay == core.LAYOUT_BG)
         pip = lay == core.LAYOUT_PIP
         self.show("grp_pip", lay in (core.LAYOUT_PIP, core.LAYOUT_BG))
@@ -676,11 +687,22 @@ class VideoPage(SourceList, EnginePage):
         self.enable("cfg_pip_grid", pip and any_cam)
         self.refresh_pos_buttons(pip and any_cam)
         # notes
-        tracks = any_cam and lay == core.LAYOUT_TRACKS
+        tracks = self.in_tracks()
         self.enable("cfg_container", not tracks)
         self.say("lbl_multi_note", self.multi_note(lay, any_cam))
         self.refresh_encoding(tracks)
         self.refresh_sources()
+
+    def save_note(self, saving):
+        """What is written besides the joined picture."""
+        if not self.joined():
+            return "Only used when more than one camera is in use, or with the Background image layout."
+        where = ("The recording gets a folder with its name. In it are the joined video, as always, and a file for each source "
+                 "(…_cam1, …_cam2, …_background)." if saving == self.core.SAVE_FILES else
+                 "The recording is one mkv file. Its first tracks are the joined video and its sound, as always, and after them come the "
+                 "tracks of each source. Most players play only the first ones: in VLC choose Video > Video Track.")
+        return where + (" A camera is saved at its full size with its zoom, flip and effects, without shape, box and position, and with "
+                        "the sound chosen for it on the Sources page. Every source is one more video to encode at the same time.")
 
     def multi_note(self, lay, any_cam):
         core = self.core
@@ -696,19 +718,11 @@ class VideoPage(SourceList, EnginePage):
                     "microphones, the sound codec and the bitrate on the Audio tab.")
         if not any_cam:
             return "Tick Use on Camera 2, 3 or 4 to record more than one camera at the same time."
-        if lay == core.LAYOUT_SEP:
-            note = ("Each camera is saved in its own file (…_cam2, …_cam3). Only the main file gets the "
-                    "sound; the preview shows the main camera.")
-        elif lay == core.LAYOUT_TRACKS:
-            note = ("All cameras are saved in ONE file, each as its own video track, so the container must "
-                    "be mkv (mp4 is not used for this; the container is switched to mkv). Most players play "
-                    "only the first track: in VLC choose Video > Video Track. The preview shows the main "
-                    "camera.")
-        else:
-            note = ("All cameras are joined into one picture of the selected resolution, each (Auto "
-                    "resolution = the smallest camera mode that is not enlarged to fill its box.) inside "
-                    "its own box (colour and style per camera). Zoom, pan, flip, focus and image settings "
-                    "are per camera: pick the camera under 'Controls for' on the Preview tab.")
+        note = ("All cameras are joined into one picture of the selected resolution, each (Auto "
+                "resolution = the smallest camera mode that is not enlarged to fill its box.) inside "
+                "its own box (colour and style per camera). Zoom, pan, flip, focus and image settings "
+                "are per camera: pick the camera under 'Controls for' on the Preview tab. To save each camera "
+                "by itself too, see the Layout page.")
         return (note + "  Cameras on the same USB controller share its bandwidth: if one fails with 'No "
                        "space left on device', lower its resolution or FPS above or use another USB port.")
 
@@ -958,8 +972,6 @@ class PreviewPage(EnginePage):
         if eng is not None:
             eng._zoom_pref = self.get_setting("zoom_mode")
             eng._detect_zoom()         # what this camera can do by itself
-            if self.cfg.get("layout") in self.core.SPLIT_LAYOUTS and eng.extra_cams():
-                eng._restart_preview()  # the preview follows the selected camera
         self.refresh()
 
     def reload_values(self):
@@ -1186,7 +1198,7 @@ class PreviewPage(EnginePage):
             eng._focus_after = eng.after(80, eng._apply_focus)
         elif key in ("flip_h", "flip_v"):
             eng._on_flip()
-        elif key in ("preview_all", "preview_fps"):
+        elif key == "preview_fps":
             eng._restart_preview()
         elif key in ("listen", "listen_vol", "listen_dev"):
             for p in eng._players:                    # at once; the preview starts again when "listen" is ticked
@@ -1205,7 +1217,6 @@ class PreviewPage(EnginePage):
                 w.setText(saved[k])
         self.refresh_ctl_list()
         self.enable("grp_ctl", bool(self.camera_ids()))       # only sound: there is nothing to control
-        self.enable("cfg_preview_all", self.cfg.get("layout") in self.core.SPLIT_LAYOUTS)
         self.refresh_preview_fps()
         eng = self.engine()
         self.refresh_listen(eng)

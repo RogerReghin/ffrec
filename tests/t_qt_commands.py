@@ -103,13 +103,18 @@ SCEN = {
     "mixers": {"hw": False, "audio": True, "layout": "Separate files", "aud1": "Microphone 1", "aud2": "Microphone 2",
                "xmics": XC({"on": True, "src": "Mic B", "gain": 80, "delay": 0}),
                "xcams": XC({"on": True, "dev": "CamB", "res": "Auto", "fps": "Auto"})},
+    "files_on_a_background": {"look": 2, "layout": "Background image", "bg_image": str(bg), "save_sources": "In separate files", "audio": True, "shape1": "Circle",
+                              "xcams": XC({"on": True, "dev": "CamB", "res": "Auto", "fps": "Auto"})},
+    "tracks_with_a_stream": {"look": 2, "layout": "Picture-in-picture", "container": "mkv", "save_sources": "In separate tracks (mkv)", "audio": True, "sound_tracks": True,
+                             "hls_on": True, "hls_dir": str(tmp / "hls"), "xcams": XC({"on": True, "dev": "CamB", "res": "Auto", "fps": "Auto"})},
 }
 
+OLD = [*core.LAYOUTS, *core.OLD_LAYOUTS]          # presets up to v1.65.11 have these too
 rnd = random.Random(7)
 for n in range(int(os.environ.get("RANDOM_PRESETS", 40))):        # and presets with many settings at once
     pick = lambda *a: rnd.choice(a)
     p = {"hw": pick(True, False), "hwapi": pick(*core.HW_APIS), "codec": pick(*core.VIDEO_CODECS), "rc": pick(*core.RATE_MODES),
-         "layout": pick(*core.LAYOUTS), "capture": pick(*core.CAPTURE_MODES), "container": pick("mp4", "mkv"), "res": pick(*MODES),
+         "layout": pick(*OLD), "capture": pick(*core.CAPTURE_MODES), "container": pick("mp4", "mkv"), "res": pick(*MODES),
          "audio": pick(True, False), "monitor": pick(True, False), "acodec": pick(*core.AUDIO_CODECS), "audio_delay": pick(0, 200, -150),
          "pip_grid": pick(*core.PIP_GRIDS), "flip_h": pick(True, False), "zoom_digital": pick(1.0, 2.5), "zoom_mode": pick("Digital (ffmpeg)", core.DEFAULTS["zoom_mode"]),
          "one_encode": pick(True, False), "hls_on": pick(True, False), "hls_dir": str(tmp / "hls"), "two_pass": pick(True, False),

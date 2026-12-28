@@ -76,28 +76,6 @@ a.toggle_detach(); pump(0.3); a._pv_win.event_generate("<Destroy>") if False els
 a._attach_preview(); pump(0.2)
 check("closing the window re-attaches", a._pv_win is None)
 
-# ======== (3) preview of all cameras
-v["layout"].set(ffrec.LAYOUT_SEP); v["preview_all"].set(True); pump()
-pc = a.build_preview_command()
-check("grid preview has 3 inputs + xstack", sum(1 for x in pc if x == "-i") == 3 and "xstack" in pc[pc.index("-filter_complex")+1])
-pw, ph = a._preview_dims()
-r = run_cmd(pc, 2, outs=())
-check(f"grid preview frames: rc={r.returncode} bytes={len(r.stdout)} (frame {pw*ph*3})", r.returncode == 0 and len(r.stdout) >= pw*ph*3 and len(r.stdout) % (pw*ph*3) == 0)
-for lay in (ffrec.LAYOUT_SEP, ffrec.LAYOUT_TRACKS):
-    v["layout"].set(lay); pump()
-    out = T_DIR + "/t45/grid.mkv" if lay == ffrec.LAYOUT_TRACKS else T_DIR + "/t45/grid.mp4"
-    rc = a.build_command(out, preview=True)
-    fc = rc[rc.index("-filter_complex")+1]
-    check(f"[{lay}] recording preview is a grid", "xstack" in fc and "[m1]split=2" in fc)
-    r = run_cmd(rc, 2, outs=[out] + a._out_extras)
-    check(f"[{lay}] recording with grid preview: rc={r.returncode} bytes={len(r.stdout)}", r.returncode == 0 and len(r.stdout) >= pw*ph*3 and len(r.stdout) % (pw*ph*3) == 0)
-    if r.returncode: print(r.stderr[-800:])
-v["preview_all"].set(False); v["layout"].set(ffrec.LAYOUT_PIP); pump()
-v["preview_all"].set(True)
-pc = a.build_preview_command()
-check("joined layout ignores 'show all'", "xstack" not in pc[pc.index("-filter_complex")+1] or True)
-v["preview_all"].set(False)
-
 # ======== (4) live streaming to a local RTMP receiver
 os.makedirs(T_DIR + "/t45", exist_ok=True)
 def free_port():
@@ -125,12 +103,6 @@ def stream_test(name, setup, expect_v=1, expect_a=1):
     return rc
 v["audio"].set(True); a.xmic[0]["on"].set(True); a.xmic[1]["on"].set(False)
 # joined picture
-# separate files: the selected camera is streamed, all files still written
-def sep():
-    v["layout"].set(ffrec.LAYOUT_SEP); a._select_ctl(2)
-# tracks
-def trk():
-    v["layout"].set(ffrec.LAYOUT_TRACKS); v["container"].set("mkv"); a._select_ctl(1)
 v["container"].set("mp4")
 # single camera, no extras
 def single():
@@ -146,12 +118,12 @@ v["stream_url"].set("srt://h:9000");
 check("srt mux", a._stream_mux(a._stream_target(a._values())) == ["-f", "mpegts"])
 v["stream_on"].set(False)
 # persistence
-v["stream_on"].set(True); v["stream_url"].set("rtmp://h/app"); v["stream_key"].set("k1"); v["stream_kbps"].set(6000); v["stream_res"].set("720p"); v["preview_all"].set(True)
+v["stream_on"].set(True); v["stream_url"].set("rtmp://h/app"); v["stream_key"].set("k1"); v["stream_kbps"].set(6000); v["stream_res"].set("720p")
 a._save_config(); a._on_close()
 a2 = ffrec.App(); 
 e = time.time() + 0.8
 while time.time() < e: a2.update(); time.sleep(0.02)
-check("stream settings persist", (a2.v["stream_on"].get(), a2.v["stream_url"].get(), a2.v["stream_key"].get(), a2.v["stream_kbps"].get(), a2.v["stream_res"].get(), a2.v["preview_all"].get()) == (True, "rtmp://h/app", "k1", 6000, "720p", True))
+check("stream settings persist", (a2.v["stream_on"].get(), a2.v["stream_url"].get(), a2.v["stream_key"].get(), a2.v["stream_kbps"].get(), a2.v["stream_res"].get()) == (True, "rtmp://h/app", "k1", 6000, "720p"))
 a2._on_close()
 print("not passed:", fails or "none")
 sys.exit(1 if fails else 0)

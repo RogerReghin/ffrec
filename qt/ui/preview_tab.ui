@@ -98,11 +98,6 @@
      <item>
       <layout class="QVBoxLayout" name="col_preview_opt">
        <item>
-        <widget class="QCheckBox" name="cfg_preview_all">
-         <property name="text"><string>Show all cameras (when recording video in separate files / tracks)</string></property>
-        </widget>
-       </item>
-       <item>
         <widget class="QCheckBox" name="cfg_rec_preview">
          <property name="text"><string>Show preview while recording</string></property>
         </widget>

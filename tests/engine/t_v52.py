@@ -107,26 +107,8 @@ pc = a.build_preview_command()
 v["shape1"].set("Rounded rectangle"); pump()
 pc = a.build_preview_command(); check("preview shape graph", "alphamerge" in " ".join(pc))
 
-# separate files: camera 2 rounded, camera 1 not
-v["shape1"].set("None")
-a.xcam[0]["on"].set(True); v["layout"].set(ffrec.LAYOUT_SEP); v["shape2"].set("Rounded rectangle"); v["round2"].set(40.0); v["box_s2"].set("None"); pump()
-r, outs = run_real(T_DIR + "/t52/sep.mp4")
-check(f"separate files with a shaped camera 2: rc={r.returncode}, {len(outs)} files", r.returncode == 0 and len(outs) >= 2)
-p1, p2 = png(outs[0]), png(outs[1])
-check("camera 1 file: plain corner (red)", pixel(p1, 3, 3)[0] > 150)
-check("camera 2 file: corner cut away", max(pixel(p2, 3, 3)) < 40)
-# multitrack
-v["layout"].set(ffrec.LAYOUT_TRACKS); pump()
-r, outs = run_real(T_DIR + "/t52/trk.mkv")
-check(f"multitrack with a shaped camera 2: rc={r.returncode}", r.returncode == 0)
-subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", outs[0], "-map", "0:v:1", "-frames:v", "1", T_DIR + "/t52/trk2.png"], timeout=60)
-check("track 2 corner cut away", os.path.exists(T_DIR + "/t52/trk2.png") and max(pixel(T_DIR + "/t52/trk2.png", 3, 3)) < 40)
-# preview grid with decoration
-v["layout"].set(ffrec.LAYOUT_SEP); v["preview_all"].set(True); pump()
-pc = a.build_preview_command(); check("grid preview has the shape", "alphamerge" in " ".join(pc))
-pc = a.build_command(T_DIR + "/t52/pv.mkv", preview=True); check("recording+preview command builds", "-filter_complex" in pc)
 # previews really deliver frames of the preview size
-v["layout"].set(ffrec.LAYOUT_SIDE); a.xcam[0]["on"].set(False); v["shape1"].set("Circle"); v["preview_all"].set(False); pump()
+v["layout"].set(ffrec.LAYOUT_SIDE); v["shape1"].set("Circle"); pump()
 pw, ph = a._preview_dims()
 pc = [x for x in fake_inputs(a.build_preview_command()) if x != "-nostdin"]; pc.insert(1, "-y")
 pc = [x for x in pc]

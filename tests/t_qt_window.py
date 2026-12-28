@@ -88,7 +88,7 @@ for name, old, want in (
         ("a camera alone, box chosen by hand", {"box_s1": "Transparent", "shape1": "Rectangle", "box_touched": "0"}, ("Rectangle", "Transparent 40%")),
         ("no box", {"box_s1": "None", "shape1": "Rectangle", "box_touched": "0", "layout": core.LAYOUT_PIP, "xcams": two}, ("None", "Transparent 40%")),
         ("two cameras joined", {"box_s1": "Solid", "shape1": "Rectangle", "box_touched": "", "layout": core.LAYOUT_SIDE, "xcams": two}, ("Rectangle", "Solid")),
-        ("two cameras in separate files", {"box_s1": "Solid", "shape1": "Rectangle", "box_touched": "", "layout": core.LAYOUT_SEP, "xcams": two}, ("None", "Transparent 40%")),
+        ("two cameras in separate files", {"box_s1": "Solid", "shape1": "Rectangle", "box_touched": "", "layout": "Separate files", "xcams": two}, ("None", "Transparent 40%")),
         ("on a background", {"box_s1": "Solid", "shape1": "Rectangle", "layout": core.LAYOUT_BG}, ("Rectangle", "Solid")),
         ("an ellipse", {"box_s1": "Transparent", "shape1": "Ellipse"}, ("Ellipse", "Transparent 40%")),
         ("an ellipse without an outline", {"box_s1": "None", "shape1": "Ellipse"}, ("Ellipse", "None")),

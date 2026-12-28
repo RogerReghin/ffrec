@@ -59,12 +59,6 @@ def run_real(path):
     r = subprocess.run(fin, capture_output=True, text=True, timeout=120)
     return r, outs
 
-# --- separate files: per-camera sound
-v["layout"].set(ffrec.LAYOUT_SEP); a.update()
-
-# --- tracks: one audio track per camera that has sound, titled
-v["layout"].set(ffrec.LAYOUT_TRACKS); a.update()
-
 # --- joined layouts have a single mix, of the sounds chosen for the cameras
 v["layout"].set(ffrec.LAYOUT_PIP); a.update()
 for k in ffrec.AUD_KEYS: v[k].set("None")
