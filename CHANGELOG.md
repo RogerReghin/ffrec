@@ -3,6 +3,10 @@
 Every version is one commit; `git diff vA..vB` (by commit) shows the exact changes.
 Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 
+## v1.65.10
+- Folder names with `'` and other special characters work in the text and picture effects, and when one encode feeds the file and the live
+  outputs. Before, ffmpeg stopped with an error.
+
 ## v1.65.9
 - New on the Preview tab: a button "Pause Camera N" for each network camera and video file that is used as a camera. It works during the preview
   and during a recording. The picture stands still, without sound, and everything else goes on. A video file then goes on from the same

@@ -6,7 +6,7 @@ qt/host.py joins the two. Started as a program, this file opens the window.
 Requirements (Ubuntu / Zorin), when it is not the AppImage: see README.md.
 """
 
-APP_VERSION = "v1.65.9"
+APP_VERSION = "v1.65.10"
 
 import functools
 import array
@@ -638,11 +638,8 @@ def _fx_label(tag):
 
 
 def _fpath(path):
-    """A file name inside a filter option."""
-    out = str(path).replace("\\", "\\\\")
-    for ch in ":',[];":
-        out = out.replace(ch, "\\" + ch)
-    return out
+    """A file name inside a filter option. ffmpeg reads it twice: as part of the graph, then as an option."""
+    return _escape(path, "\\':", "\\'[],;")
 
 
 def _font_file():
@@ -964,12 +961,16 @@ def fx_chain(catalog, stack, ctx=None):
     return ",".join(parts)
 
 
+def _escape(text, *turns):
+    """The text with \\ before special characters, once for each time that ffmpeg reads it (what is special then)."""
+    for special in turns:
+        text = "".join("\\" + ch if ch in special else ch for ch in str(text))
+    return text
+
+
 def tee_escape(text):
-    """A value inside the tee muxer's [options]: it splits on : and | and treats ' [ ] \\ specially."""
-    out = ""
-    for ch in str(text):
-        out += "\\" + ch if ch in "\\:'[]|, " else ch
-    return out
+    """A value inside the tee muxer's [options]: ffmpeg divides the text into outputs first, then into options."""
+    return _escape(text, "\\':]", "\\'|")
 
 
 def tee_member(fmt, target, **opts):
@@ -981,7 +982,7 @@ def tee_member(fmt, target, **opts):
             parts.append("select=\\'" + str(val).replace(",", "\\,") + "\\'")
         else:
             parts.append(f"{k}={tee_escape(val)}")
-    return "[" + ":".join(parts) + "]" + target
+    return "[" + ":".join(parts) + "]" + _escape(target, "\\'|")
 
 
 def hls_member(folder, seg_time=2, list_size=6):

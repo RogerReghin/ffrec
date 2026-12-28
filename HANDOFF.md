@@ -1,10 +1,12 @@
 # Where things stand
 
-Last updated 2026-12-26. Update this file when something here changes.
+Last updated 2026-12-28. Update this file when something here changes.
 
 ## Versions
 
-- **v1.65.9**: network cameras and video files can be paused (`SourceFeed` in `ffrec.py`). ffmpeg cannot pause one input, so each of them has an
+- **v1.65.10**, on the branch `folder-names`: names of files and folders are escaped twice (`_escape` in `ffrec.py`), as ffmpeg reads them. Not released yet.
+- The Windows port is on the branch `windows-port`, paused and without a version. Its `HANDOFF.md` tells where it stopped and how to go on.
+- v1.65.9: network cameras and video files can be paused (`SourceFeed` in `ffrec.py`). ffmpeg cannot pause one input, so each of them has an
   ffmpeg of its own that decodes it, and ffrec passes its pictures and sound on to the main ffmpeg as a Matroska stream in a pipe. In a
   command it is `@feed:SIZE:RATE:ADDRESS` until `_spawn` starts it. Only the camera test and a background video are still read directly.
 - v1.65.8, on `main`: a video as the background (`_bg_video` and `_bg_input` in `ffrec.py`), and `audio_delay` for own sounds (`_sound_graph`).

@@ -57,6 +57,18 @@ r = subprocess.run([sys.executable, "-c", "import importlib.util as u; s = u.spe
 check("1f ffrec.py can be loaded from any folder", r.stdout.strip() == "Default microphone", r.stderr)
 
 
+# file names inside filters and the options of the tee output: everything that is special there
+odd = tmp / "a:b, 'c'[d];e|f\\g"
+odd.mkdir()
+(odd / "t.txt").write_text("hello", encoding="utf-8")
+subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=d=1:s=320x240", "-frames:v", "1", str(odd / "p.png")], check=True)
+r = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=d=1:s=320x240", "-filter_complex", f"movie={ffrec._fpath(odd / 'p.png')}[p];[0:v][p]overlay[o]",
+                    "-map", "[o]", "-c:v", "libx264", "-flags", "+global_header", "-f", "tee",
+                    ffrec.tee_member("mp4", str(odd / "o.mp4")) + "|" + ffrec.tee_member("hls", str(odd / "i.m3u8"), hls_segment_filename=str(odd / "s%03d.ts"))],
+                   capture_output=True, text=True)
+check("1g strange folder names in filters and in tee", r.returncode == 0 and all((odd / n).exists() for n in ("p.png", "o.mp4", "i.m3u8", "s000.ts")), r.stderr[-500:])
+
+
 # ------------------------------------------------------------------ 2. the small functions: the commands of v1.64.1
 class Done:
     def __init__(self, out="", code=0):
