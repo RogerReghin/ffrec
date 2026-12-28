@@ -6,7 +6,7 @@ qt/host.py joins the two. Started as a program, this file opens the window.
 Requirements (Ubuntu / Zorin), when it is not the AppImage: see README.md.
 """
 
-APP_VERSION = "v1.65.10"
+APP_VERSION = "v1.65.11"
 
 import functools
 import array
@@ -189,10 +189,11 @@ DEFAULTS = {
     "sound_tracks": False,  # after the mix, also a track for each of its sounds
     "auto_sync": True,  # put all sources on one clock (one camera: fix the sound after recording)
     "layout": "Side by side",  # how several cameras share the picture (or separate files)
-    "box_s1": "Solid", "box_s2": "Solid", "box_s3": "Solid", "box_s4": "Solid",
+    "look": 2,          # how the shapes and boxes are saved; presets up to v1.65.10 do not have it, see new_look
+    "box_s1": "Transparent 40%", "box_s2": "Transparent 40%", "box_s3": "Transparent 40%", "box_s4": "Transparent 40%",
     "box_c1": "#ffffff", "box_c2": "#ffffff", "box_c3": "#ffffff", "box_c4": "#ffffff",
     "pos1": "full", "pos2": "br", "pos3": "bl", "pos4": "tr",   # picture-in-picture places
-    "shape1": "Rectangle", "shape2": "Rectangle", "shape3": "Rectangle", "shape4": "Rectangle",
+    "shape1": "None", "shape2": "None", "shape3": "None", "shape4": "None",    # None: the whole picture, without a box
     "round1": 18.0, "round2": 18.0, "round3": 18.0, "round4": 18.0,  # rounded rectangle: corner radius, % of the short side
     "bsize1": "Auto", "bsize2": "Auto", "bsize3": "Auto", "bsize4": "Auto",  # border thickness, px
     "mx1": 0, "mx2": 0, "mx3": 0, "mx4": 0,  # inset moved inside its place, % of its room there
@@ -200,13 +201,15 @@ DEFAULTS = {
     "aud1": "Mix of selected microphones", "aud2": "None", "aud3": "None", "aud4": "None",  # sound per camera
     "vdelay1": 0, "vdelay2": 0, "vdelay3": 0, "vdelay4": 0,  # ms a video source is held back
     "sdelay1": 0, "sdelay2": 0, "sdelay3": 0, "sdelay4": 0,  # ms its own sound is moved against its picture (-: earlier)
-    "box_touched": "",  # boxes (1-4) whose style or colour the user chose by hand
     "pip_grid": "3x3",  # the places grid: 2x2, 3x3, 4x4 or 5x5
     "bg_image": "",     # background layout: the picture behind the cameras ('' = black)
     "bg_arr": "Camera 1 big, others on the right (1x3)",
     "bg_size": "1920x1080",  # background layout: the size of the recorded video
     "bg_margin": 4,     # % of the width: space between the table and the edge of the picture
     "bg_gap": 1,        # % of the width: space between the cells of the table
+    "bg_audio": "No background audio",  # see BG_AUDIO
+    "bg_audio_file": "",
+    "bg_gain": 100,     # percent
     "camcfg": "{}",     # JSON: zoom, pan, flip, focus, image settings of cameras 2-4
     "xcams": "[]",      # JSON: the additional cameras [{"on": bool, "dev": label}]
     "xmics": "[]",      # JSON: the additional microphones [{"on": bool, "src": label, "gain": %}]
@@ -227,6 +230,10 @@ BG_SIZES = ("3840x2160", "3440x1440", "2560x1600", "2560x1440", "2560x1080", "20
             "1280x720", "1152x864", "1024x768", "1024x600", "960x540", "854x480", "800x600",
             "800x480", "720x576", "640x480")  # 4K down to VGA, every common screen size between
 BG_SIZES = tuple(sorted(BG_SIZES, key=lambda z: -int(z.split("x")[0]) * int(z.split("x")[1])))
+BG_AUDIO = ("No background audio", "Use movie clip's audio", "Use alternative audio file")
+# what the file dialog shows; everything else that ffmpeg can read is under "All files"
+SOUND_FILES = ("aac ac3 aif aifc aiff alac amr ape au caf dff dsf dts eac3 flac gsm m4a m4b mka mlp mp1 mp2 mp3 mpc oga ogg oma opus qcp ra rf64 "
+               "shn snd spx tak thd tta voc w64 wav weba wma wv 3gp asf avi f4v flv m2ts m4v mkv mov mp4 mpeg mpg mts ogv rm ts vob webm wmv").split()
 BG_KEYS = ("bg_image", "bg_arr", "bg_margin", "bg_gap", "bg_size")
 
 
@@ -1008,7 +1015,8 @@ AUDIO_KEYMAP = {"None": None, "Mix of all sources": "mix", AUD_MICS: "mics", AUD
 
 
 def is_mic(key):
-    """Is this sound a microphone? The others are the system sound ('sys') and the own sound of camera 1 to 4 ('c0'...)."""
+    """Is this sound a microphone? The others are the system sound ('sys'), the own sound of camera 1 to 4 ('c0'...) and
+    the background audio ('bg')."""
     return key == "mic" or key[:1] == "x"
 
 
@@ -1019,7 +1027,7 @@ def is_own(key):
 AUDIO_OLD_NAMES = {"Microphone": "Microphone 1", "Extra microphone 1": "Microphone 2",
                    "Extra microphone 2": "Microphone 3", "Extra microphone 3": "Microphone 4"}
 AUD_KEYS = ("aud1", "aud2", "aud3", "aud4")
-SHAPES = ("Rectangle", "Rounded rectangle", "Ellipse", "Circle")
+SHAPES = ("None", "Rectangle", "Rounded rectangle", "Ellipse", "Circle")
 SHAPE_KEYS = ("shape1", "shape2", "shape3", "shape4")
 BSIZE_KEYS = ("bsize1", "bsize2", "bsize3", "bsize4")
 ROUND_KEYS = ("round1", "round2", "round3", "round4")
@@ -1030,7 +1038,40 @@ BSIZES = ("Auto",) + tuple(str(x) for x in range(1, 41))
 VDELAY_KEYS = ("vdelay1", "vdelay2", "vdelay3", "vdelay4")
 SDELAY_KEYS = ("sdelay1", "sdelay2", "sdelay3", "sdelay4")
 BOXS_KEYS = ("box_s1", "box_s2", "box_s3", "box_s4")
-BOX_STYLES = ("Solid", "Transparent", "None")
+BOX_STYLES = ("None",) + tuple(f"Transparent {x}%" for x in range(20, 90, 10)) + ("Solid",)      # the number is the opacity
+
+
+def box_opacity(style):
+    """1.0 for a solid box, 0.4 for "Transparent 40%", 0 for "None"."""
+    if style == "None":
+        return 0
+    m = re.fullmatch(r"Transparent (\d+)%", str(style))
+    return int(m.group(1)) / 100 if m else 1.0
+
+
+def new_look(preset):
+    """The shape and box settings of a preset as they are since v1.65.11, when it is older: {setting: value}. Until then there was no
+    shape "None", and the box of a camera alone in its picture was only drawn after it was changed by hand ("box_touched").
+    What was seen stays: a camera without a visible box gets the shape None."""
+    if preset.get("look") == DEFAULTS["look"]:
+        return {}
+    try:
+        rows = json.loads(preset.get("xcams") or "[]")
+        used = [bool(preset.get("cam1_on", True))] + [bool(r.get("on")) for r in rows]
+    except (TypeError, ValueError, AttributeError):
+        used = [bool(preset.get("cam1_on", True))]
+    layout = preset.get("layout")
+    joined = layout == LAYOUT_BG or (sum(used) > 1 and layout not in SPLIT_LAYOUTS)
+    touched, out = str(preset.get("box_touched", "")).split(","), {"look": DEFAULTS["look"]}
+    for i in range(4):
+        shape, style = preset.get(SHAPE_KEYS[i], "Rectangle"), preset.get(BOXS_KEYS[i], "Solid")
+        seen = style != "None" and (str(i) in touched or (joined and i < len(used) and used[i]))
+        if shape not in SHAPES[2:]:
+            shape = "Rectangle" if seen else "None"
+        out[SHAPE_KEYS[i]] = shape
+        out[BOXS_KEYS[i]] = DEFAULTS["box_s1"] if shape == "None" or style == "Transparent" else "None" if style == "None" else "Solid"
+    return out
+
 POS_KEYS = ("pos1", "pos2", "pos3", "pos4")
 PIP_GRIDS = ("2x2", "3x3", "4x4", "5x5")  # how many places an inset can take
 PIP_LEGACY = {"tl": (0, 0), "tc": (0, 1), "tr": (0, 2), "ml": (1, 0), "mc": (1, 1),
@@ -1090,6 +1131,28 @@ def save_custom_inputs(items):
     os.makedirs(os.path.dirname(INPUTS_FILE), exist_ok=True)
     with open(INPUTS_FILE, "w", encoding="utf-8") as f:
         json.dump(items, f, indent=1)
+
+
+FIRST_SOURCES = [      # what the list of other sources has when ffrec is used for the first time
+    ("Network: Real live camera (University of Minnesota campus)", "https://csea-me-webcam.cse.umn.edu/mjpg/video.mjpg"),
+    ("Network: Real live camera (Iowa highway I-80)", "https://video.iowadot.gov/hls/councilbluffs/80tv040lb/playlist.m3u8"),
+    ("Network: Live TV (Deutsche Welle)", "https://dwamdstream102.akamaized.net/hls/live/2015525/dwstream102/index.m3u8"),
+    ("Network: Test pattern with beeps (Apple's sample)", "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_4x3/gear4/prog_index.m3u8"),
+    ("Network: Test video (Mux)", "https://test-streams.mux.dev/x36xhzz/url_0/193039199_mp4_h264_aac_hd_7.m3u8")]
+
+
+def first_run():
+    """Before the window opens. Without a file of presets this is the first time: the list of other sources gets some network
+    cameras. The file is written at once, so a camera that is deleted from the list does not come back."""
+    if os.path.exists(PRESETS_FILE):
+        return
+    try:
+        items = load_custom_inputs()
+        names, urls = {x["label"] for x in items}, {x["url"] for x in items}
+        save_custom_inputs(items + [{"label": label, "url": url} for label, url in FIRST_SOURCES if label not in names and url not in urls])
+        save_store(load_store())
+    except OSError:                              # (the window says it when something cannot be saved)
+        pass
 
 
 def clean_source(text):
@@ -1277,6 +1340,39 @@ def media_info(path, wait=True, ask=True):
     if wait or not net:
         p["thread"].join(12)
     return p["info"]
+
+
+_SOUNDS = {}              # path -> (stamp, what sound_info found)
+
+
+def sound_info(path):
+    """{"start": second} of a file with sound, or None. Kept until the file changes."""
+    try:
+        st = os.stat(path)
+        stamp = (st.st_mtime_ns, st.st_size)
+        if _SOUNDS.get(path, (None,))[0] != stamp:
+            run = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type:format=start_time", "-of", "json", "-i", path],
+                                 stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=10)
+            got = json.loads(run.stdout or "{}")
+            _SOUNDS[path] = (stamp, {"start": float(got.get("format", {}).get("start_time") or 0)} if got.get("streams") else None)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return _SOUNDS[path][1]
+
+
+def bg_sound(choice, clip, file):
+    """(the file whose sound is behind the recording, why there is none) for the settings bg_audio, bg_image and bg_audio_file."""
+    if choice not in BG_AUDIO[1:]:
+        return None, ""
+    path = os.path.expanduser(str(clip if choice == BG_AUDIO[1] else file).strip())
+    what = "background video" if choice == BG_AUDIO[1] else "audio file"
+    if not path:
+        return None, f"No {what} is chosen."
+    if not os.path.isfile(path):
+        return None, f"The {what} was not found."
+    if choice == BG_AUDIO[1] and (media_info("url:" + path) or {"still": True})["still"]:
+        return None, "The background is a picture: it has no sound."
+    return (path, "") if sound_info(path) else (None, f"The {what} has no sound.")
 
 
 def source_waiting(path):
@@ -1768,9 +1864,10 @@ class SoundPlayer:
     RATE, SECOND = 48000, 48000 * 4
     WAIT = 0.25                                  # seconds of sound that may wait here
 
-    def __init__(self, fd, device="default", volume=100, delay=0.0, log=None):
+    def __init__(self, fd, device="default", volume=100, delay=0.0, log=None, room=0):
+        """`room`: seconds that can come at once, for a file that ffmpeg reads ahead."""
         self.device, self.volume, self.on, self.log = device, volume, True, log or (lambda text: None)
-        self.delay = max(0.0, delay)
+        self.delay, self.room = max(0.0, delay), room
         self.fd, self.proc, self.ended, self.dropped = fd, None, False, 0
         self.parts, self.size, self.ready = [], 0, threading.Condition()
         for work in (self._read, self._write):
@@ -1778,7 +1875,7 @@ class SoundPlayer:
 
     def _read(self):
         self._add(bytes(int(self.delay * self.RATE) * 4))        # a sound that is held back
-        most, left = int((self.WAIT + self.delay) * self.SECOND), b""
+        most, left = int((self.WAIT + self.delay + self.room) * self.SECOND), b""
         while True:
             try:
                 data = os.read(self.fd, 7680)
@@ -1912,7 +2009,7 @@ def one_clock(cmd, delays=()):
         if "-stream_loop" in seg:
             # A file keeps its own times, from second 0. (With the time of day, ffmpeg adds the length of the file to it at
             # every repeat: the clock jumped ahead and the other sources waited for it, up to that long.)
-            more -= (media_info("url:" + src) or {"start": 0})["start"]
+            more -= (media_info("url:" + src) or sound_info(src) or {"start": 0})["start"]
             if "-itsoffset" in seg:
                 k = seg.index("-itsoffset")
                 more += float(seg[k + 1])
@@ -2278,7 +2375,7 @@ def shape_sdf(shape, w, h, corner=18):
     return f"((hypot((X+0.5-{cx})/{w / 2},(Y+0.5-{cy})/{h / 2})-1)*{min(w, h) / 2})"  # ellipse, circle
 
 
-def shape_masks(label, shape, w, h, t, fps, colour, alpha=1.0, outline=True, corner=18):
+def shape_masks(label, shape, w, h, t, fps, colour, alpha=1.0, corner=18):
     """Filter chains making the pictures [p] shaped: the cut-out and the outline are drawn once and
     repeated (a mask is the same in every frame). Returns (chains, name of the shaped picture)."""
     sdf = shape_sdf(shape, w, h, corner)
@@ -2286,7 +2383,7 @@ def shape_masks(label, shape, w, h, t, fps, colour, alpha=1.0, outline=True, cor
     rep = f"loop=-1:1,setpts=N/{fps}/TB"
     ch = [f"{src},geq=lum='255*clip(0.5-{sdf},0,1)',{rep}[m{label}]",
           f"[p{label}][m{label}]alphamerge[q{label}]"]
-    if not outline or t <= 0:
+    if t <= 0 or alpha <= 0:                     # no box: only the cut-out
         return ch, f"q{label}"
     ring = f"255*{alpha}*clip(0.5-{sdf},0,1)*(1-clip(0.5-({sdf}+{t}),0,1))"
     ch += [f"{src},geq=lum='{ring}',{rep}[r{label}]",
@@ -2638,7 +2735,20 @@ class Recorder:
             return keys
         want = {AUDIO_KEYMAP.get(self.v[AUD_KEYS[min(i, 3)]].get()) for i in ids}
         return [k for k in keys if k in want or "mix" in want or ("mics" in want and k != "sys")] + [
-            f"c{i}" for i in ids if self._own_sound(i)]
+            f"c{i}" for i in ids if self._own_sound(i)] + (["bg"] if self._bg_sound() else [])
+
+    def _bg_sound(self):
+        """The file whose sound is behind a recording with the background layout, or None."""
+        if self._solo is not None or self.v["layout"].get() != LAYOUT_BG:
+            return None
+        return bg_sound(*(self.v[k].get() for k in ("bg_audio", "bg_image", "bg_audio_file")))[0]
+
+    def _bg_gain(self):
+        return max(0, min(200, int(self.v["bg_gain"].get()))) / 100
+
+    @staticmethod
+    def _bg_sound_input(path):
+        return ["-thread_queue_size", "1024", "-stream_loop", "-1", "-re", "-i", path]
 
     def _own_sound(self, i):
         """Is the sound of camera i that of the video file or network camera itself?"""
@@ -2913,6 +3023,8 @@ class Recorder:
             return "Mix of the microphones" if key == "mics" else "Mix"
         if key == "sys":
             return "System sound"
+        if key == "bg":
+            return "Background audio"
         if is_own(key):
             i = int(key[1:])
             return f"Camera {i + 1}: {(self.v['device'] if i == 0 else self.xcam[i - 1]['dev']).get()}"
@@ -2971,19 +3083,16 @@ class Recorder:
         return self.v[SHAPE_KEYS[min(idx, 3)]].get()
 
     def _deco_on(self, idx):
-        """Is the look (shape, box) of a picture that is not part of a joined picture wanted? Not
-        until the user chose one: a shape, or a box style/colour/size by hand."""
-        if self._shape_of(idx) != "Rectangle":
-            return True
-        return (str(min(idx, 3)) in self.v["box_touched"].get().split(",")
-                and self.v[BOXS_KEYS[min(idx, 3)]].get() != "None")
+        """Has the picture of this camera a shape or a box? (A rectangle without a box is the whole picture.)"""
+        shape = self._shape_of(idx)
+        return shape != "None" and (shape != "Rectangle" or self.v[BOXS_KEYS[min(idx, 3)]].get() != "None")
 
     def _deco(self, src, dst, idx, w, h, fps, k=1.0):
         """Filter chains giving the picture [src] (exactly w x h) the shape and box of camera idx, as
         [dst]. Returns (chains, (w, h) of the result: a circle is cut to its middle square)."""
         shape = self._shape_of(idx)
         tag = f"d{dst}"
-        if shape == "Rectangle":
+        if shape in ("None", "Rectangle"):
             box = self.box_filter(idx, w, h, k)
             return [f"[{src}]{box or 'null'}[{dst}]"], (w, h)
         parts = []
@@ -2991,14 +3100,12 @@ class Recorder:
             w = h = _even(min(w, h))
             parts.append(f"crop={w}:{h}")
         parts += ["format=yuv420p", "setsar=1"]
-        style = self.v[BOXS_KEYS[min(idx, 3)]].get()
         colour = self.v[BOX_KEYS[min(idx, 3)]].get()
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", colour):
             colour = "#ffffff"
         fc = [f"[{src}]" + ",".join(parts) + f"[p{tag}]"]
         chain, last = shape_masks(tag, shape, w, h, self._border_px(idx, w, h, k), fps, colour[1:],
-                                  alpha=0.4 if style == "Transparent" else 1.0,
-                                  outline=style != "None", corner=self._corner_of(idx))
+                                  alpha=box_opacity(self.v[BOXS_KEYS[min(idx, 3)]].get()), corner=self._corner_of(idx))
         fc += chain
         fc.append(f"color=c=black:s={w}x{h}:r={fps}[bk{tag}]")
         fc.append(f"[bk{tag}][{last}]overlay=0:0:shortest=1,format=yuv420p[{dst}]")
@@ -3059,14 +3166,14 @@ class Recorder:
         return fx, fy
 
     def box_filter(self, idx, cw, ch, k=1.0):
-        """drawbox for the picture of camera number idx (0 = main); '' for 'None'."""
-        style = self.v[BOXS_KEYS[min(idx, 3)]].get()
-        if style == "None":
+        """drawbox for the picture of camera number idx (0 = main); '' without a shape or a box."""
+        if not self._deco_on(idx):
             return ""
         c = self.v[BOX_KEYS[min(idx, 3)]].get()
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", c):
             c = "#ffffff"
-        alpha = "@0.4" if style == "Transparent" else ""
+        opacity = box_opacity(self.v[BOXS_KEYS[min(idx, 3)]].get())
+        alpha = f"@{opacity:g}" if opacity < 1 else ""
         t = self._border_px(idx, cw, ch, k)
         return f"drawbox=x=0:y=0:w=iw:h=ih:color=0x{c[1:]}{alpha}:t={t}"
 
@@ -4158,6 +4265,7 @@ class Recorder:
     def _add_players(self, cmd, multi, recording=False):
         """The command with one more output for each video file or network camera that is used with its own sound; see
         _start_players. `multi`: the command holds the sources back by their Delay."""
+        self._player_room = {}
         self._player_pipes, n, ids, more = [], -1, self._ctl_ids(), []
         held = max(0, -int(self._values()["audio_delay"])) / 1000.0 if recording else 0      # the pictures are later: see _build_multi
         for k in [k for k, a in enumerate(cmd) if a == "-i"]:
@@ -4180,6 +4288,20 @@ class Recorder:
                 self._player_pipes.append((r, w, (self._vdelay(i) if multi else 0) + self._sdelay(i) + wait + held))
                 ids = [x for x in ids if x != i]            # (the same file can also be the background)
                 cmd = cmd + ["-map", f"{n}:a:0", "-af", f"{fill},{AHEAD}", "-ac", "2", "-ar", str(SoundPlayer.RATE), "-f", "s16le", f"pipe:{w}"]
+        path = self._bg_sound()
+        if path:
+            n = max((n for n, k in enumerate(k for k, a in enumerate(cmd) if a == "-i") if cmd[k + 1] == path), default=None)
+            ahead = f",{AHEAD}"
+            if n is None:
+                ahead = ""           # (ffmpeg would never read an input that only an output an hour ahead needs)
+                k = max(k for k, a in enumerate(cmd) if a == "-i") + 2      # a preview has no sound of its own: one more input
+                n, cmd = cmd.count("-i"), cmd[:k] + self._bg_sound_input(path) + cmd[k:]
+            r, w = os.pipe()
+            self._player_pipes.append((r, w, held))
+            if "-readrate_initial_burst" in cmd:
+                self._player_room[r] = READ_AHEAD + 1
+            cmd = cmd + ["-map", f"{n}:a:0", "-af", f"volume={self._bg_gain():.2f},aresample=async=1:min_hard_comp=0.005{ahead}", "-ac", "2", "-ar", str(SoundPlayer.RATE),
+                         "-f", "s16le", f"pipe:{w}"]
         for k in reversed(more):
             cmd = cmd[:k] + ["-thread_type", "slice"] + cmd[k:]
         return cmd
@@ -4190,7 +4312,8 @@ class Recorder:
         for r, w, delay in self._player_pipes:
             os.close(w)
             if started:
-                self._players.append(SoundPlayer(r, self.v["listen_dev"].get(), self.v["listen_vol"].get(), delay, self.lines.put))
+                self._players.append(SoundPlayer(r, self.v["listen_dev"].get(), self.v["listen_vol"].get(), delay, self.lines.put,
+                                                 self._player_room.get(r, 0)))
             else:
                 os.close(r)
         self._player_pipes = []
@@ -4198,7 +4321,7 @@ class Recorder:
     def heard_twice(self):
         """Is the played sound also recorded as part of the system sound?"""
         dev = self.v["listen_dev"].get()
-        return "sys" in self.sounds_in_use() and any(self._own_sound(i) for i in self._ctl_ids()) and (
+        return "sys" in self.sounds_in_use() and any(is_own(k) or k == "bg" for k in self.sounds_in_use()) and (
             dev == "default" or dev + ".monitor" == default_monitor())
 
     def _start_preview(self):
@@ -4684,8 +4807,8 @@ class Recorder:
             multi = n > 1 or bgl
             inset = bgl or (layout == LAYOUT_PIP and n > 1 and positions[i] != "full")
             offsets.append(self._move_frac(ids[i]) if inset else (0.0, 0.0))
-            shape = self._shape_of(ids[i]) if multi else "Rectangle"
-            if shape == "Rectangle":
+            shape = self._shape_of(ids[i]) if multi else "None"
+            if shape in ("None", "Rectangle"):
                 if noup:
                     parts += [f"scale=min(iw\\,{cw}):min(ih\\,{ch}):force_original_aspect_ratio=decrease",
                               "format=yuv420p"]
@@ -4711,13 +4834,12 @@ class Recorder:
             parts += [f"scale={w}:{h}:force_original_aspect_ratio=increase", f"crop={w}:{h}",
                       "format=yuv420p", "setsar=1"]
             fc.append(f"[{i}:v]" + ",".join(parts) + f"[p{i}]")
-            style = self.v[BOXS_KEYS[min(ids[i], 3)]].get()
             colour = self.v[BOX_KEYS[min(ids[i], 3)]].get()
             if not re.fullmatch(r"#[0-9a-fA-F]{6}", colour):
                 colour = "#ffffff"
             chain, last = shape_masks(
                 i, shape, w, h, self._border_px(ids[i], w, h, k), fps, colour[1:],
-                alpha=0.4 if style == "Transparent" else 1.0, outline=style != "None",
+                alpha=box_opacity(self.v[BOXS_KEYS[min(ids[i], 3)]].get()),
                 corner=self._corner_of(ids[i]))
             fc += chain
             if inset:
@@ -4757,7 +4879,8 @@ class Recorder:
         adel += self.extra_mic_delays()
         keys = self.sounds_in_use()                   # (in the same order as asrc)
         own = [k for k in keys if is_own(k)]          # these come with the picture: no input of their own
-        return asrc + [(None, 1.0)] * len(own), adel + [0.0] * len(own), keys
+        behind = ["bg"] if "bg" in keys else []       # (always the last one)
+        return asrc + [(None, 1.0)] * len(own) + [(None, self._bg_gain()) for _ in behind], adel + [0.0] * len(own + behind), keys
 
     def _sound_graph(self, v, asrc, akeys, nums, plan, test=False, split=False):
         """Filter chains from the sound inputs (their input numbers are `nums`) to what `plan` asks for (see
@@ -4794,6 +4917,10 @@ class Recorder:
                 moved = self._sdelay(int(akeys[j][1:])) + max(-5000, min(5000, int(v["audio_delay"]))) / 1000.0
                 if abs(moved) > 0.0005:
                     chain.insert(-1, f"asetpts=PTS+({moved:.3f})/TB")
+            if akeys[j] == "bg":
+                chain[-1] += ":min_hard_comp=0.005"               # (it starts again too)
+                if int(v["audio_delay"]) > 0:
+                    chain.insert(-1, f"asetpts=PTS+({min(5000, int(v['audio_delay'])) / 1000.0:.3f})/TB")
             if mic_fx and is_mic(akeys[j]):
                 chain.append(mic_fx)
             if own:                           # its own track is taken before the ducking
@@ -4932,13 +5059,17 @@ class Recorder:
             cmd += self._bg_input()
         # ---- audio inputs
         base = n + (1 if bg_idx is not None else 0)
+        behind = bg_idx                               # the background audio: of the clip that is an input already, or of another file
+        if "bg" in akeys and v["bg_audio"] != BG_AUDIO[1]:
+            behind, base = base, base + 1
+            cmd += self._bg_sound_input(self._bg_sound())
         for (src, _g), d in zip(asrc, adel):
             if src is None:
                 continue
             tot = max(0.0, delay) + d  # the audio delay (positive) + this microphone's Delay
             cmd += (["-thread_queue_size", "1024"] + (["-itsoffset", f"{tot:.3f}"] if tot > 0 else [])
                     + ["-f", "pulse", "-i", src])
-        nums = [ids.index(int(a[1:])) if is_own(a) else base + j for j, a in enumerate(akeys)]
+        nums = [ids.index(int(a[1:])) if is_own(a) else behind if a == "bg" else base + j for j, a in enumerate(akeys)]
         mixed = self._in_mix(akeys, separate)
 
         # ---- filter graph
@@ -4956,7 +5087,7 @@ class Recorder:
             srcs = [src0] + [tuple(int(x) for x in sizes[k].split("x")) for k in range(1, n)]
             fc += self._compose_graph(pres, cells, layout, W, H, fps, ids, positions, srcs=srcs,
                                       bg_idx=bg_idx)
-            if any(map(is_own, akeys)):
+            if any(is_own(a) or a == "bg" for a in akeys):
                 # The joined picture changes whenever one of its sources does, up to twice per frame, and the encoder then
                 # runs two frames late: too much beside the sound of the same file.
                 fc = [f.replace("[m0]", "[j0]") for f in fc] + [f"[j0]fps={fps}[m0]"]
@@ -5135,7 +5266,7 @@ class Recorder:
         cmd = rewrite_inputs(self._build_command_raw(out_path, preview, test), feed=not test)
         self._timed = {}
         if (not test and self.v["auto_sync"].get() and self.main_cam() is not None
-                and (self.src_kind() != "camera" or self.extra_cams())):
+                and (self.src_kind() != "camera" or self.extra_cams() or self._bg_sound())):
             cmd, self._timed = one_clock(cmd)
             cmd = read_ahead(cmd)
         return cmd     # (one camera with its sound is corrected afterwards: see _maybe_fix_sync)
@@ -5940,6 +6071,12 @@ class Recorder:
         for key in used:
             if is_own(key):
                 self._log("Sound: " + self._sound_name(key) + ", its own sound.")
+            elif key == "bg":
+                self._log(f"Sound: background audio: {os.path.basename(self._bg_sound())}, volume {self._bg_gain() * 100:.0f}%.")
+        if self.v["layout"].get() == LAYOUT_BG:
+            why = bg_sound(*(self.v[k].get() for k in ("bg_audio", "bg_image", "bg_audio_file")))[1]
+            if why:
+                self._log("⚠ No background audio: " + why)
         for who, label in labels:
             src = self.mic_map.get(label, label)
             info = source_info(src)

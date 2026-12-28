@@ -149,7 +149,7 @@ def widget_set(w, value):
             w.setText(c)
             q = QColor(c)                        # how bright the eye sees it (yellow is bright, blue is dark)
             lum = (299 * q.red() + 587 * q.green() + 114 * q.blue()) // 1000
-            w.setStyleSheet(f"background-color: {c}; color: {'#000' if lum > 140 else '#fff'};")
+            w.setStyleSheet(f"QPushButton:enabled {{ background-color: {c}; color: {'#000' if lum > 140 else '#fff'}; }}")
     finally:
         w.blockSignals(False)
 

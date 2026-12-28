@@ -79,8 +79,8 @@ a.xcam[0]["on"].set(False); pump()
 v["layout"].set(ffrec.LAYOUT_SIDE); pump()
 
 # defaults: a single camera is untouched
-for k in ffrec.SHAPE_KEYS: v[k].set("Rectangle")
-v["box_touched"].set(""); v["box_s1"].set("Solid"); pump()
+for k in ffrec.SHAPE_KEYS: v[k].set("None")
+pump()
 cmd = a.build_command(T_DIR + "/t52/plain.mp4")
 check("plain single camera: no filter graph (as before)", "-filter_complex" not in cmd)
 
@@ -108,7 +108,7 @@ v["shape1"].set("Rounded rectangle"); pump()
 pc = a.build_preview_command(); check("preview shape graph", "alphamerge" in " ".join(pc))
 
 # separate files: camera 2 rounded, camera 1 not
-v["shape1"].set("Rectangle"); v["box_s1"].set("None"); v["box_touched"].set("")
+v["shape1"].set("None")
 a.xcam[0]["on"].set(True); v["layout"].set(ffrec.LAYOUT_SEP); v["shape2"].set("Rounded rectangle"); v["round2"].set(40.0); v["box_s2"].set("None"); pump()
 r, outs = run_real(T_DIR + "/t52/sep.mp4")
 check(f"separate files with a shaped camera 2: rc={r.returncode}, {len(outs)} files", r.returncode == 0 and len(outs) >= 2)

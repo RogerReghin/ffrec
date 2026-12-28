@@ -96,6 +96,9 @@ check("3d position slider snaps to its step", win.cfg["mx1"] % 5 == 0)
 seen = []
 orig = qtbase.ask_colour
 qtbase.ask_colour = lambda *a, **k: (seen.append(1), "#ff0000")[1]
+v.get("cfg_box_c1").click()
+check("3e1 there is no colour to pick without a shape", not seen)
+v.get("cfg_shape1").setCurrentText("Rectangle")
 try:
     v.get("cfg_box_c1").click()
 finally:

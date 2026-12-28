@@ -112,7 +112,7 @@
          <item>
           <widget class="QCheckBox" name="cfg_listen">
            <property name="text"><string>Listen to network cameras and video files</string></property>
-           <property name="toolTip"><string>Plays the sound of every camera whose Sound is its own (Video tab, Sources), together with the preview</string></property>
+           <property name="toolTip"><string>Plays the sound of every camera whose Sound is its own (Video tab, Sources) and the background audio (Video tab, Layout), together with the preview</string></property>
           </widget>
          </item>
          <item>

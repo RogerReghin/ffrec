@@ -605,6 +605,7 @@ class Window(QMainWindow):
     def _cfg_of(self, store, preset):
         cfg = dict(self.core.DEFAULTS)
         cfg.update(store["presets"][preset])
+        cfg.update(self.core.new_look(store["presets"][preset]))
         if not cfg.get("folder"):
             cfg["folder"] = self.core.default_videos_dir()
         return normalise(self.core, cfg)
@@ -941,6 +942,8 @@ def main(argv=None):
     core = load_core()
     if args.presets:
         use_presets_file(core, args.presets)
+    else:
+        core.first_run()
     app = QApplication(["ffrec"])                # (the name X11 desktops see)
     # The window is hidden while a screen is recorded. Closing a preview window or a message then must not end
     # the program and leave ffmpeg running: only closing the main window ends it.

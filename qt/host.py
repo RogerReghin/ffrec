@@ -55,6 +55,8 @@ def normalise(core, cfg):
     pick("acodec", core.AUDIO_CODECS, "AAC")
     pick("bg_arr", core.BG_ARRANGEMENTS)
     pick("bg_size", core.BG_SIZES)
+    pick("bg_audio", core.BG_AUDIO)
+    clamp(("bg_gain",), 0, 200)
     pick("stream_res", core.STREAM_RES)
     pick("layout", core.LAYOUTS, core.LAYOUTS[0])
     pick("pip_grid", core.PIP_GRIDS, "3x3")
@@ -62,13 +64,13 @@ def normalise(core, cfg):
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", str(cfg.get(k, ""))):
             cfg[k] = "#ffffff"
     for k in core.BOXS_KEYS:
-        pick(k, core.BOX_STYLES, "Solid")
+        pick(k, core.BOX_STYLES)
     clamp(core.VDELAY_KEYS, 0, 5000)
     for k in core.AUD_KEYS:
         old = core.AUDIO_OLD_NAMES.get(cfg.get(k), cfg.get(k))
         cfg[k] = old if old in core.AUDIO_CHOICES else d[k]
     for k in core.SHAPE_KEYS:
-        pick(k, core.SHAPES, "Rectangle")
+        pick(k, core.SHAPES)
     for k in core.ROUND_KEYS:                    # 0 was saved by mistake up to v1.63.0 (the field allowed nothing else)
         if cfg.get(k) == 0:
             cfg[k] = d[k]
@@ -719,7 +721,7 @@ class Host(QObject):
                 + c.BOX_KEYS + c.BOXS_KEYS + c.POS_KEYS + c.SHAPE_KEYS + c.ROUND_KEYS + c.BSIZE_KEYS
                 + c.MX_KEYS + c.MY_KEYS)
         if self.v["listen"].get():               # also what is heard
-            keys += ("listen",) + c.AUD_KEYS + c.SDELAY_KEYS + c.VDELAY_KEYS
+            keys += ("listen",) + c.AUD_KEYS + c.SDELAY_KEYS + c.VDELAY_KEYS + ("bg_audio", "bg_audio_file", "bg_gain")
         view = ("zoom_mode", "zoom_digital", "pan_x", "pan_y", "flip_h", "flip_v")
         return ([self.v[k].get() for k in keys], [r for r in self.extras("cam") if r["on"]],
                 [[cam["cfg"][k] for k in view] for cam in self.cams])

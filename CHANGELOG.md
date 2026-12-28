@@ -3,6 +3,15 @@
 Every version is one commit; `git diff vA..vB` (by commit) shows the exact changes.
 Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 
+## v1.65.11
+- Shape and box (Video tab, Appearance): a camera has the shape "None" by default, the whole picture without a box. Every other shape has its box
+  at once, also around a camera that is alone in the picture. The box is "None" (only the shape is cut out), "Transparent 20%" to
+  "Transparent 80%" (its opacity) or "Solid". The default is "Transparent 40%", the "Transparent" of before. Presets look as before.
+- Background image layout: background audio. "No background audio" (as before), the sound of the background video, or another audio file, with a
+  volume. It starts again at its end, and is mixed with the other sounds. "Listen" on the Preview tab plays it too.
+- The first time that ffrec starts, "Other Sources" has five public network cameras and test videos. A deleted one does not come back.
+- Without any camera, ffrec no longer opens a network camera that nobody chose.
+
 ## v1.65.10
 - Folder names with `'` and other special characters work in the text and picture effects, and when one encode feeds the file and the live
   outputs. Before, ffmpeg stopped with an error.

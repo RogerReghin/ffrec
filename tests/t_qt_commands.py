@@ -117,8 +117,8 @@ for n in range(int(os.environ.get("RANDOM_PRESETS", 40))):        # and presets 
          "xcams": XC(*[{"on": pick(True, False), "dev": d, "res": pick("Auto", *MODES), "fps": pick("Auto", "30")} for d in ("CamB", "CamC", "CamD")]),
          "xmics": XC({"on": pick(True, False), "src": "Mic B", "gain": pick(50, 100), "delay": pick(0, 300)}),
          "vfx": json.dumps({pick("0", "1"): [{"f": pick("eq", "blur", "sharpen"), "on": True, "p": {}}]})}
-    for i in range(4):
-        p.update({core.SHAPE_KEYS[i]: pick(*core.SHAPES), core.BOXS_KEYS[i]: pick(*core.BOX_STYLES), core.BSIZE_KEYS[i]: pick("Auto", "8"),
+    for i in range(4):                           # (the shapes and boxes of v1.65.10: old presets keep their look)
+        p.update({core.SHAPE_KEYS[i]: pick("Rectangle", "Rounded rectangle", "Ellipse", "Circle"), core.BOXS_KEYS[i]: pick("Solid", "Transparent", "None"), core.BSIZE_KEYS[i]: pick("Auto", "8"),
                   core.MX_KEYS[i]: pick(0, 30, -60), core.VDELAY_KEYS[i]: pick(0, 250), core.AUD_KEYS[i]: pick("None", "Mix of all sources", "Microphone 1")})
     SCEN[f"random_{n}"] = p
 

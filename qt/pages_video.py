@@ -35,7 +35,7 @@ class EnginePage(SettingsPage):
 
 class VideoPage(SourceList, EnginePage):
     """Sources, Other Sources (sources.py), Layout, Appearance and Encoding."""
-    STATIC = (("layout", "LAYOUTS"), ("bg_arr", "BG_ARRANGEMENTS"), ("bg_size", "BG_SIZES"),
+    STATIC = (("layout", "LAYOUTS"), ("bg_arr", "BG_ARRANGEMENTS"), ("bg_size", "BG_SIZES"), ("bg_audio", "BG_AUDIO"),
               ("pip_grid", "PIP_GRIDS"), ("capture", "CAPTURE_MODES"), ("codec", "VIDEO_CODECS"),
               ("preset", "ENC_PRESETS"), ("hwapi", "HW_APIS"), ("rc", "RATE_MODES"),
               ("container", "CONTAINERS"))
@@ -143,7 +143,8 @@ class VideoPage(SourceList, EnginePage):
     def settle_cameras(self):
         """Saved names or paths become labels; an additional camera without a valid choice gets one."""
         core = self.core
-        main = core.match_label(self.cfg.get("device", ""), self.cam_map, self.cam_labels[0])
+        first = next((x for x in self.cam_labels if not core.is_network(str(self.path_of(x)).removeprefix("url:"))), self.cam_labels[0])
+        main = core.match_label(self.cfg.get("device", ""), self.cam_map, first)     # (no network camera is opened that nobody chose)
         self.put_setting("device", main)
         widget_set(self.bound["device"], main) if "device" in self.bound else None
         cams = self.camera_labels()
@@ -391,29 +392,8 @@ class VideoPage(SourceList, EnginePage):
         finally:
             self._resolving = False
 
-    def box_touched(self, key):
-        """The style, colour or size of a border was chosen by hand: it is drawn from now on, also around a camera
-        that is alone in the picture (ffrec's _deco_on), and auto_box leaves it alone."""
-        for keys in (self.core.BOXS_KEYS, self.core.BOX_KEYS, self.core.BSIZE_KEYS):
-            if key in keys:
-                touched = set(str(self.cfg.get("box_touched", "")).split(",")) | {str(keys.index(key))}
-                self.cfg["box_touched"] = ",".join(sorted(x for x in touched if x))
-
-    def _changed(self, key):                     # a change by the person, not by the program
-        self.box_touched(key)
-        super()._changed(key)
-
-    def auto_box(self):
-        """A shared desktop gets no border unless one was asked for; cameras have the "Solid" one."""
-        want = "None" if self.is_screen(self.path_of(self.cfg.get("device", ""))) else "Solid"
-        if "0" not in str(self.cfg.get("box_touched", "")).split(",") and self.cfg.get("box_s1") in ("Solid", "None"):
-            self.put_setting("box_s1", want)
-            if "box_s1" in self.bound:
-                widget_set(self.bound["box_s1"], want)
-
     def changes(self):
-        return {**super().changes(), "box_touched": self.cfg.get("box_touched", ""),
-                **{k: self.cfg[k] for k in self.core.POS_KEYS if k in self.cfg}}      # (their buttons are no cfg_ fields)
+        return {**super().changes(), **{k: self.cfg[k] for k in self.core.POS_KEYS if k in self.cfg}}      # (their buttons are no cfg_ fields)
 
     def keep_sound(self):
         """Camera 1 is off and no camera in use has a sound: the first one takes over the Sound choice of Camera 1, so
@@ -431,7 +411,6 @@ class VideoPage(SourceList, EnginePage):
         if key in ("cam1_on", "cam2_on", "cam3_on", "cam4_on"):
             self.keep_sound()
         if key == "device":
-            self.auto_box()
             self.as_original("")
             self.fill_modes()
             self.use_own_sound(1)
@@ -597,6 +576,13 @@ class VideoPage(SourceList, EnginePage):
         if "bg_image" in self.bound:
             self.bound["bg_image"].setText("")
 
+    def on_bg_audio_browse(self):
+        kinds = " ".join(f"*.{x} *.{x.upper()}" for x in self.core.SOUND_FILES)
+        path, _f = QFileDialog.getOpenFileName(self.widget, "Background audio", self.cfg.get("bg_audio_file") or self.cfg.get("bg_image", ""),
+                                               f"Audio files, and videos with sound ({kinds});;All files (*)", options=QFileDialog.HideNameFilterDetails)
+        if path and "bg_audio_file" in self.bound:
+            self.bound["bg_audio_file"].setText(path)
+
     def _centre(self, n):
         for key in (f"mx{n}", f"my{n}"):
             self.put_setting(key, 0)         # also when the slider already shows 0 and sends nothing
@@ -649,10 +635,11 @@ class VideoPage(SourceList, EnginePage):
             self.enable(f"cfg_vdelay{i + 1}", on)
             self.enable(f"cfg_sdelay{i + 1}", on and cfg.get(f"aud{i + 1}") == core.AUD_OWN and bool(self.own_sound(i + 1)))
             self.enable(f"cfg_aud{i + 1}", on)
-            self.enable(f"cfg_box_s{i + 1}", on)
-            self.enable(f"cfg_box_c{i + 1}", on)
             self.enable(f"cfg_shape{i + 1}", on)
-            self.enable(f"cfg_bsize{i + 1}", on)
+            shaped = on and cfg.get(f"shape{i + 1}") != "None"
+            self.enable(f"cfg_box_s{i + 1}", shaped)
+            for part in ("box_c", "bsize"):
+                self.enable(f"cfg_{part}{i + 1}", shaped and cfg.get(f"box_s{i + 1}") != "None")
             self.enable(f"cfg_round{i + 1}", on and cfg.get(f"shape{i + 1}") == "Rounded rectangle")
             movable = on and joined and ((lay == core.LAYOUT_PIP and self.pos_of(i) != "full")
                                          or (lay == core.LAYOUT_BG and (i == 0 or exists)))
@@ -678,6 +665,14 @@ class VideoPage(SourceList, EnginePage):
         for name in ("cfg_bg_image", "btn_bg_browse", "btn_bg_clear", "cfg_bg_margin", "cfg_bg_gap",
                      "cfg_bg_arr", "cfg_bg_size"):
             self.enable(name, bg_on)
+        sound = cfg.get("bg_audio")
+        for name in ("label_bg_gain", "cfg_bg_gain", "val_bg_gain"):
+            self.show(name, sound != core.BG_AUDIO[0])
+        for name in ("label_bg_audio_file", "cfg_bg_audio_file", "btn_bg_audio_browse"):
+            self.show(name, sound == core.BG_AUDIO[2])
+        why = core.bg_sound(sound, cfg.get("bg_image"), cfg.get("bg_audio_file"))[1] if bg_on else ""
+        self.say("lbl_bg_audio_note", why)
+        self.show("lbl_bg_audio_note", bool(why))
         self.enable("cfg_pip_grid", pip and any_cam)
         self.refresh_pos_buttons(pip and any_cam)
         # notes

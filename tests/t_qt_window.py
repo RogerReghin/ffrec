@@ -54,24 +54,48 @@ w = make()
 e, v = w.engine, w.video
 v.get("cfg_hw").setChecked(False)
 record = lambda: " ".join(map(str, e.build_command(str(tmp / "o.mp4"))))
-check("1a a camera alone has no border until one is chosen", "drawbox" not in record())
-v.get("cfg_bsize1").setCurrentText("8")
-check("1b a border size chosen by hand is drawn", "drawbox" in record(), record())
+shape, box = v.get("cfg_shape1"), v.get("cfg_box_s1")
+check("1a a new preset has no shape, and a box of 40% that is not used", all(w.cfg[f"shape{i}"] == "None" and w.cfg[f"box_s{i}"] == "Transparent 40%" for i in (1, 2, 3, 4)) and shape.currentText() == "None"
+      and "drawbox" not in record() and not any(v.get(f"cfg_{x}1").isEnabled() for x in ("box_s", "box_c", "bsize", "round")))
+check("1b the lists", [box.itemText(i) for i in range(box.count())] == ["None"] + [f"Transparent {x}%" for x in (20, 30, 40, 50, 60, 70, 80)] + ["Solid"]
+      and [shape.itemText(i) for i in range(shape.count())] == ["None", "Rectangle", "Rounded rectangle", "Ellipse", "Circle"])
+shape.setCurrentText("Rectangle")
+check("1c a rectangle has its box at once, also around a camera alone", "color=0xffffff@0.4:" in record() and box.isEnabled() and v.get("cfg_box_c1").isEnabled(), record())
+for text, want in (("Solid", "color=0xffffff:"), ("Transparent 20%", "color=0xffffff@0.2:"), ("Transparent 80%", "color=0xffffff@0.8:")):
+    box.setCurrentText(text)
+    check(f"1d {text}", want in record(), record())
+shape.setCurrentText("Circle")
+check("1e the opacity of the other shapes", "255*0.8*" in record(), record())
+box.setCurrentText("None")
+check("1e2 a cut-out without a box", "alphamerge" in record() and record().count("alphamerge") == 1 and box.isEnabled() and not v.get("cfg_box_c1").isEnabled() and not v.get("cfg_bsize1").isEnabled(), record())
+shape.setCurrentText("Rectangle")
+check("1e3 a rectangle without a box is the whole picture", "drawbox" not in record() and "-filter_complex" not in record(), record())
+box.setCurrentText("Transparent 80%")
 w.close()
-check("1c the choice is saved", json.loads((tmp / "presets.json").read_text())["presets"]["Default"].get("box_touched") == "0")
 w = make()
 e, v = w.engine, w.video
-check("1d and is still there the next time", "drawbox" in record())
-v.get("cfg_box_s1").setCurrentText("None")
-check("1e and can be taken away", "drawbox" not in record())
-w.close()
-(tmp / "presets.json").unlink()
-w = make()
-e, v = w.engine, w.video
+check("1f the choice is saved", w.cfg["shape1"] == "Rectangle" and "color=0xffffff@0.8:" in record())
+v.get("cfg_shape1").setCurrentText("None")
+check("1g and can be taken away", "drawbox" not in record())
 v.get("cfg_device").setCurrentText("Screen X")
-check("1f a screen gets no border by itself", w.cfg["box_s1"] == "None" and v.get("cfg_box_s1").currentText() == "None")
 v.get("cfg_device").setCurrentText("CamA")
-check("1g and a camera has it again", w.cfg["box_s1"] == "Solid" and not w.cfg["box_touched"])
+check("1h another camera or a screen changes nothing", w.cfg["shape1"] == "None" and w.cfg["box_s1"] == "Transparent 80%")
+
+# 1i. presets of v1.65.10 and older look as before
+two = json.dumps([{"on": True, "dev": "CamB"}])
+for name, old, want in (
+        ("a camera alone, box never touched", {"box_s1": "Solid", "shape1": "Rectangle", "box_touched": ""}, ("None", "Transparent 40%")),
+        ("a camera alone, box chosen by hand", {"box_s1": "Transparent", "shape1": "Rectangle", "box_touched": "0"}, ("Rectangle", "Transparent 40%")),
+        ("no box", {"box_s1": "None", "shape1": "Rectangle", "box_touched": "0", "layout": core.LAYOUT_PIP, "xcams": two}, ("None", "Transparent 40%")),
+        ("two cameras joined", {"box_s1": "Solid", "shape1": "Rectangle", "box_touched": "", "layout": core.LAYOUT_SIDE, "xcams": two}, ("Rectangle", "Solid")),
+        ("two cameras in separate files", {"box_s1": "Solid", "shape1": "Rectangle", "box_touched": "", "layout": core.LAYOUT_SEP, "xcams": two}, ("None", "Transparent 40%")),
+        ("on a background", {"box_s1": "Solid", "shape1": "Rectangle", "layout": core.LAYOUT_BG}, ("Rectangle", "Solid")),
+        ("an ellipse", {"box_s1": "Transparent", "shape1": "Ellipse"}, ("Ellipse", "Transparent 40%")),
+        ("an ellipse without an outline", {"box_s1": "None", "shape1": "Ellipse"}, ("Ellipse", "None")),
+        ("an empty preset", {}, ("None", "Transparent 40%")),
+        ("a preset of this version", {"look": 2, "shape1": "None", "box_s1": "Solid", "layout": core.LAYOUT_BG}, ("None", "Solid"))):
+    cfg = w._cfg_of({"presets": {"X": old}}, "X")
+    check(f"1i an older preset: {name}", (cfg["shape1"], cfg["box_s1"]) == want and cfg["look"] == 2, f"{cfg['shape1']} {cfg['box_s1']}")
 
 # 2. a background picture sets the size of the video
 pic = tmp / "bg.png"
@@ -247,6 +271,33 @@ check("8g and back: the last place chosen", w.cfg["pos4"] == "4,0" and w.cfg["po
 w.video.save()
 check("8h the Video tab saves them as well when it is alone", saved()["pos4"] == "4,0")
 w.close()
+
+# 9. the first start
+home = tmp / "home"
+keep = core.PRESETS_FILE, core.INPUTS_FILE
+core.PRESETS_FILE, core.INPUTS_FILE = str(home / "presets.json"), str(home / "inputs.json")
+core.first_run()
+first = core.load_custom_inputs()
+check("9a the first start: five network cameras, and the presets are saved", len(first) == 5 and all(core.is_network(x["url"]) for x in first) and (home / "presets.json").exists(), str(first))
+core.save_custom_inputs(first[1:])
+core.first_run()
+check("9b a deleted one does not come back", core.load_custom_inputs() == first[1:])
+(home / "presets.json").unlink()
+mine = {"label": "Mine", "url": first[2]["url"]}
+core.save_custom_inputs([mine])
+core.first_run()
+check("9c the own ones stay, and nothing is there twice", core.load_custom_inputs()[0] == mine and len({x["url"] for x in core.load_custom_inputs()}) == len(core.load_custom_inputs()) == 5)
+core.PRESETS_FILE, core.INPUTS_FILE = keep
+env = dict(os.environ, HOME=str(tmp / "new home"))
+os.makedirs(env["HOME"])
+subprocess.run([sys.executable, str(ROOT / "qt/ffrec_qt.py"), "--screenshot", str(tmp / "s.png")], env=env, check=True, timeout=60, capture_output=True)
+got = Path(env["HOME"]) / ".config/ffrec"
+check("9d the program does it when it starts", len(json.loads((got / "inputs.json").read_text())) == 5 and (got / "presets.json").exists())
+core.list_cameras = lambda: [("A network camera", "url:http://127.0.0.1:9/x"), ("Test picture", "lavfi:testsrc2")]
+core.list_screens = lambda *a, **k: []
+w.video.put_setting("device", "/dev/video0")
+w.video.rescan()
+check("9e without a camera, no network camera is chosen by itself", w.cfg["device"] == "Test picture", w.cfg["device"])
 
 print("\n" + ("ALL QT WINDOW PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
 sys.exit(1 if fails else 0)

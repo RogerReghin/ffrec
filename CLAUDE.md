@@ -49,7 +49,7 @@ packaging/build_appimage.sh [OLD.appimage]                # writes ffrec.v1.NN.P
 ## Test
 
 ```
-tests/run_qt.sh                 # everything: 28 tests, a few minutes
+tests/run_qt.sh                 # everything: 41 tests, a few minutes
 tests/run_qt.sh tabs engine_v54 # only these
 ```
 
