@@ -16,7 +16,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
 BASE=${1:+$(readlink -f "$1")}
 TOOLS=${TOOLS:-$HERE/tools}
-VERSION=$(grep -m1 '^APP_VERSION' "$ROOT/ffrec.py" | sed 's/.*"\(v[0-9.]*\)".*/\1/')
+VERSION=$(grep -m1 '^APP_VERSION' "$ROOT/ffrec.py" | sed 's/.*"\(v[^"]*\)".*/\1/')
 PYSIDE=${PYSIDE:-$("$ROOT/.venv/bin/python" -c 'import PySide6; print(PySide6.__path__[0])')}
 BUILD=$(mktemp -d)
 trap 'rm -rf "$BUILD"' EXIT

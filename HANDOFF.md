@@ -4,11 +4,14 @@ Last updated 2026-12-26. Update this file when something here changes.
 
 ## Versions
 
-- **v1.66.0** is the whole Windows port: all its steps keep this number, in several commits, until it is released. On the branch `windows-port`: step 2b of `PORTING.md`, the first version for Windows. `native()` in `systems/` turns a finished
+- **The Windows port is paused** (2026-12-28). It is on the branch `windows-port` and has no version yet: `v1.xx.x`, until the user chooses one
+  (its first commits say v1.66.0, which was never released). To go on: the first run on GitHub built a good .zip, but its tests stopped at once, by a
+  mistake in the test; `tests/run_windows.py` is new since then. Next: a run with it, then the .zip on the real PCs.
+- **v1.xx.x**, step 2b of `PORTING.md`, the first version for Windows. `native()` in `systems/` turns a finished
   command (v4l2, pulse, x11grab) into the one for the system; on Linux it changes nothing. Tested on Linux with made-up DirectShow devices
   (`t_qt_windows.py`). **Not tried on a real Windows PC yet**: the calls to Windows itself (screens, default microphone, playing sound), and
   everything with real cameras and microphones.
-- Before that, also v1.66.0: step 2a of `PORTING.md`. `Link` and `links_for` in `systems/linux.py` are the pipes with ffmpeg
+- Before that, also v1.xx.x: step 2a of `PORTING.md`. `Link` and `links_for` in `systems/linux.py` are the pipes with ffmpeg
   (`SourceFeed`, played sound, windows of single cameras); `PROGRAM` and `TEXT` are the options of every program that is started.
 - v1.65.9, on `main`: network cameras and video files can be paused (`SourceFeed` in `ffrec.py`). ffmpeg cannot pause one input, so each of them has an
   ffmpeg of its own that decodes it, and ffrec passes its pictures and sound on to the main ffmpeg as a Matroska stream in a pipe. In a
@@ -102,7 +105,7 @@ Last updated 2026-12-26. Update this file when something here changes.
 
 ## To check on the real machine
 
-- v1.66.0: a short try of everything that uses the pipes: listening, pausing, and the windows of single cameras.
+- v1.xx.x (Windows port), on Linux: a short try of everything that uses the pipes: listening, pausing, and the windows of single cameras.
 - v1.65.9: pause a real RTSP camera (network cameras and files were tried).
 - v1.65.8: a real camera, encoded by the graphics card, in front of a background video, also one of 4K.
 - A real recording with a real camera and microphone.

@@ -3,7 +3,7 @@
 Every version is one commit; `git diff vA..vB` (by commit) shows the exact changes.
 Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 
-## v1.66.0
+## v1.xx.x (the Windows port, no version chosen yet)
 - First version for Windows 10 and 11 (`systems/windows.py`), for trying out: cameras and microphones, the screen or a part of it, preview,
   effects, layouts, presets, network cameras and video files. Not there yet: the system sound, the controls of the camera itself (zoom,
   focus, image), the tray icon and the virtual webcam; their fields are not shown.

@@ -40,19 +40,7 @@ jobs:
           if-no-files-found: error
       - name: Tests
         if: always()
-        shell: bash
-        run: |
-          export PATH="$PWD/build/out/ffrec/ffmpeg:$PATH"
-          bad=0
-          for part in "" record files real; do
-            echo "=== ${part:-quick}"
-            timeout 240 python -u tests/t_qt_windows.py $part 2>&1 | tee part.txt
-            if [ "${PIPESTATUS[0]}" != 0 ]; then
-              bad=1
-              echo "::error title=Test windows ${part:-quick}::$(grep '^FAIL\|Error' part.txt | head -8 | cut -c1-400 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')"
-            fi
-          done
-          exit $bad
+        run: python tests/run_windows.py
       - name: Check the package
         if: always()
         run: python packaging/windows/check.py (Get-Item ffrec.*.windows.zip).FullName pictures

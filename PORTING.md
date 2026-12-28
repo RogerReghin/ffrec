@@ -1,6 +1,6 @@
 # Porting ffrec to Windows and macOS
 
-Written 2026-12-24 from a review of v1.64.1, updated for v1.66.0. Read `CLAUDE.md` and `HANDOFF.md` first; their rules
+Written 2026-12-24 from a review of v1.64.1, updated for the branch `windows-port`. Read `CLAUDE.md` and `HANDOFF.md` first; their rules
 still apply.
 
 ## Goal
@@ -88,8 +88,8 @@ All three work on macOS.
 1. **Done in v1.65.0, Linux only.** The code of the system is in `systems/linux.py`, with the same commands and behavior.
 2. **Basic Windows**, approved on 2026-12-26, on the branch `windows-port`:
    - `packaging/windows/check_pc.cmd` is run on the Windows PCs; its answers decide the details. They have device names: keep them out of the repository.
-   - 2a (v1.66.0): the shared code, only on Linux.
-   - 2b (v1.66.0, to be tried on the real PCs): `systems/windows.py`, a portable `.zip` built by GitHub, and the tests there with made-up devices. Sound of the system, several cameras,
+   - 2a (done): the shared code, only on Linux.
+   - 2b (written, to be tried on the real PCs): `systems/windows.py`, a portable `.zip` built by GitHub, and the tests there with made-up devices. Sound of the system, several cameras,
      sync, tray icon and installer are in step 3.
 
    One camera, screen, microphone, preview, H.264 in software and with the hardware encoders that pass the

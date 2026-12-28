@@ -1,6 +1,7 @@
 """systems/windows.py: how it reads ffmpeg's lists and writes its commands, the connections with ffmpeg, and the whole window with real
 recordings, stopped with the key q. Cameras, microphones and the screen are made up, with the clock that DirectShow has. It runs on Linux
 and on Windows; there it also asks the real system what it can."""
+import ast
 import ctypes  # noqa: F401            (before sys.platform is changed)
 import json
 import os
@@ -33,7 +34,7 @@ def check(name, cond, extra=""):
 was, sys.platform = sys.platform, "win32"
 import systems  # noqa: E402
 sys.platform = was
-from systems import linux, windows  # noqa: E402
+from systems import windows  # noqa: E402
 import ffrec_qt as q  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
@@ -99,7 +100,10 @@ for name, args in (("a screen where that does not work", ("1280x720", "-1280,0")
     check(f"2f {name}", got[got.index("-f") + 1] == "gdigrab" and got[got.index("-offset_x") + 1] == "-1280" and got[got.index("-video_size") + 1] == args[0], str(got))
 same = ["ffmpeg", "-f", "lavfi", "-i", "testsrc2", "-i", "a b.mp4", "-map", "0:v", "-f", "null", "-"]
 check("2g other commands stay as they are", windows.native(same) == same)
-check("2h the module has the names of the one for Linux", set(windows.__all__) == set(linux.__all__) and all(hasattr(windows, n) for n in windows.__all__))
+# (read, not loaded: the module for Linux needs what Python does not have on Windows)
+names = next(ast.literal_eval(n.value) for n in ast.parse((ROOT / "systems/linux.py").read_text(encoding="utf-8")).body
+             if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "__all__")
+check("2h the module has the names of the one for Linux", set(windows.__all__) == set(names) and all(hasattr(windows, n) for n in windows.__all__))
 
 # ------------------------------------------------------------------ 3. connections, and stopping
 if PART == "":
