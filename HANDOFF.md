@@ -4,7 +4,7 @@ Last updated 2026-12-28. Update this file when something here changes.
 
 ## Versions
 
-- **v1.65.10**, on the branch `folder-names`: names of files and folders are escaped twice (`_escape` in `ffrec.py`), as ffmpeg reads them. Not released yet.
+- **v1.65.10**: names of files and folders are escaped twice (`_escape` in `ffrec.py`), as ffmpeg reads them.
 - The Windows port is on the branch `windows-port`, paused and without a version. Its `HANDOFF.md` tells where it stopped and how to go on.
 - v1.65.9: network cameras and video files can be paused (`SourceFeed` in `ffrec.py`). ffmpeg cannot pause one input, so each of them has an
   ffmpeg of its own that decodes it, and ffrec passes its pictures and sound on to the main ffmpeg as a Matroska stream in a pipe. In a
@@ -75,6 +75,7 @@ Last updated 2026-12-28. Update this file when something here changes.
 - v1.65.7: `t_qt_sources.py`, with a made-up video file as the camera: at 30 FPS, 27 pictures per second reach the window (14 at most before).
 - On Zorin OS 18, v1.65.6: all 32 tests passed, with the six screen cases, and the sound test was tried with a real microphone.
 - On Zorin OS 18, v1.65.4: all 31 tests passed, with the six screen cases.
+- On Zorin OS 18, v1.65.10: all 39 tests passed, with the six screen cases.
 - On Zorin OS 18, v1.65.3: all 30 tests passed, with the six screen cases, and a recording with real devices was checked.
 - On Zorin OS 18, v1.65.2: all 29 tests passed, with the six screen cases. Real devices: screen, camera, microphone and system sound in sync.
 - On Zorin OS 18, v1.65.1: all 28 tests passed, with the six screen cases.
