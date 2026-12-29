@@ -58,7 +58,7 @@ shape, box = v.get("cfg_shape1"), v.get("cfg_box_s1")
 check("1a a new preset has no shape, and a box of 40% that is not used", all(w.cfg[f"shape{i}"] == "None" and w.cfg[f"box_s{i}"] == "Transparent 40%" for i in (1, 2, 3, 4)) and shape.currentText() == "None"
       and "drawbox" not in record() and not any(v.get(f"cfg_{x}1").isEnabled() for x in ("box_s", "box_c", "bsize", "round")))
 check("1b the lists", [box.itemText(i) for i in range(box.count())] == ["None"] + [f"Transparent {x}%" for x in (20, 30, 40, 50, 60, 70, 80)] + ["Solid"]
-      and [shape.itemText(i) for i in range(shape.count())] == ["None", "Rectangle", "Rounded rectangle", "Ellipse", "Circle"])
+      and [shape.itemText(i) for i in range(shape.count())] == ["None", "Rectangle", "Rounded rectangle", "Ellipse", "Circle", "Picture frame"])
 shape.setCurrentText("Rectangle")
 check("1c a rectangle has its box at once, also around a camera alone", "color=0xffffff@0.4:" in record() and box.isEnabled() and v.get("cfg_box_c1").isEnabled(), record())
 for text, want in (("Solid", "color=0xffffff:"), ("Transparent 20%", "color=0xffffff@0.2:"), ("Transparent 80%", "color=0xffffff@0.8:")):

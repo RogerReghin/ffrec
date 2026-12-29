@@ -577,6 +577,24 @@ class VideoPage(SourceList, EnginePage):
             self.set_value("bg_size", size)
             self.log(f"Background {wh[0]}x{wh[1]}: video size set to {size}.")
 
+    def _browse_frame(self, n):
+        path, _f = QFileDialog.getOpenFileName(self.widget, f"Picture frame of camera {n}", self.cfg.get(f"frame{n}") or "",
+                                               "Pictures with transparency (*.png *.webp *.gif *.apng);;All files (*)")
+        if path and f"frame{n}" in self.bound:
+            self.bound[f"frame{n}"].setText(path)
+
+    def on_frame1(self):
+        self._browse_frame(1)
+
+    def on_frame2(self):
+        self._browse_frame(2)
+
+    def on_frame3(self):
+        self._browse_frame(3)
+
+    def on_frame4(self):
+        self._browse_frame(4)
+
     def on_bg_clear(self):
         if "bg_image" in self.bound:
             self.bound["bg_image"].setText("")
@@ -634,6 +652,7 @@ class VideoPage(SourceList, EnginePage):
         for n, row in zip((2, 3, 4), rows):
             for f in ("dev", "res", "fps"):
                 self.enable(f"cfg_cam{n}_{f}", row["on"])
+        frames = []
         for i in range(4):
             exists = i in ids
             on = bool(exists)
@@ -642,6 +661,12 @@ class VideoPage(SourceList, EnginePage):
             self.enable(f"cfg_aud{i + 1}", on)
             self.enable(f"cfg_shape{i + 1}", on)
             shaped = on and cfg.get(f"shape{i + 1}") != "None"
+            framed = shaped and cfg.get(f"shape{i + 1}") == core.FRAME        # the frame is there instead of a box
+            for name in (f"label_frame{i + 1}", f"cfg_frame{i + 1}", f"btn_frame{i + 1}"):
+                self.show(name, framed)
+            if framed:
+                frames.append((i + 1, core.frame_look(cfg.get(f"frame{i + 1}"))["error"]))
+            shaped = shaped and not framed
             self.enable(f"cfg_box_s{i + 1}", shaped)
             for part in ("box_c", "bsize"):
                 self.enable(f"cfg_{part}{i + 1}", shaped and cfg.get(f"box_s{i + 1}") != "None")
@@ -650,6 +675,9 @@ class VideoPage(SourceList, EnginePage):
                                          or (lay == core.LAYOUT_BG and (i == 0 or exists)))
             for key in (f"cfg_mx{i + 1}", f"cfg_my{i + 1}", f"btn_centre{i + 1}"):
                 self.enable(key, movable)
+        self.show("grp_frames", bool(frames))
+        self.say("lbl_frame_note", "\n".join(f"⚠ Camera {n}: {why}" for n, why in frames if why))
+        self.show("lbl_frame_note", any(why for _n, why in frames))
         # layout page
         saving = cfg.get("save_sources")
         self.enable("cfg_save_sources", self.joined())

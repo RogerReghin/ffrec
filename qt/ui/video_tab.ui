@@ -1157,8 +1157,81 @@
         </widget>
        </item>
        <item>
+        <widget class="QGroupBox" name="grp_frames">
+         <property name="title"><string>Picture frames</string></property>
+         <layout class="QGridLayout" name="grid_frames" columnstretch="0,1,0">
+          <item row="0" column="0">
+           <widget class="QLabel" name="label_frame1">
+            <property name="text"><string>Camera 1</string></property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <widget class="QLineEdit" name="cfg_frame1">
+            <property name="toolTip"><string>A PNG with a transparent opening. The camera is seen in the opening.</string></property>
+           </widget>
+          </item>
+          <item row="0" column="2">
+           <widget class="QPushButton" name="btn_frame1">
+            <property name="text"><string>Browse…</string></property>
+           </widget>
+          </item>
+          <item row="1" column="0">
+           <widget class="QLabel" name="label_frame2">
+            <property name="text"><string>Camera 2</string></property>
+           </widget>
+          </item>
+          <item row="1" column="1">
+           <widget class="QLineEdit" name="cfg_frame2">
+            <property name="toolTip"><string>A PNG with a transparent opening. The camera is seen in the opening.</string></property>
+           </widget>
+          </item>
+          <item row="1" column="2">
+           <widget class="QPushButton" name="btn_frame2">
+            <property name="text"><string>Browse…</string></property>
+           </widget>
+          </item>
+          <item row="2" column="0">
+           <widget class="QLabel" name="label_frame3">
+            <property name="text"><string>Camera 3</string></property>
+           </widget>
+          </item>
+          <item row="2" column="1">
+           <widget class="QLineEdit" name="cfg_frame3">
+            <property name="toolTip"><string>A PNG with a transparent opening. The camera is seen in the opening.</string></property>
+           </widget>
+          </item>
+          <item row="2" column="2">
+           <widget class="QPushButton" name="btn_frame3">
+            <property name="text"><string>Browse…</string></property>
+           </widget>
+          </item>
+          <item row="3" column="0">
+           <widget class="QLabel" name="label_frame4">
+            <property name="text"><string>Camera 4</string></property>
+           </widget>
+          </item>
+          <item row="3" column="1">
+           <widget class="QLineEdit" name="cfg_frame4">
+            <property name="toolTip"><string>A PNG with a transparent opening. The camera is seen in the opening.</string></property>
+           </widget>
+          </item>
+          <item row="3" column="2">
+           <widget class="QPushButton" name="btn_frame4">
+            <property name="text"><string>Browse…</string></property>
+           </widget>
+          </item>
+          <item row="4" column="0" colspan="3">
+           <widget class="QLabel" name="lbl_frame_note">
+            <property name="text"><string></string></property>
+            <property name="wordWrap"><bool>true</bool></property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
         <widget class="QLabel" name="lbl_app_help">
-         <property name="text"><string>Every camera can have a shape with a box around it, in any layout. The number of a transparent box is its opacity. With the shape None there is no box; with the box None, only the shape is cut out. A circle crops the picture to its middle square (the recorded video is then square); Corner is the rounding in % of the short side, with decimals; Auto border follows the picture size.</string></property>
+         <property name="text"><string>Every camera can have a shape with a box around it, in any layout. The number of a transparent box is its opacity. With the shape None there is no box; with the box None, only the shape is cut out. A circle crops the picture to its middle square (the recorded video is then square); Corner is the rounding in % of the short side, with decimals; Auto border follows the picture size. A picture frame is a PNG with a transparent opening: the camera fills the opening, and its edges are cut when the proportions differ.</string></property>
          <property name="wordWrap"><bool>true</bool></property>
          <property name="styleSheet"><string notr="true">color: gray;</string></property>
         </widget>

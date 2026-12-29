@@ -144,6 +144,10 @@ check("1g no box: no border, and the text stays where it was", "box" not in chai
 clock = core.fx_chain(core.VFX, [{"f": "clock", "p": {"border": 5, "opacity": 80}}], {"w": 1920, "h": 1080})
 check("1h the clock has them too", "boxborderw=54" in clock and "@0.8:" in clock and "y=74:" in clock, clock)
 
+clock = core.fx_chain(core.VFX, [{"f": "clock", "p": {"boxcolour": "#0000ff"}}], {"w": 1920, "h": 1080})
+check("1n and a color for its box, black in older presets", "boxcolor=0x0000ff@0.55" in clock
+      and "boxcolor=0x000000@0.55" in core.fx_chain(core.VFX, [{"f": "clock", "p": {}}], {"w": 1920, "h": 1080}), clock)
+
 # ---- the font
 core._CAPS["fonts"] = {"beta": "/f/beta.ttf", "Alpha": "/f/alpha.ttf", "Gamma": "/f/gamma.ttf"}
 core._CAPS["font"] = "/f/system.ttf"
@@ -158,6 +162,172 @@ cb.setCurrentText("beta")
 check("1l the choice is kept in the preset", json.loads(w.cfg["vfx"])["0"][0]["p"]["font"] == "beta")
 cb.setCurrentIndex(0)
 check("1m and the default is no name", json.loads(w.cfg["vfx"])["0"][0]["p"]["font"] == "")
+w.close()
+for k in ("fonts", "font"):
+    core._CAPS.pop(k)                                         # the real fonts again
+
+# ------------------------------------------------------------------ 3. the animated logo
+def ff(*a):
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *a], check=True, timeout=60, stdin=subprocess.DEVNULL)
+
+
+# 0.5 s red, 0.5 s blue: a square in the middle of a transparent picture
+ANIM = ["-filter_complex", "color=red:s=100x100:r=10:d=0.5[a];color=blue:s=100x100:r=10:d=0.5[b];[a][b]concat,format=rgba,pad=200:200:50:50:color=black@0"]
+P = {n: str(tmp / n) for n in ("a.gif", "a.apng", "a, [b]'s.mov", "p.mov", "a.webm", "vp8.webm", "a.webp", "uneven.gif", "still.png", "still.webp", "still.gif", "still.jpg", "text.gif")}
+ff(*ANIM[:1], ANIM[1] + ",split[x][y];[x]palettegen[p];[y][p]paletteuse", P["a.gif"])
+ff(*ANIM, "-c:v", "apng", "-plays", "0", "-f", "apng", P["a.apng"])
+ff(*ANIM, "-c:v", "qtrle", P["a, [b]'s.mov"])
+ff(*ANIM, "-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le", P["p.mov"])
+ff(*ANIM, "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", P["a.webm"])
+ff(*ANIM, "-c:v", "libvpx", "-pix_fmt", "yuva420p", "-auto-alt-ref", "0", P["vp8.webm"])
+ff("-filter_complex", "color=red:s=100x100:r=10:d=0.1[a];color=blue:s=100x100:r=10:d=0.1[b];[a][b]concat,setpts='if(eq(N,0),0,0.2/TB)',format=rgb8",
+   "-fps_mode", "passthrough", "-final_delay", "80", P["uneven.gif"])      # 0.2 s red, 0.8 s blue
+for n in ("still.png", "still.gif", "still.jpg"):
+    ff("-f", "lavfi", "-i", "color=red:s=100x100", "-frames:v", "1", "-update", "1", P[n])
+Path(P["a.webp"]).write_bytes(b"RIFF\x40\0\0\0WEBPVP8X\x0a\0\0\0\x12\0\0\0" + bytes(60))
+Path(P["still.webp"]).write_bytes(b"RIFF\x40\0\0\0WEBPVP8X\x0a\0\0\0\x10\0\0\0" + bytes(60))
+Path(P["text.gif"]).write_text("this is not a picture")
+
+
+def logo(name, **p):
+    return [{"f": "logo", "on": True, "p": {"file": P[name], "size": 50, "opacity": 100, "pos": "Centre", **p}}]
+
+
+def played(command, size, seconds):
+    """What a white picture shows for `seconds`, once every 0.1 s: R, B or . in the middle of the logo, and the same at its transparent edge."""
+    c = list(map(str, command))
+    while "v4l2" in c:
+        f = c.index("v4l2")
+        end = c.index("-i", f)
+        opts = c[f:end]
+        c[f - 1:end + 2] = ["-f", "lavfi", "-i", f"color=white:s={opts[opts.index('-video_size') + 1]}:r=30:d={seconds}"]
+    if c[-1] == "pipe:1":
+        c[-3:] = ["-f", "rawvideo", str(tmp / "raw")]
+        c.insert(1, "-y")
+    try:
+        r = subprocess.run(c, capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return "it does not end", ""
+    out = c[-1]
+    if out.endswith("mkv"):
+        ff("-i", out, "-pix_fmt", "rgb24", "-f", "rawvideo", str(tmp / "raw"))
+    d, (w, h) = (tmp / "raw").read_bytes(), size
+    n, rate = len(d) // (w * h * 3), len(d) / (w * h * 3) / seconds
+    if n < 5:
+        return r.stderr[-300:].decode(errors="replace"), ""
+
+    def at(x, y):
+        s = ""
+        for t in range(seconds * 10):
+            k = (min(n - 1, int((t / 10 + 0.05) * rate)) * w * h + int(y) * w + int(x)) * 3
+            red, _g, blue = d[k:k + 3]
+            s += "R" if red > 150 and blue < 100 else "B" if blue > 150 and red < 100 else "." if min(d[k:k + 3]) > 220 else "?"
+        return s
+    (tmp / "raw").unlink()
+    return at(w / 2, h / 2), at(w / 2 - w * 0.25 + w * 0.05, h / 2)
+
+
+def same(got, want):
+    """The colors, with one step of tolerance where they change."""
+    return len(got) == len(want) and all(g == x or g in want[max(0, i - 1):i + 2] for i, (g, x) in enumerate(zip(got, want)))
+
+
+def both(key="0", secs=3, **p):
+    w = make(vfx=json.dumps({key: logo(**p)}), res="640x360")
+    rec = list(map(str, w.engine.build_command(str(tmp / "l.mkv"))))
+    rec.insert(1, "-y")
+    got = played(rec, (640, 360), secs), played(w.engine.build_preview_command(), w.engine._preview_dims(), secs)
+    w.close()
+    return got
+
+
+RB = "RRRRRBBBBB"
+for n in ("a.gif", "a.apng", "a, [b]'s.mov", "p.mov", "a.webm", "vp8.webm"):
+    for where, (mid, edge) in zip(("recording", "preview"), both(name=n, key="all" if n == "a.gif" else "0")):
+        check(f"3a {n}, {where}: it repeats, and ends with the video", same(mid, RB * 3), mid)
+        check(f"3b {n}, {where}: the transparent part shows the video", edge == "." * 30, edge)
+(mid, _e), (mid2, _e) = both(name="uneven.gif")
+check("3c pictures of uneven length keep their own times", same(mid, "RRBBBBBBBB" * 3) and same(mid2, "RRBBBBBBBB" * 3), f"{mid} {mid2}")
+(mid, _e), (mid2, _e) = both(name="a.gif", secs=2, repeat=False)
+check("3d without repeating it stays on its last picture", same(mid, RB + "B" * 10) and same(mid2, RB + "B" * 10), f"{mid} {mid2}")
+(mid, _e), (mid2, _e) = both(name="still.gif", secs=1)
+check("3e a GIF with one picture", mid == mid2 == "R" * 10, f"{mid} {mid2}")
+
+
+# ---- its size: a blue logo, measured (left, top, right, bottom, in parts of the height)
+for n, geo in (("square", "300x300"), ("wide", "400x100"), ("tall", "240x360"), ("larger than the video", "3000x1500")):
+    P[n] = str(tmp / f"{n}.png")
+    ff("-f", "lavfi", "-i", f"color=blue:s={geo}", "-frames:v", "1", "-update", "1", P[n])
+for n, prop in (("square", 1), ("wide", 4), ("tall", 2 / 3), ("larger than the video", 2)):
+    for key, more in (("0", {}), ("all", {"xcams": CAM2, "layout": core.LAYOUT_SIDE})):
+        w = make(vfx=json.dumps({key: logo(n, size=20)}), **more)
+        got = recorded(w), box(w.engine.build_preview_command(), w.engine._preview_dims())
+        aspect = w.engine._preview_dims()[0] / w.engine._preview_dims()[1]
+        w.close()
+        for where, b in zip(("recording", "preview"), got):
+            wide, high = (b[2] - b[0], b[3] - b[1]) if isinstance(b, tuple) else (0, 0)
+            check(f"3m a logo ({n}), {where}, {'two cameras' if more else 'one camera'}: 20% of the width, with its own proportions",
+                  abs(wide / aspect - 0.2) < 0.008 and abs(high - wide / prop) < 0.012, f"{b} {aspect}")
+
+
+# ---- moved from its place
+def text_box(**p):
+    return [{"f": "text", "on": True, "p": {"text": "Hill", "size": 8, "opacity": 100, "boxcolour": "#0000ff", **p}}]
+
+
+for n, make_it in (("logo", lambda **p: logo("square", size=10, **p)), ("text", text_box)):
+    for key, more in (("0", {}), ("0", Z2), ("1", {"xcams": CAM2, "layout": core.LAYOUT_SIDE}), ("all", {"xcams": CAM2, "layout": core.LAYOUT_SIDE})):
+        what = f"{n}, {'camera ' + str(int(key) + 1) if key != 'all' else 'the whole video'}{' with zoom' if more is Z2 else ''}"
+        got = {}
+        for mv in ((0, 0), (-30.5, -20.3)):
+            w = make(vfx=json.dumps({key: make_it(pos="Bottom right", mx=mv[0], my=mv[1])}), **more)
+            got[mv] = recorded(w), box(w.engine.build_preview_command(), w.engine._preview_dims())
+            w.close()
+        ok = all(isinstance(b, tuple) for pair in got.values() for b in pair)
+        a, b = got.values()
+        part = 0.5 if key == "1" else 1                           # (a camera beside another one has half of the width, and half of the height)
+        check(f"3n {what}: it moves by the parts of the picture that were asked for", ok and all(abs(m[0] - s[0] + 0.305 * 16 / 9 * part) < 0.008 and abs(m[1] - s[1] + 0.203 * part) < 0.008 for s, m in zip(a, b)), str(got))
+        check(f"3o {what}: the preview shows the place that is recorded", ok and all(near(p, r, 0.0075) for r, p in (a, b)), str(got))
+w = make(vfx=json.dumps({"1": logo("square", size=10, pos="Bottom right")}), xcams=CAM2, layout=core.LAYOUT_SIDE)
+w.engine.cams[1]["cfg"].update(zoom_mode=core.ZOOM_DIGITAL, zoom_digital=2.0)
+r, p = recorded(w), box(w.engine.build_preview_command(), w.engine._preview_dims())
+w.close()
+check("3o2 the same for an additional camera with zoom", isinstance(r, tuple) and isinstance(p, tuple) and near(p, r, 0.0075) and abs(16 / 9 - r[2] - 10 / 1080) < 0.006, f"{r} {p}")
+w = make(vfx=json.dumps({"0": logo("square", size=10, pos="Top left", mx=-6, my=0)}))
+got = recorded(w)
+w.close()
+check("3p a logo can be partly out of the picture", isinstance(got, tuple) and got[0] == 0 and 0.05 < got[2] < 0.12, str(got))
+still = core.fx_chain(core.VFX, logo("square", pos="Top left"), {"w": 1920, "h": 1080})
+check("3q not moved: as before", "overlay=x=20:y=20:" in still, still)
+w = make(vfx=json.dumps({"0": logo("square")}))
+app.processEvents()
+sc = w.effects.fx_video.findChild(q.QSlider, "fx_mx")
+sc.triggerAction(q.QSlider.SliderAction.SliderSingleStepAdd)
+check("3r one step of the slider is 0.1%", json.loads(w.cfg["vfx"])["0"][0]["p"]["mx"] == 0.1, w.cfg["vfx"])
+w.close()
+
+
+def lchain(n, **p):
+    return core.fx_chain(core.VFX, logo(n, **p), {"w": 640, "h": 360})
+
+
+check("3f a still picture is used as before", all("loop" not in lchain(n) and "shortest" not in lchain(n) and "movie=" in lchain(n) for n in ("still.png", "still.jpg", "still.webp")))
+copy = core.animation(P["a.webm"])["file"]
+stamp = os.stat(copy).st_mtime_ns
+core._ANIMATIONS.clear()
+check("3g a WebM is converted once", core.animation(P["a.webm"])["file"] == copy != P["a.webm"] and os.stat(copy).st_mtime_ns == stamp)
+check("3h an animated WebP and a file without a picture are left out", lchain("a.webp") == lchain("text.gif") == "")
+key = core.fx_chain(core.VFX, [{"f": "key", "p": {"bg": "Picture", "file": P["a.webp"]}}], {"w": 640, "h": 360})
+check("3i the green screen shows its color then", "movie" not in key and "color=c=" in key, key)
+w = make(vfx=json.dumps({"0": logo("a.webp"), "all": logo("still.png")}))
+notes = w.engine._bad_pictures()
+check("3j the log says it", len(notes) == 1 and "a.webp is not used" in notes[0] and "Convert it" in notes[0], str(notes))
+app.processEvents()
+note, ent = w.effects.fx_video.findChild(q.QLabel, "fx_file_note"), w.effects.fx_video.findChild(q.QLineEdit, "fx_file")
+check("3k and the Effects tab, under the file", note is not None and "animated WebP" in note.text() and not note.isHidden())
+ent.setText(P["a.gif"])
+ent.editingFinished.emit()
+check("3l a good file takes the message away, and is kept", note.isHidden() and json.loads(w.cfg["vfx"])["0"][0]["p"]["file"] == P["a.gif"])
 w.close()
 
 # ------------------------------------------------------------------ 2. sound effects of one microphone, or of the final mix

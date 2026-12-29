@@ -242,6 +242,13 @@ class EffectStackWidget(QWidget):
                     btn.clicked.connect(lambda _c=False, k=key, e=ent, ii=i, pt=prm[4]: self._pick_file(ii, k, e, pt))
                     rl.addWidget(btn)
                     self.form.addRow(label, row)
+                    if it["f"] in ("logo", "key"):
+                        note = QLabel()
+                        note.setObjectName("fx_file_note")
+                        note.setWordWrap(True)
+                        self.form.addRow(note)
+                        ent.editingFinished.connect(lambda e=ent, n=note: self._file_note(e, n))
+                        self._file_note(ent, note)
                 else:
                     self.form.addRow(label, ent)
         even_out(self.grp)
@@ -267,11 +274,18 @@ class EffectStackWidget(QWidget):
             widget_set(btn, c)
             self._set(i, key, c)
 
+    def _file_note(self, ent, note):
+        """Why the picture cannot be shown, under its file."""
+        path = ent.text().strip()
+        why = self.core.animation(path)["error"] if path else ""
+        note.setText(f"⚠ {why}" if why else "")
+        note.setVisible(bool(why))
+
     def _pick_file(self, i, key, ent, patterns):
         f, _flt = QFileDialog.getOpenFileName(self, "Choose a file", ent.text(), f"Files ({patterns});;All files (*)")
         if f:
             ent.setText(f)
-            self._set(i, key, f)
+            ent.editingFinished.emit()             # (keeps it, and checks it)
 
 
 class EffectsPage(SettingsPage):

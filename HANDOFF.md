@@ -4,10 +4,16 @@ Last updated 2026-12-29. Update this file when something here changes.
 
 ## Versions
 
-- **v1.65.14**, on the branch `text-and-mic-effects`, which starts from `ffmpeg-8`: `afx_mic` is a dict per microphone, like `vfx` (`mic_stacks` also reads the
+- **v1.65.14**, made on the branch `text-and-mic-effects`; it goes to `main` with the tag `v1.65.14`: `afx_mic` is a dict per microphone, like `vfx` (`mic_stacks` also reads the
   one list of older presets, for every microphone); `cb_fxmic` replaces the two radio buttons. `find_fonts` in `systems/` lists the fonts, and the preset
   keeps the name, not the file. ffmpeg takes `boxborderw` only as a number of pixels (a formula silently counts as 0), so `_drawtext` needs the
   height of the picture at that place of the graph: `real_h` in `_fx_ctx`. A new place that builds a picture must pass the size it opens.
+  The 20 pixels to the edge of the picture are those of the recording: `scale` (`_edge`) makes them smaller in a preview that opens a smaller picture.
+  In `scale2ref`, `iw` and `a` are those of the video, `main_w` and `main_a` those of the logo: every logo had wrong proportions up to v1.65.13.
+  An animated logo (`animation` in `ffrec.py`) repeats with `movie=...:loop=0`, and needs `shortest=1` in its `overlay`: without it the output never ends when
+  the video does. The `movie` filter cannot choose a decoder, and only the one of libvpx reads the transparency of a WebM: `_with_transparency` makes a copy (FFV1).
+  The shape "Picture frame" (`FRAME`, `frame1`..`frame4`): `frame_look` finds the opening (transparent parts that do not reach the edge of the picture) and writes
+  a mask, `frame_chains` builds the filters. A frame that cannot be used counts as the shape None. `alphamerge` also needs `shortest=1` with an endless mask.
 - **v1.65.13**, on `main`, without a tag or a release of its own (decided on 2026-12-29): the next release is v1.65.14, with the notes of both: background audio from another file is played by an ffmpeg of its own
   (`play_file`), read as fast as it is played (`SoundPlayer` with `steady`): the ffmpeg of a preview or recording gives such a sound only in step with
   the pictures, so nothing was waiting and it had gaps. In a recording it skips what it is late (`since`). The sound of the background video still comes
@@ -107,8 +113,8 @@ Last updated 2026-12-29. Update this file when something here changes.
 - v1.65.13, with simulated devices, ffmpeg 6.1 and 8.1 (compiled by `build_ffmpeg.sh`, but not on Ubuntu 24.04): the 40 tests that run without xvfb.
   `t_qt_hide.py` is about hiding the windows, with a made-up tray; `t_qt_mics.py` is about "Allow preview"; `t_qt_files.py bglisten` checks that played sound comes evenly.
   On 2026-12-29 the workflow passed on GitHub with both, and both AppImages of that run worked on the real machine.
-- v1.65.14, with simulated devices, ffmpeg 6.1 and 8.1: the 41 tests that run without xvfb. `t_qt_effects.py` measures the box of a text in recordings and
-  previews, and checks which effects each microphone gets. `filesrec` failed once with 8.1 in the full run: under load ffrec took the encoder for late and went on
+- v1.65.14, with simulated devices, ffmpeg 6.1 and 8.1: the 42 tests that run without xvfb. `t_qt_frames.py` is about the picture frames. (With 5 tests at a time on 6 CPUs `savetracks` fails: too much load for its recording of four videos. The normal number, 3, is fine.) `t_qt_effects.py` measures the box of a text in recordings and
+  previews, and checks which effects each microphone gets; it also plays animated logos of every kind that is offered. `filesrec` failed once with 8.1 in the full run: under load ffrec took the encoder for late and went on
   recording after Stop for longer than the 20 s that the test waits. It passed when repeated, and so did 50 more such recordings under load. To check on the real machine: the list of fonts, also in the AppImage, and two real microphones.
 - v1.65.13 on Zorin OS 18: all 46 tests passed, with the six screen cases, and listening to a real HDMI capture card works.
   The gaps in the background audio are gone there too (see v1.65.13 above). More use of the CPU was seen before that repair, and no longer after it;

@@ -763,7 +763,7 @@ class Host(QObject):
         """Every setting that changes the picture of the live preview."""
         c = self.core
         keys = (("cam1_on", "device", "area", "res", "fps", "layout", "pip_grid", "preview_fps", "fx_bypass", "vfx") + c.BG_KEYS
-                + c.BOX_KEYS + c.BOXS_KEYS + c.POS_KEYS + c.SHAPE_KEYS + c.ROUND_KEYS + c.BSIZE_KEYS
+                + c.BOX_KEYS + c.BOXS_KEYS + c.POS_KEYS + c.SHAPE_KEYS + c.FRAME_KEYS + c.ROUND_KEYS + c.BSIZE_KEYS
                 + c.MX_KEYS + c.MY_KEYS)
         if self.v["listen"].get():               # also what is heard
             keys += ("listen",) + c.AUD_KEYS + c.SDELAY_KEYS + c.VDELAY_KEYS + ("bg_audio", "bg_audio_file", "bg_gain")

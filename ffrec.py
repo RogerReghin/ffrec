@@ -205,6 +205,7 @@ DEFAULTS = {
     "box_c1": "#ffffff", "box_c2": "#ffffff", "box_c3": "#ffffff", "box_c4": "#ffffff",
     "pos1": "full", "pos2": "br", "pos3": "bl", "pos4": "tr",   # picture-in-picture places
     "shape1": "None", "shape2": "None", "shape3": "None", "shape4": "None",    # None: the whole picture, without a box
+    "frame1": "", "frame2": "", "frame3": "", "frame4": "",     # the files of the picture frames
     "round1": 18.0, "round2": 18.0, "round3": 18.0, "round4": 18.0,  # rounded rectangle: corner radius, % of the short side
     "bsize1": "Auto", "bsize2": "Auto", "bsize3": "Auto", "bsize4": "Auto",  # border thickness, px
     "mx1": 0, "mx2": 0, "mx3": 0, "mx4": 0,  # inset moved inside its place, % of its room there
@@ -713,11 +714,21 @@ CORNERS = {"Top left": ("20", "20"), "Top right": ("W-w-20", "20"), "Bottom left
            "Bottom right": ("W-w-20", "H-h-20"), "Centre": ("(W-w)/2", "(H-h)/2")}
 
 
+def _edge(c):
+    """The 20 pixels between a text or logo and the edge of the picture, in one that is opened smaller for a preview (c["scale"])."""
+    return max(1, round(20 * c.get("scale", 1)))
+
+
+def _moved(p, w, h):
+    """What the two "Move" settings add to a place (x, y); w and h are the names of the size of the video."""
+    return tuple(f"+{side}*{_n(p[k] / 100.0, 4)}" if abs(p[k]) > 0.01 else "" for side, k in ((w, "mx"), (h, "my")))
+
+
 def _drawtext(text, p, boxcol, c):
     """The words over the picture. The border of the box can only be a number of pixels, so it needs the height of the
     picture (c["real_h"]); near an edge it is the box that keeps its distance from it."""
     border = round(int(c.get("real_h") or c.get("h", 1080)) * p["border"] / 100.0) if p["box"] else 0
-    x, y = (e.replace("20", str(20 + border)) for e in TEXT_POS.get(p["pos"], TEXT_POS["Bottom left"]))
+    x, y = (e.replace("20", str(_edge(c) + border)) + more for e, more in zip(TEXT_POS.get(p["pos"], TEXT_POS["Bottom left"]), _moved(p, "w", "h")))
     o = [f"textfile={_fpath(_text_file(text))}", "expansion=normal", f"x={x}", f"y={y}",
          f"fontsize=h*{_n(p['size'] / 100.0, 4)}", f"fontcolor=0x{_hex(p['colour'])}"]
     ff = _font_file(p["font"])
@@ -736,25 +747,108 @@ def _vfx_text(p, c):
 def _vfx_clock(p, c):
     fmt = {"Time (24 h)": r"%H\:%M\:%S", "Date and time": r"%Y-%m-%d  %H\:%M\:%S",
            "Date": "%Y-%m-%d", "Time (hh:mm)": r"%H\:%M"}[p["format"]]
-    return _drawtext("%{localtime:" + fmt + "}", p, "#000000", c)
+    return _drawtext("%{localtime:" + fmt + "}", p, p["boxcolour"], c)
+
+
+NO_WEBP = "An animated WebP cannot be used: ffmpeg cannot read it. Convert it to an animated PNG, a GIF, a MOV or a WebM."
+_ANIMATIONS = {}          # path -> (stamp, what animation found)
+_ANIMATION_LOCK = threading.Lock()
+
+
+def _file_kind(path):
+    """What a picture file is, from its first bytes: "still", "webp" (an animated one) or "" (ffprobe must look)."""
+    with open(path, "rb") as fh:
+        head = fh.read(65536)
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "webp" if head[12:16] == b"VP8X" and head[20] & 2 else "still"
+    if head[:8] == b"\x89PNG\r\n\x1a\n":
+        return "" if b"acTL" in head.split(b"IDAT")[0] else "still"
+    return "still" if head[:2] == b"\xff\xd8" else ""
+
+
+def animation(path):
+    """{"file", "seconds", "error"} of a logo: the file to give to ffmpeg, how long an animation lasts (0: a still picture), and
+    why it cannot be used. Kept until the file changes."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return {"file": path, "seconds": 0, "error": "The file was not found."}
+    stamp = (st.st_mtime_ns, st.st_size)
+    with _ANIMATION_LOCK:
+        known, found = _ANIMATIONS.get(path, (None, None))
+        if known != stamp or not os.path.exists(found["file"]):
+            found = _read_animation(path, stamp)
+            _ANIMATIONS[path] = stamp, found
+        return found
+
+
+def _read_animation(path, stamp):
+    out = {"file": path, "seconds": 0, "error": ""}
+    try:
+        kind = _file_kind(path)
+        if kind:
+            return {**out, "error": NO_WEBP if kind == "webp" else ""}
+        run = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,duration_time:stream=codec_name:stream_tags=alpha_mode",
+                              "-of", "json", "-i", path], capture_output=True, text=True, timeout=30)
+        info = json.loads(run.stdout or "{}")
+        stream, pics = (info.get("streams") or [None])[0], info.get("packets") or []
+        if not stream or not pics:
+            return {**out, "error": "ffmpeg finds no picture in this file."}
+        if len(pics) > 1:
+            times = [float(k.get("pts_time", 0)) for k in pics]
+            out["seconds"] = max(t + float(k.get("duration_time", 0)) for t, k in zip(times, pics)) - min(times)
+        tags = {k.lower(): v for k, v in (stream.get("tags") or {}).items()}
+        if tags.get("alpha_mode") == "1" and stream.get("codec_name") in ("vp8", "vp9"):
+            out["file"] = _with_transparency(path, stamp, stream["codec_name"])
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        return {**out, "seconds": 0, "error": f"This file cannot be read ({e.__class__.__name__})."}
+    return out
+
+
+def _with_transparency(path, stamp, codec):
+    """A copy of a WebM that keeps its transparency: only the decoder of libvpx reads it, and a filter cannot choose the decoder."""
+    import hashlib
+    d = user_temp_dir("logo")
+    os.makedirs(d, exist_ok=True)
+    out = os.path.join(d, hashlib.sha1(f"{os.path.abspath(path)} {stamp}".encode("utf-8", "surrogateescape")).hexdigest()[:16] + ".mkv")
+    if not os.path.exists(out):
+        part = f"{out}.{os.getpid()}.part"
+        try:
+            subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-c:v", "libvpx-vp9" if codec == "vp9" else "libvpx", "-i", path, "-map", "0:v:0",
+                            "-vf", "scale='min(1920,iw)':-2", "-pix_fmt", "yuva420p", "-c:v", "ffv1", "-g", "1", "-f", "matroska", part],
+                           check=True, capture_output=True, timeout=120)
+            os.replace(part, out)
+        finally:
+            if os.path.exists(part):
+                os.remove(part)
+    return out
 
 
 def _vfx_logo(p, c):
     f = str(p.get("file", "")).strip()
     if not f or not os.path.exists(f):
         return ""
+    found = animation(f)
+    if found["error"]:
+        return ""                                # (with it, ffmpeg would not start)
+    f, again, end = found["file"], "", ""
+    if found["seconds"] and p["repeat"]:
+        # Every repeat starts at 0 again: add the length of the ones before. An endless logo must not keep the video going after its end.
+        again = f":loop=0,setpts='st(0,ld(0)+if(lt(PTS,PREV_INPTS),{_n(found['seconds'], 6)}/TB,0));PTS-STARTPTS+ld(0)'"
+        end = ":shortest=1"
     a, lg, lg2, a2 = _fx_label("a"), _fx_label("l"), _fx_label("m"), _fx_label("b")
-    x, y = CORNERS[p["pos"]]
-    return (f"null[{a}];movie={_fpath(f)},format=rgba,colorchannelmixer=aa={_n(p['opacity'] / 100.0)}[{lg}];"
-            f"[{lg}][{a}]scale2ref=w=main_w*{_n(p['size'] / 100.0, 4)}:h=ow/a[{lg2}][{a2}];"
-            f"[{a2}][{lg2}]overlay=x={x.replace('W', 'main_w').replace('H', 'main_h')}:"
-            f"y={y.replace('W', 'main_w').replace('H', 'main_h')}:format=auto")
+    x, y = (e.replace("20", str(_edge(c))).replace("W", "main_w").replace("H", "main_h") + more for e, more in zip(CORNERS[p["pos"]], _moved(p, "main_w", "main_h")))
+    # in scale2ref, iw is the width of the video, and main_a the proportions of the logo
+    return (f"null[{a}];movie={_fpath(f)}{again},format=rgba,colorchannelmixer=aa={_n(p['opacity'] / 100.0)}[{lg}];"
+            f"[{lg}][{a}]scale2ref=w=iw*{_n(p['size'] / 100.0, 4)}:h=ow/main_a[{lg2}][{a2}];"
+            f"[{a2}][{lg2}]overlay=x={x}:"
+            f"y={y}:format=auto{end}")
 
 
 def _vfx_key(p, c):
     col = {"Green": "0x00ff00", "Blue": "0x0000ff", "Custom": "0x" + _hex(p["custom"], "00ff00")}[p["key"]]
     a, bg, bg2, a2, k = (_fx_label(t) for t in "abcdk")
-    if p["bg"] == "Picture" and p.get("file") and os.path.exists(str(p["file"])):
+    if p["bg"] == "Picture" and p.get("file") and not animation(str(p["file"]))["error"]:
         src = (f"movie={_fpath(p['file'])},loop=loop=-1:size=1,setpts=N/{max(1, int(c.get('fps', 30)))}/TB,"
                "format=yuv420p")
     else:
@@ -768,7 +862,7 @@ def _vfx_zoom(p, c):
     fps = max(1, int(c.get("fps", 30)))
     dur = max(2.0, float(p["seconds"]))
     mz = max(1.01, float(p["max"]))
-    c["real_h"] = c.get("h", 1080)                   # (it gives pictures of this size, whatever it gets)
+    c["real_h"], c["scale"] = c.get("h", 1080), 1                   # (it gives pictures of this size, whatever it gets)
     return (f"zoompan=z='1+({_n(mz - 1)})*(0.5-0.5*cos(2*PI*on/({fps}*{_n(dur)})))':d=1:"
             f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={int(c.get('w', 1920))}x{int(c.get('h', 1080))}:fps={fps}")
 
@@ -795,6 +889,7 @@ def _C(key, label, choices, default):
 
 
 _FONT = ("font", "font", "Font", "")
+_MOVE = (_N("mx", "Move left / right (% of width)", -100, 100, 0, 0.1), _N("my", "Move up / down (% of height)", -100, 100, 0, 0.1))
 _BOX_LOOK = (_N("border", "Border around the text (% of height)", 0.0, 10.0, 1.2, 0.1), _N("opacity", "Box opacity (%)", 0, 100, 55, 5))
 VFX = {
     "eq": {"label": "Brightness / contrast / saturation", "group": "Colour", "params": [
@@ -849,17 +944,18 @@ VFX = {
         "build": _vfx_zoom, "heavy": True},
     "text": {"label": "Text", "group": "Text and graphics", "params": [
         ("text", "text", "Text", "Your name"), _C("pos", "Place", list(TEXT_POS), "Lower third"),
-        _FONT, _N("size", "Size (% of height)", 2.0, 20.0, 5.0, 0.5), ("colour", "colour", "Colour", "#ffffff"),
+        *_MOVE, _FONT, _N("size", "Size (% of height)", 2.0, 20.0, 5.0, 0.5), ("colour", "colour", "Colour", "#ffffff"),
         ("bool", "box", "Box behind the text", True), ("colour", "boxcolour", "Box colour", "#000000"), *_BOX_LOOK],
         "build": _vfx_text},
     "clock": {"label": "Clock / date", "group": "Text and graphics", "params": [
         _C("format", "Show", ["Time (24 h)", "Time (hh:mm)", "Date and time", "Date"], "Time (24 h)"),
-        _C("pos", "Place", list(TEXT_POS), "Top right"), _FONT, _N("size", "Size (% of height)", 2.0, 20.0, 4.0, 0.5),
-        ("colour", "colour", "Colour", "#ffffff"), ("bool", "box", "Box behind the text", True), *_BOX_LOOK],
+        _C("pos", "Place", list(TEXT_POS), "Top right"), *_MOVE, _FONT, _N("size", "Size (% of height)", 2.0, 20.0, 4.0, 0.5),
+        ("colour", "colour", "Colour", "#ffffff"), ("bool", "box", "Box behind the text", True), ("colour", "boxcolour", "Box colour", "#000000"), *_BOX_LOOK],
         "build": _vfx_clock},
     "logo": {"label": "Logo / watermark", "group": "Text and graphics", "params": [
-        ("file", "file", "Picture (PNG with transparency is best)", "", "*.png *.jpg *.jpeg *.webp"),
-        _C("pos", "Place", list(CORNERS), "Bottom right"), _N("size", "Width (% of picture)", 3, 60, 15, 1),
+        ("file", "file", "Picture or animation", "", "*.png *.apng *.jpg *.jpeg *.webp *.gif *.mov *.webm"),
+        ("bool", "repeat", "Repeat the animation", True),
+        _C("pos", "Place", list(CORNERS), "Bottom right"), *_MOVE, _N("size", "Width (% of picture)", 3, 100, 15, 1),
         _N("opacity", "Opacity (%)", 5, 100, 90, 1)],
         "build": _vfx_logo},
     "key": {"label": "Green screen (replace the background)", "group": "Text and graphics", "params": [
@@ -1074,8 +1170,10 @@ def is_own(key):
 AUDIO_OLD_NAMES = {"Microphone": "Microphone 1", "Extra microphone 1": "Microphone 2",
                    "Extra microphone 2": "Microphone 3", "Extra microphone 3": "Microphone 4"}
 AUD_KEYS = ("aud1", "aud2", "aud3", "aud4")
-SHAPES = ("None", "Rectangle", "Rounded rectangle", "Ellipse", "Circle")
+FRAME = "Picture frame"         # a picture with a transparent opening, where the camera is seen
+SHAPES = ("None", "Rectangle", "Rounded rectangle", "Ellipse", "Circle", FRAME)
 SHAPE_KEYS = ("shape1", "shape2", "shape3", "shape4")
+FRAME_KEYS = ("frame1", "frame2", "frame3", "frame4")
 BSIZE_KEYS = ("bsize1", "bsize2", "bsize3", "bsize4")
 ROUND_KEYS = ("round1", "round2", "round3", "round4")
 ROUND_MIN, ROUND_MAX = 0.01, 50.0   # corner radius in % of the shorter side (50 = fully round ends), 2 decimals
@@ -2569,6 +2667,131 @@ def shape_masks(label, shape, w, h, t, fps, colour, alpha=1.0, corner=18):
     return ch, f"s{label}"
 
 
+_FRAMES = {}              # path -> (stamp, what frame_look found)
+FRAME_MOST = 1920         # pixels: a larger frame is looked at in this size
+
+
+def frame_look(path):
+    """A picture frame: {"size": (w, h), "box": the opening as parts of it (left, top, right, bottom), "mask": the file that says
+    where the camera is seen, "error": why it cannot be used}. Kept until the file changes."""
+    out = {"size": (0, 0), "box": (0, 0, 1, 1), "mask": "", "error": ""}
+    path = os.path.expanduser(str(path).strip())
+    if not path:
+        return {**out, "error": "Choose the picture of a frame."}
+    try:
+        st = os.stat(path)
+    except OSError:
+        return {**out, "error": "The file was not found."}
+    stamp = (st.st_mtime_ns, st.st_size)
+    with _ANIMATION_LOCK:
+        known, found = _FRAMES.get(path, (None, None))
+        if known != stamp or (found["mask"] and not os.path.exists(found["mask"])):
+            try:
+                found = {**out, **_read_frame(path, stamp)}
+            except (OSError, ValueError, subprocess.SubprocessError) as e:
+                found = {**out, "error": f"This file cannot be read ({e.__class__.__name__})."}
+            _FRAMES[path] = stamp, found
+        return found
+
+
+def _read_frame(path, stamp):
+    import hashlib
+    if _file_kind(path) == "webp":
+        return {"error": NO_WEBP}
+    size = image_size(path)
+    if not size or not min(size):
+        return {"error": "ffmpeg finds no picture in this file."}
+    k = min(1.0, FRAME_MOST / max(size))
+    w, h = max(2, round(size[0] * k)), max(2, round(size[1] * k))
+    alpha = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", path, "-frames:v", "1", "-vf", f"scale={w}:{h},format=rgba,alphaextract",
+                            "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"], capture_output=True, timeout=30).stdout
+    if len(alpha) < w * h:
+        return {"error": "ffmpeg finds no picture in this file."}
+    # The opening is what is transparent and does not reach the edge of the picture. Its soft edge belongs to it, so everything that
+    # is not solid is looked at first; a frame that is nowhere solid needs a lower limit, or the opening and the outside are one.
+    for limit in (255, 192, 128, 64):
+        outside, inside = _openings(alpha, w, h, limit)
+        if inside:
+            break
+    else:
+        return {"error": "This picture has no transparent opening with the frame all around it. Use a PNG with one."
+                if min(alpha) < 128 else "This picture has no transparent part for the camera. Use a PNG with a transparent opening."}
+    # a little under the frame too, so that nothing shows between the two when they are made smaller
+    more, mask = max(2, round(max(w, h) / 300)), bytearray(w * h)
+    for y, a, b in inside:
+        a, b = max(0, a - more), min(w, b + more)
+        for row in range(max(0, y - more), min(h, y + more + 1)):
+            mask[row * w + a:row * w + b] = b"\xff" * (b - a)
+    for y, a, b in outside:
+        mask[y * w + a:y * w + b] = bytes(b - a)
+    d = user_temp_dir("frames")
+    os.makedirs(d, exist_ok=True)
+    out = os.path.join(d, hashlib.sha1(f"{os.path.abspath(path)} {stamp}".encode("utf-8", "surrogateescape")).hexdigest()[:16] + ".pgm")
+    with open(f"{out}.{os.getpid()}", "wb") as fh:
+        fh.write(b"P5 %d %d 255\n" % (w, h) + mask)
+    os.replace(f"{out}.{os.getpid()}", out)
+    return {"size": size, "mask": out, "box": (max(0, min(a for _y, a, _b in inside) - more) / w, max(0, min(y for y, _a, _b in inside) - more) / h,
+                                               min(w, max(b for _y, _a, b in inside) + more) / w, min(h, max(y for y, _a, _b in inside) + 1 + more) / h)}
+
+
+def _openings(alpha, w, h, limit):
+    """The parts of a picture with less than `limit` of opacity, as rows (y, from, to): (those that reach its edge, the openings)."""
+    low = alpha.translate(bytes(a < limit for a in range(256)))
+    clear = alpha.translate(bytes(a < 128 for a in range(256)))
+    runs, boss, above = [], [], []
+
+    def top(i):
+        while boss[i] != i:
+            boss[i] = boss[boss[i]]
+            i = boss[i]
+        return i
+    for y in range(h):
+        row, k = [], 0
+        for m in re.finditer(b"\x01+", low[y * w:(y + 1) * w]):
+            a, b = m.span()
+            n = len(runs)
+            runs.append((y, a, b))
+            boss.append(n)
+            row.append(n)
+            while k < len(above) and runs[above[k]][2] <= a:
+                k += 1
+            j = k
+            while j < len(above) and runs[above[j]][1] < b:
+                boss[top(above[j])] = top(n)
+                j += 1
+        above = row
+    area, edge = {}, set()
+    for i, (y, a, b) in enumerate(runs):
+        t = top(i)
+        area[t] = area.get(t, 0) + clear.count(1, y * w + a, y * w + b)
+        if y in (0, h - 1) or a == 0 or b == w:
+            edge.add(t)
+    most = max((n for t, n in area.items() if t not in edge), default=0)
+    if most < w * h / 100:
+        most = 0
+    good = {t for t, n in area.items() if t not in edge and most and n >= most / 50}      # (not the small holes of an ornament)
+    return [r for i, r in enumerate(runs) if top(i) in edge], [r for i, r in enumerate(runs) if top(i) in good]
+
+
+def frame_chains(label, source, parts, path, cw, ch, fps):
+    """Filter chains that put the picture [source] (first `parts`, a list of filters) into the opening of a picture frame, as large as fits
+    into cw x ch: its edges are cut when the opening has other proportions. Returns (chains, name of the result, (w, h)); outside the frame it is transparent."""
+    look = frame_look(path)
+    fw, fh = look["size"]
+    k = min(cw / fw, ch / fh)
+    w, h = max(2, min(_even(fw * k), _even(cw))), max(2, min(_even(fh * k), _even(ch)))
+    x0, y0, x1, y1 = look["box"]
+    x, y = int(x0 * w) // 2 * 2, int(y0 * h) // 2 * 2
+    bw, bh = max(2, min(w - x, math.ceil((x1 * w - x) / 2) * 2)), max(2, min(h - y, math.ceil((y1 * h - y) / 2) * 2))
+    rep = f"trim=end_frame=1,loop=-1:1,setpts=N/{fps}/TB"
+    parts = parts + [f"scale={bw}:{bh}:force_original_aspect_ratio=increase", f"crop={bw}:{bh}", f"pad={w}:{h}:{x}:{y}:black", "format=yuv420p", "setsar=1"]
+    return [f"[{source}]" + ",".join(parts) + f"[p{label}]",
+            f"movie={_fpath(look['mask'])},scale={w}:{h},format=gray,setsar=1,{rep}[m{label}]",
+            f"[p{label}][m{label}]alphamerge=shortest=1[q{label}]",
+            f"movie={_fpath(os.path.expanduser(str(path).strip()))},scale={w}:{h},format=rgba,setsar=1,{rep}[g{label}]",
+            f"[q{label}][g{label}]overlay=format=auto:shortest=1[s{label}]"], f"s{label}", (w, h)
+
+
 def layout_stack(layout, n, cells, W, H, positions=None, fps=30, grid=3, offsets=None, bg=None):
     """Filter text that joins the pictures [c0]..[c{n-1}] into [m0]. bg: (arrangement, margin %,
     gap %, number of the input that holds the background picture or None) for LAYOUT_BG."""
@@ -3238,7 +3461,12 @@ class Recorder:
             return 0.0
 
     def _shape_of(self, idx):
-        return self.v[SHAPE_KEYS[min(idx, 3)]].get()
+        """(A frame that cannot be used is like no shape.)"""
+        shape = self.v[SHAPE_KEYS[min(idx, 3)]].get()
+        return "None" if shape == FRAME and frame_look(self._frame_of(idx))["error"] else shape
+
+    def _frame_of(self, idx):
+        return self.v[FRAME_KEYS[min(idx, 3)]].get()
 
     def _deco_on(self, idx):
         """Has the picture of this camera a shape or a box? (A rectangle without a box is the whole picture.)"""
@@ -3247,12 +3475,15 @@ class Recorder:
 
     def _deco(self, src, dst, idx, w, h, fps, k=1.0):
         """Filter chains giving the picture [src] (exactly w x h) the shape and box of camera idx, as
-        [dst]. Returns (chains, (w, h) of the result: a circle is cut to its middle square)."""
+        [dst]. Returns (chains, (w, h) of the result: a circle is cut to its middle square, a frame has its own proportions)."""
         shape = self._shape_of(idx)
         tag = f"d{dst}"
         if shape in ("None", "Rectangle"):
             box = self.box_filter(idx, w, h, k)
             return [f"[{src}]{box or 'null'}[{dst}]"], (w, h)
+        if shape == FRAME:
+            fc, last, (w, h) = frame_chains(tag, src, [], self._frame_of(idx), w, h, fps)
+            return fc + [f"color=c=black:s={w}x{h}:r={fps}[bk{tag}]", f"[bk{tag}][{last}]overlay=0:0:shortest=1,format=yuv420p[{dst}]"], (w, h)
         parts = []
         if shape == "Circle":
             w = h = _even(min(w, h))
@@ -3375,7 +3606,20 @@ class Recorder:
             fps = int(float(self.main_mode()[1]))
         except ValueError:
             fps = 30
-        return {"w": w, "h": h, "fps": fps, "real_h": (size or (w, h))[1]}
+        return {"w": w, "h": h, "fps": fps, "real_h": (size or (w, h))[1], "scale": (size or (w, h))[1] / h}
+
+    def _bad_pictures(self):
+        """What the log says about the frames, and the files of picture effects that are on, that cannot be used: they are left out."""
+        out = [f"⚠ Camera {i + 1}: its picture frame is not used. {frame_look(self._frame_of(i))['error']}" for i in self._ctl_ids()
+               if self.v[SHAPE_KEYS[i]].get() == FRAME and frame_look(self._frame_of(i))["error"]]
+        if self.v["fx_bypass"].get():
+            return out
+        for stack in self._vfx_dict().values():
+            for it in fx_clean(VFX, stack):
+                f = str(it["p"].get("file", "")).strip()
+                if it["on"] and f and (it["f"] == "logo" or it["f"] == "key" and it["p"]["bg"] == "Picture") and animation(f)["error"]:
+                    out.append(f"⚠ {VFX[it['f']]['label']}: {os.path.basename(f)} is not used. {animation(f)['error']}")
+        return list(dict.fromkeys(out))
 
     def _cam_fx(self, i, ctx=None):
         """Filters of the picture effects of camera i ('' when none or when comparing)."""
@@ -3387,7 +3631,7 @@ class Recorder:
             return ""
         return fx_chain(VFX, stack, ctx or self._fx_ctx(i)) if stack else ""
 
-    def _whole_fx(self, w, h, fps=None, real_h=None):
+    def _whole_fx(self, w, h, fps=None, real_h=None, scale=1):
         """Filters of the effects that act on the finished picture (the complete layout)."""
         try:
             if self.v["fx_bypass"].get():
@@ -3396,18 +3640,18 @@ class Recorder:
             fps = fps or int(float(self.main_mode()[1]))
         except ValueError:
             return ""
-        return fx_chain(VFX, stack, {"w": int(w), "h": int(h), "fps": fps, "real_h": real_h or int(h)}) if stack else ""
+        return fx_chain(VFX, stack, {"w": int(w), "h": int(h), "fps": fps, "real_h": real_h or int(h), "scale": scale}) if stack else ""
 
     def _view_final(self, i, size=None):
         """The camera's own view plus the whole-video effects: for pictures that are the final
         picture all by themselves (one camera)."""
         ctx = self._fx_ctx(i, size)
         view = self._cam_view(i, ctx=ctx)
-        return ",".join(p for p in (view, self._whole_fx(ctx["w"], ctx["h"], real_h=ctx["real_h"])) if p)
+        return ",".join(p for p in (view, self._whole_fx(ctx["w"], ctx["h"], real_h=ctx["real_h"], scale=ctx["scale"])) if p)
 
-    def _wrap_whole(self, fc, w, h, fps=None):
+    def _wrap_whole(self, fc, w, h, fps=None, scale=1):
         """Put the whole-video effects after the finished picture [m0] of the graph."""
-        fx = self._whole_fx(w, h, fps)
+        fx = self._whole_fx(w, h, fps, scale=scale)
         return [x.replace("[m0]", "[m0pre]") for x in fc] + [f"[m0pre]{fx}[m0]"] if fx else fc
 
     def _mic_fx(self, key="mic"):
@@ -3585,6 +3829,7 @@ class Recorder:
         ctx, crop = ctx or self._fx_ctx(i, size), self._cam_crop(i)
         if crop:
             ctx["real_h"] /= self._cam_dzoom(i)
+            ctx["scale"] /= self._cam_dzoom(i)
         return ",".join(p for p in (self._cam_flip(i), crop, self._cam_fx(i, ctx)) if p)
 
     # the same, for the camera selected under "Controls for"
@@ -5046,6 +5291,11 @@ class Recorder:
                 parts.append("setsar=1")
                 fc.append(f"[{source}]" + ",".join(parts) + f"[c{i}]")
                 continue
+            if shape == FRAME:
+                chain, last, _size = frame_chains(i, source, parts, self._frame_of(ids[i]), cw, ch, fps)
+                fc += chain
+                self._place_shaped(fc, last, i, cw, ch, fps, inset)
+                continue
             # a shaped picture: exactly w x h (a circle is cut from the middle square)
             sw, sh = (srcs[i] if srcs and srcs[i] else (cw, ch))
             if shape == "Circle":
@@ -5066,15 +5316,19 @@ class Recorder:
                 alpha=box_opacity(self.v[BOXS_KEYS[min(ids[i], 3)]].get()),
                 corner=self._corner_of(ids[i]))
             fc += chain
-            if inset:
-                fc.append(f"[{last}]null[c{i}]")
-            else:  # a cell of the joined picture: the shaped picture on black
-                fc.append(f"color=c=black:s={_even(cw)}x{_even(ch)}:r={fps}[b{i}]")
-                fc.append(f"[b{i}][{last}]overlay=(main_w-overlay_w)/2:(main_h-overlay_h)/2"
-                          f":shortest=1[c{i}]")
+            self._place_shaped(fc, last, i, cw, ch, fps, inset)
         fc.append(layout_stack(layout, n, cells, W, H, positions, fps, self._pip_n(), offsets,
                                bg=self._bg_params(bg_idx)))
         return fc
+
+    @staticmethod
+    def _place_shaped(fc, last, i, cw, ch, fps, inset):
+        if inset:
+            fc.append(f"[{last}]null[c{i}]")
+        else:  # a cell of the joined picture: the shaped picture on black
+            fc.append(f"color=c=black:s={_even(cw)}x{_even(ch)}:r={fps}[b{i}]")
+            fc.append(f"[b{i}][{last}]overlay=(main_w-overlay_w)/2:(main_h-overlay_h)/2"
+                      f":shortest=1[c{i}]")
 
     def _extra_modes(self, ids, cams, cells, fps):
         """(size, fps) each additional camera is recorded at: its own choice, or automatic."""
@@ -5646,7 +5900,7 @@ class Recorder:
         srcs = [src0] + [tuple(int(x) for x in rec_modes[k][0].split("x")) for k in range(n - 1)]
         fc = self._compose_graph(pres, cells, layout, pw, ph, self.preview_fps(), ids, positions,
                                  all_fps=True, srcs=srcs, ref_w=W, bg_idx=bg_idx)
-        fc = self._wrap_whole(fc, pw, ph, self.preview_fps())
+        fc = self._wrap_whole(fc, pw, ph, self.preview_fps(), ph / H)
         fc.append(f"[m0]scale={pw}:{ph},format=rgb24[vp]")
         fc, extra = self._tap_graph(fc, ids, sizes=opened)
         return cmd + ["-filter_complex", ";".join(fc), "-map", "[vp]", "-f", "rawvideo", "pipe:1"] + extra
@@ -5900,6 +6154,8 @@ class Recorder:
             if any(self.v[k].get() for k in ("stream_on", "hls_on", "dash_on", "whip_on", "vcam_on")):
                 self._log("Note: the live outputs need a picture, so they are not used in this recording.")
         else:
+            for line in self._bad_pictures():
+                self._log(line)
             if self._stream_target(self._values()):
                 self._log("Live stream on (the key is hidden in this log).")
             self._start_live_server(self._values())

@@ -13,6 +13,18 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
   ffrec uses the bold version of a font when it has one.
 - The box behind a text ended right at the letters: the small border that ffrec asked for was ignored by ffmpeg. Texts in presets now have it
   (1.2% of the height of the picture). A box at an edge of the picture keeps its distance from it, so its text moves by the size of the border.
+- "Clock / date" has a "Box colour" too. It was always black.
+- "Logo / watermark" also takes animations: GIF, animated PNG, MOV (ProRes 4444, QuickTime Animation) and WebM (VP8, VP9), with their transparency.
+  "Repeat the animation" is on by default; without it, the animation stays on its last picture. Also in presets that have an animated logo: it was played once.
+  A WebM with transparency is first converted to a temporary copy, at most 1920 pixels wide.
+- A logo keeps its proportions, and its width is really a part of the width of the picture. Before, it was squeezed into the proportions of the video, and
+  its width was a part of its own width: a logo in a preset can have another size now, so check it once.
+- "Text", "Clock / date" and "Logo / watermark" can be moved from their place in steps of 0.1% of the picture, also partly out of it: "Move left / right" and
+  "Move up / down". Their distance from the edge of the picture is now also right in a preview that uses a smaller picture (it was too large there).
+- An animated WebP, which ffmpeg cannot read, is left out as a logo or green screen background, and the Effects tab and the log say so. The recording failed before.
+- A new shape for the cameras, "Picture frame": a picture, such as a PNG, with a transparent opening. The camera fills the opening, and its edges are cut when the
+  proportions differ; what is transparent outside the frame shows the background or the other camera. The files are chosen on the Video tab, under Appearance.
+- "Logo / watermark" can be as wide as the whole picture (it was 60%), so it can also be a frame around the whole video.
 
 ## v1.65.13
 - There are two AppImages now. `ffrec.vX.Y.Z.appimage` has ffmpeg 6.1, as before, and is the one to take when in doubt.
