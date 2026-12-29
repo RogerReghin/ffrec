@@ -174,6 +174,11 @@ Last updated 2026-12-29. Update this file when something here changes.
 
 ## Open
 
+- Next: the Windows port, on the branch `windows-port`. Its `HANDOFF.md` says where it stopped. It does not have v1.65.13 and v1.65.14 yet: bring `main` into it first.
+- To do: a YouTube link as a network camera. ffrec would ask `yt-dlp`, when it is installed, for the address of the stream (`yt-dlp -g`). The address expires
+  after some hours, YouTube changes often, and videos of others need permission. Not tried yet.
+- To do: Mac mini 2011 (Linux, X11, Intel graphics with only H.264): compare two screen recordings of 30 s, with hardware encoding off and on.
+  Ideas that depend on it, not decided: a short test of the hardware encoder, and one button with the settings for a slow computer.
 - Run `tests/run_qt.sh` on Zorin from a normal terminal, not from VSCodium: the VSCodium Flatpak has its own Python 3.14 and no
   xvfb, so the screen cases cannot run there.
 - `engine_v54` fails 3 checks (text and clock) in the VSCodium terminal: its ffmpeg 8.1 has no `drawtext`.
