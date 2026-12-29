@@ -2116,6 +2116,23 @@ READ_AHEAD = 6    # seconds. (With more, all that a live camera has is read, and
 
 
 @functools.lru_cache(None)
+def ffmpeg_in_use():
+    """For the log: the version of ffmpeg and where it comes from."""
+    path, bundle = shutil.which("ffmpeg"), os.environ.get("FFREC_BUNDLE")
+    if not path:
+        return "ffmpeg was not found."
+    try:
+        out = subprocess.run([path, "-version"], capture_output=True, text=True, timeout=10).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        out = []
+    version = out[2] if out[:2] == ["ffmpeg", "version"] and len(out) > 2 else "of an unknown version"
+    if bundle and path.startswith(bundle.rstrip("/") + "/"):
+        asked = os.environ.get("FFREC_USE_SYSTEM_TOOLS", "0") not in ("", "0")
+        return f"ffmpeg {version}, of the AppImage" + (". (FFREC_USE_SYSTEM_TOOLS is set, but this computer does not have both ffmpeg and ffprobe.)" if asked else "")
+    return f"ffmpeg {version}, of this computer ({os.readlink(path) if bundle and os.path.islink(path) else path})"
+
+
+@functools.lru_cache(None)
 def can_read_ahead(option="readrate_initial_burst"):
     """ffmpeg 6.1 and newer can. (readrate_catchup: ffmpeg 8.)"""
     try:
@@ -5783,6 +5800,7 @@ class Recorder:
         self._starts, self._cur_in, self._screen_t0 = {}, None, None
         self._enc_hist, self._rec_t0, self._lag_min, self._stop_target = [], time.time(), None, None
         self._noise_seen = self._noise_noted = False
+        self._log(ffmpeg_in_use())
         self._log("$ " + " ".join(shlex.quote(c) for c in cmd))
         if self.tray_hidden:
             if self.tray is None:

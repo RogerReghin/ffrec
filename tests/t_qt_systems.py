@@ -177,5 +177,44 @@ if shutil.which("gst-launch-1.0") and subprocess.run(["gst-inspect-1.0", "videot
 else:
     print("     (5c to 5e need GStreamer with videotestsrc)")
 
+# ------------------------------------------------------------------ 6. the start script of the AppImage, and which ffmpeg it takes
+script = (ROOT / "packaging/build_appdir.py").read_text().split("write(r\'\'\'", 1)[1].split("\'\'\'", 1)[0]
+image, mine, home = tmp / "image", tmp / "my tools", tmp / "home dir"
+for folder, names in ((image / "usr/bin", ("ffmpeg", "ffprobe", "v4l2-ctl", "gst-launch-1.0")), (mine, ("ffmpeg", "ffprobe", "v4l2-ctl", "gst-launch-1.0"))):
+    folder.mkdir(parents=True)
+    for n in names:
+        (folder / n).write_text(f"#!/bin/sh\necho ffmpeg version {'6.1' if folder != mine else '8.1'} Copyright\n")
+own = " ".join(f"{k}='{os.environ[k]}'" for k in ("PYTHONHOME", "PYTHONPATH") if k in os.environ)      # (the tests can run with the Python of an AppImage)
+(image / "usr/bin/python3.12").write_text(f"#!/bin/sh\nunset PYTHONHOME PYTHONPATH\nexec env {own} '{sys.executable}' -c '"
+    "import sys; sys.path.insert(0, \"" + str(ROOT) + "\"); import ffrec, shutil; print(ffrec.ffmpeg_in_use()); "
+    "print(*(shutil.which(n) for n in (\"ffmpeg\", \"ffprobe\", \"v4l2-ctl\", \"gst-launch-1.0\")), sep=chr(10))'\n")
+(image / "AppRun").write_text(script)
+for f in (*image.glob("usr/bin/*"), *mine.iterdir(), image / "AppRun"):
+    f.chmod(0o755)
+env = {k: v for k, v in os.environ.items() if k not in ("APPDIR", "FFREC_BUNDLE", "FFREC_USE_SYSTEM_TOOLS", "XDG_CACHE_HOME")}
+env.update(HOME=str(home), PATH=f"{mine}:/usr/bin:/bin")
+
+
+def start(**more):
+    r = subprocess.run([str(image / "AppRun")], capture_output=True, text=True, env={**env, **more}, timeout=60)
+    return r.stdout.splitlines() or [r.stderr]
+
+
+bundled = [str(image / "usr/bin" / n) for n in ("ffmpeg", "ffprobe", "v4l2-ctl", "gst-launch-1.0")]
+links = [str(home / ".cache/ffrec/system-ffmpeg" / n) for n in ("ffmpeg", "ffprobe")]
+for name, more in (("without the switch", {}), ("with 0", {"FFREC_USE_SYSTEM_TOOLS": "0"})):
+    out = start(**more)
+    check(f"6a {name} everything is of the AppImage", out == ["ffmpeg 6.1, of the AppImage", *bundled], str(out))
+out = start(FFREC_USE_SYSTEM_TOOLS="1")
+check("6b FFREC_USE_SYSTEM_TOOLS=1 takes ffmpeg and ffprobe of the computer, and only them", out[1:] == links + bundled[2:]
+      and [os.readlink(x) for x in links] == [str(mine / "ffmpeg"), str(mine / "ffprobe")], str(out))
+check("6c and the log says so", out[0] == f"ffmpeg 8.1, of this computer ({mine / 'ffmpeg'})", out[0])
+(mine / "ffprobe").unlink()
+(tmp / "few").mkdir()
+for n in ("sh", "env", "dirname", "readlink", "mkdir", "ln", "cksum", "cut"):
+    (tmp / "few" / n).symlink_to(shutil.which(n))
+out = start(FFREC_USE_SYSTEM_TOOLS="1", PATH=f"{mine}:{tmp / 'few'}")
+check("6d without ffprobe both are of the AppImage, and the log says why", out[1:] == bundled and "does not have both" in out[0], str(out))
+
 print("\n" + ("ALL SYSTEMS PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
 sys.exit(1 if fails else 0)

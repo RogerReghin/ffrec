@@ -65,6 +65,17 @@ and your devices.
 
 ## AppImage
 
+The AppImage uses its own ffmpeg. To use the one of your computer, for example a newer one, start it like this:
+
+```
+FFREC_USE_SYSTEM_TOOLS=1 ./ffrec.vX.Y.Z.appimage
+```
+
+This takes `ffmpeg` and `ffprobe` from your computer, when it has both; everything else stays from the AppImage. The Log tab
+says which ffmpeg is used. A feature that your ffmpeg was built without is not available then.
+
+### Building it
+
 `packaging/build_appimage.sh` builds a self-contained `ffrec.vX.Y.Z.appimage` with the Qt window (Python, Qt, GTK,
 ffmpeg, GStreamer and the helper tools inside). See the comments in the script for what it needs.
 

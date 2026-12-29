@@ -610,6 +610,7 @@ class Window(QMainWindow):
                 self.watcher.addPath(str(self.ui_dir / fn))
             self.watcher.fileChanged.connect(self._file_changed)
         self.reload_ui()
+        self.log(core.ffmpeg_in_use())
         self.engine.start_loops()
 
     # ---- the preset in use

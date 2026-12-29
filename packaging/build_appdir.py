@@ -160,11 +160,19 @@ export APPDIR="${APPDIR:-$HERE}"
 export FFREC_BUNDLE="$APPDIR"
 export FFREC_ORIG_XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 L="$APPDIR/usr/lib/x86_64-linux-gnu"
-if [ -n "$FFREC_USE_SYSTEM_TOOLS" ]; then   # prefer the system's ffmpeg/v4l2-ctl/... when set
-    export PATH="$PATH:$APPDIR/usr/bin"
-else
-    export PATH="$APPDIR/usr/bin:$PATH"
+CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/ffrec"
+mkdir -p "$CACHE" 2>/dev/null
+# FFREC_USE_SYSTEM_TOOLS=1: the ffmpeg and ffprobe of this computer, when it has both. Not the other tools: its GStreamer
+# would get the plugins of this image.
+OWN=""
+if [ "${FFREC_USE_SYSTEM_TOOLS:-0}" != 0 ]; then
+    F="$(command -v ffmpeg)"; P="$(command -v ffprobe)"
+    if [ -x "$F" ] && [ -x "$P" ] && mkdir -p "$CACHE/system-ffmpeg" 2>/dev/null \
+        && ln -sfn "$F" "$CACHE/system-ffmpeg/ffmpeg" && ln -sfn "$P" "$CACHE/system-ffmpeg/ffprobe"; then
+        OWN="$CACHE/system-ffmpeg:"
+    fi
 fi
+export PATH="$OWN$APPDIR/usr/bin:$PATH"
 export PYTHONHOME="$APPDIR/usr"
 export PYTHONPATH="$APPDIR/usr/lib/python3/dist-packages"
 export PYTHONDONTWRITEBYTECODE=1
@@ -177,8 +185,6 @@ export GST_PLUGIN_PATH_1_0="$L/gstreamer-1.0"
 export GST_PLUGIN_SCANNER="$L/gstreamer-1.0/gst-plugin-scanner"
 export SPA_PLUGIN_DIR="$L/spa-0.2"
 export PIPEWIRE_MODULE_DIR="$L/pipewire-0.3"
-CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/ffrec"
-mkdir -p "$CACHE" 2>/dev/null
 export GST_REGISTRY_1_0="$CACHE/gst-registry.bin"
 # the GdkPixbuf loader list must contain absolute paths: build it for where this image is mounted
 export GDK_PIXBUF_MODULEDIR="$L/gdk-pixbuf-2.0/2.10.0/loaders"
