@@ -3,9 +3,20 @@
 Every version is one commit; `git diff vA..vB` (by commit) shows the exact changes.
 Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 
+## v1.65.14
+- Effects tab, Sound: "Apply to" chooses what the effects are for, like on the Picture tab: "Everything recorded (final mix)" or one of the
+  microphones in use. Each microphone has its own effects now; before, one list was for all of them. Presets keep their sound: each
+  microphone starts with that list.
+- The sound test uses the effects of the microphone that was recorded, and those of the final mix. The system sound no longer gets the
+  effects of the microphones in the test (it never did in a recording).
+- The effects "Text" and "Clock / date" have three new settings: "Font", with all the installed fonts, "Border around the text" and "Box opacity".
+  ffrec uses the bold version of a font when it has one.
+- The box behind a text ended right at the letters: the small border that ffrec asked for was ignored by ffmpeg. Texts in presets now have it
+  (1.2% of the height of the picture). A box at an edge of the picture keeps its distance from it, so its text moves by the size of the border.
+
 ## v1.65.13
-- There are two AppImages now. `ffrec.v1.65.13.appimage` has ffmpeg 6.1, as before, and is the one to take when in doubt.
-  `ffrec.v1.65.13-ffmpeg8.appimage` is the same ffrec with ffmpeg 8, and is new: it can also stream with WHIP.
+- There are two AppImages now. `ffrec.vX.Y.Z.appimage` has ffmpeg 6.1, as before, and is the one to take when in doubt.
+  `ffrec.vX.Y.Z-ffmpeg8.appimage` is the same ffrec with ffmpeg 8, and is new: it can also stream with WHIP.
 - "Listen" also plays microphones and capture cards. Each microphone on the Audio tab has a new checkbox "Allow preview", not ticked by default;
   "Listen to the sound" on the Preview tab then plays it, with its Volume and Delay but without effects. Both checkboxes work at once, also during a
   recording. Use headphones: near speakers a microphone hears itself, and it echoes or howls. The Preview tab warns of it, and also says why

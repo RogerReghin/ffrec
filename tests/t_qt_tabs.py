@@ -183,10 +183,10 @@ fx.get("cb_fxcam").setCurrentIndex(1)
 check("6k back on camera 1 the list returns", len(st.stack) == len(d["0"]))
 sd = fx.fx_sound
 sd.add(next(iter(sd.catalog)))
-check("6l sound effects are stored per list", len(json.loads(win.cfg["afx_mic"])) == 1)
-fx.get("chk_afx_master").setChecked(True)
-check("6m the final mix list is another list", fx.which == "master" and sd.stack == [])
-fx.get("chk_afx_mic").setChecked(True)
+check("6l sound effects are stored per list", [len(s) for s in json.loads(win.cfg["afx_mic"]).values()] == [1, 0, 0, 0])
+fx.get("cb_fxmic").setCurrentIndex(0)
+check("6m the final mix list is another list", fx.mic_target == "all" and sd.stack == [])
+fx.get("cb_fxmic").setCurrentIndex(1)
 check("6n the microphone list returns", len(sd.stack) == 1)
 
 

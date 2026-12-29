@@ -59,7 +59,7 @@ Move, resize, rename the text of, add or delete widgets freely. Only the **objec
 | Colour buttons `cfg_box_c1`… | A `QPushButton` named after a colour setting opens the colour dialog and shows the colour. |
 | Slider properties `divisor`, `format` | Add them as dynamic properties in Designer: a slider with `divisor` 100 shows value/100, `format` is a Python format for its `val_<setting>` label (`×{:.1f}`, `{:+.2f}`). |
 | `host_pos1`…`host_pos4`, `host_fx_video`, `host_fx_sound` | Empty `QWidget`s that the program fills with the picture-in-picture place grids and the two effect lists. Move and resize them, keep the names. |
-| `cb_ctl`, `cb_fxcam`, `cb_atest_src` | The "Controls for", "Apply to" and "Sound to test" lists, filled by the program. |
+| `cb_ctl`, `cb_fxcam`, `cb_fxmic`, `cb_atest_src` | The "Controls for", "Apply to" (picture and sound) and "Sound to test" lists, filled by the program. |
 | `btn_start`, `btn_stop`, `btn_open` | **Controls bar.** Start and stop a recording, open the last video. |
 | `lbl_preview`, `lbl_one_note`, `lbl_serve`, `lbl_whip`, `lbl_vcam` | Labels the program fills in (empty ones are hidden). Delete any you do not want. |
 
@@ -120,6 +120,7 @@ runs these, several at the same time (needs PySide6 and ffmpeg; with `xvfb-run` 
 | `t_qt_record.py` | **Real recordings** from the window with synthetic cameras and microphones (lavfi): one camera, extra seconds after Stop, picture-in-picture, separate files, mkv tracks, errors, live preview, camera test, hardware zoom and pan, zoom check, image dialog, detached windows, raw then encode, two passes, sync fix, silence warning, HLS web server, closing during a recording. |
 | `t_qt_sound.py` | Recordings of only sound, Camera 1 off, the volume and the sync of every microphone, preview windows that stay open during a recording, what ends the program. |
 | `t_qt_sound.py tracks` | Every sound in its own track: what is in each track of real files, in every kind of layout. |
+| `t_qt_effects.py` | Font, border and opacity of a text, measured in recordings and previews; the sound effects of each microphone and of the final mix. |
 | `t_qt_preview.py` | The running preview follows effects, settings and presets; closing the program closes the detached windows. |
 | `t_qt_sources.py` | Network cameras and video files: add, rename, change, delete, what the presets do; the status, with real servers on this computer that answer with errors; the rate of the preview. |
 | `t_qt_save.py` | Each source saved besides the joined video: files and their folder, a background picture, video or only its audio, pictures, sounds and times that fit together. With `tracks`: one mkv; `more`: the settings, older presets, live outputs, encoding afterwards, two passes, a recording that fails |

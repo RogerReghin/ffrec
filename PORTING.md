@@ -35,7 +35,7 @@ Run ffrec on Windows and macOS as well as Linux, from the same code, without cha
 | Zoom, focus, image controls | `v4l2-ctl` | off at first | off at first |
 | Virtual webcam | v4l2loopback | off | off |
 | Hardware encoding | VAAPI, NVENC | NVENC, Quick Sync (`qsv`), AMD (`amf`), Media Foundation (`mf`) | VideoToolbox |
-| Font for text effects | `fc-match` | system font | system font |
+| Fonts for text effects | `fc-match`, `fc-list` | system font | system font |
 | Open file or folder | `xdg-open`, `gdbus` | `os.startfile`, `explorer /select,` | `open`, `open -R` |
 | Tray and notifications | GTK indicator, `notify-send` | Qt tray icon | Qt tray icon |
 | Sound playback | `paplay`, `ffplay` | `ffplay` or Qt | `afplay` |

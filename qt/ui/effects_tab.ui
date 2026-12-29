@@ -68,14 +68,13 @@
        <item>
         <layout class="QHBoxLayout" name="row_afx_top">
          <item>
-          <widget class="QRadioButton" name="chk_afx_mic">
-           <property name="text"><string>Microphones (each one)</string></property>
-           <property name="checked"><bool>true</bool></property>
+          <widget class="QLabel" name="label_fxmic">
+           <property name="text"><string>Apply to</string></property>
           </widget>
          </item>
          <item>
-          <widget class="QRadioButton" name="chk_afx_master">
-           <property name="text"><string>Everything recorded (final mix)</string></property>
+          <widget class="QComboBox" name="cb_fxmic">
+           <property name="editable"><bool>false</bool></property>
           </widget>
          </item>
          <item>
@@ -156,7 +155,7 @@
           </item>
           <item>
            <widget class="QLabel" name="lbl_atest_help">
-            <property name="text"><string>Record once. The recording is kept: change the effects as often as you like and press step 3 again, it is processed again every time from the same recording (microphone effects and final-mix effects both apply). Press the button again to stop the sound. Speak or play something while it records.</string></property>
+            <property name="text"><string>Record once. The recording is kept: change the effects as often as you like and press step 3 again, it is processed again every time from the same recording (the effects of the recorded microphone and those of the final mix both apply). Press the button again to stop the sound. Speak or play something while it records.</string></property>
             <property name="wordWrap"><bool>true</bool></property>
             <property name="styleSheet"><string notr="true">color: gray;</string></property>
            </widget>

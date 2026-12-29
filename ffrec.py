@@ -6,12 +6,13 @@ qt/host.py joins the two. Started as a program, this file opens the window.
 Requirements (Ubuntu / Zorin), when it is not the AppImage: see README.md.
 """
 
-APP_VERSION = "v1.65.13"
+APP_VERSION = "v1.65.14"
 
 import functools
 import array
 import base64
 import collections
+import copy
 import fcntl
 import glob
 import json
@@ -44,7 +45,7 @@ if _HERE not in sys.path:                        # qt/ and the tests load this f
     sys.path.append(_HERE)
 from systems import (  # noqa: E402,F401         (the tests replace some of these with made-up devices)
     DEFAULT_MIC, audio_play, audio_stream, CAM_FORMAT, current_modes, default_monitor, default_videos_dir, desktop_modes,
-    detect_caps, detect_modes, feeder_cmd, feeder_started, find_font, gpu_present, grab_zoom_frame, HIDDEN_CAMS, host_env,
+    detect_caps, detect_modes, feeder_cmd, feeder_started, find_font, find_fonts, gpu_present, grab_zoom_frame, HIDDEN_CAMS, host_env,
     HW_FLIP_CTRL_ALL, HW_PAN_CTRL_ALL, kernel_modes, list_ctrls, list_loopbacks, list_microphones, list_screens, list_speakers,
     _list_v4l2_cameras, mic_stream, notify, open_path, probe_stream, read_camera_control, real_size, ScreenPortal, session_type,
     set_camera_control, show_in_folder, source_info, stop_ffmpeg, TRAY_CODE, user_temp_dir, write_tray_icon)
@@ -147,7 +148,7 @@ DEFAULTS = {
     "serve_on": False, "serve_port": 8080,
     "capture": "Encode while recording",   # see CAPTURE_MODES
     "vfx": "{}",               # JSON: picture effects per camera {"0": [...], "1": [...]}
-    "afx_mic": "[]",           # JSON: sound effects of every microphone
+    "afx_mic": "{}",           # JSON: sound effects per microphone {"0": [...], "1": [...]}; a list is for all of them (before v1.65.14)
     "afx_master": "[]",        # JSON: sound effects of everything that is recorded
     "fx_bypass": False,        # compare: switch all picture effects off for a moment
     "duck_on": False,          # lower the system sound while a microphone is speaking
@@ -664,7 +665,21 @@ def _fpath(path):
     return _escape(path, "\\':", "\\'[],;")
 
 
-def _font_file():
+def _fonts():
+    if "fonts" not in _CAPS:
+        _CAPS["fonts"] = find_fonts()
+    return _CAPS["fonts"]
+
+
+def font_names():
+    """The fonts that can be chosen for the text effects."""
+    return sorted(_fonts(), key=str.casefold)
+
+
+def _font_file(name=""):
+    """The file of a font; without a name, or when it is not installed, of the bold font of the system."""
+    if name and name in _fonts():
+        return _fonts()[name]
     if "font" in _CAPS:
         return _CAPS["font"]
     found = find_font()
@@ -698,27 +713,30 @@ CORNERS = {"Top left": ("20", "20"), "Top right": ("W-w-20", "20"), "Bottom left
            "Bottom right": ("W-w-20", "H-h-20"), "Centre": ("(W-w)/2", "(H-h)/2")}
 
 
-def _drawtext(text, pos, size, colour, box, boxcol, c):
-    x, y = TEXT_POS.get(pos, TEXT_POS["Bottom left"])
+def _drawtext(text, p, boxcol, c):
+    """The words over the picture. The border of the box can only be a number of pixels, so it needs the height of the
+    picture (c["real_h"]); near an edge it is the box that keeps its distance from it."""
+    border = round(int(c.get("real_h") or c.get("h", 1080)) * p["border"] / 100.0) if p["box"] else 0
+    x, y = (e.replace("20", str(20 + border)) for e in TEXT_POS.get(p["pos"], TEXT_POS["Bottom left"]))
     o = [f"textfile={_fpath(_text_file(text))}", "expansion=normal", f"x={x}", f"y={y}",
-         f"fontsize=h*{_n(size / 100.0, 4)}", f"fontcolor=0x{_hex(colour)}"]
-    ff = _font_file()
+         f"fontsize=h*{_n(p['size'] / 100.0, 4)}", f"fontcolor=0x{_hex(p['colour'])}"]
+    ff = _font_file(p["font"])
     if ff:
         o.insert(0, f"fontfile={_fpath(ff)}")
-    if box:
-        o += ["box=1", f"boxcolor=0x{_hex(boxcol, '000000')}@0.55", "boxborderw=h*0.012"]
+    if p["box"]:
+        o += ["box=1", f"boxcolor=0x{_hex(boxcol, '000000')}@{_n(p['opacity'] / 100.0)}", f"boxborderw={border}"]
     return "drawtext=" + ":".join(o)
 
 
 def _vfx_text(p, c):
     t = str(p.get("text", "")).strip()
-    return _drawtext(t, p["pos"], p["size"], p["colour"], p["box"], p["boxcolour"], c) if t else ""
+    return _drawtext(t, p, p["boxcolour"], c) if t else ""
 
 
 def _vfx_clock(p, c):
     fmt = {"Time (24 h)": r"%H\:%M\:%S", "Date and time": r"%Y-%m-%d  %H\:%M\:%S",
            "Date": "%Y-%m-%d", "Time (hh:mm)": r"%H\:%M"}[p["format"]]
-    return _drawtext("%{localtime:" + fmt + "}", p["pos"], p["size"], p["colour"], p["box"], "#000000", c)
+    return _drawtext("%{localtime:" + fmt + "}", p, "#000000", c)
 
 
 def _vfx_logo(p, c):
@@ -750,6 +768,7 @@ def _vfx_zoom(p, c):
     fps = max(1, int(c.get("fps", 30)))
     dur = max(2.0, float(p["seconds"]))
     mz = max(1.01, float(p["max"]))
+    c["real_h"] = c.get("h", 1080)                   # (it gives pictures of this size, whatever it gets)
     return (f"zoompan=z='1+({_n(mz - 1)})*(0.5-0.5*cos(2*PI*on/({fps}*{_n(dur)})))':d=1:"
             f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={int(c.get('w', 1920))}x{int(c.get('h', 1080))}:fps={fps}")
 
@@ -775,6 +794,8 @@ def _C(key, label, choices, default):
     return ("choice", key, label, list(choices), default)
 
 
+_FONT = ("font", "font", "Font", "")
+_BOX_LOOK = (_N("border", "Border around the text (% of height)", 0.0, 10.0, 1.2, 0.1), _N("opacity", "Box opacity (%)", 0, 100, 55, 5))
 VFX = {
     "eq": {"label": "Brightness / contrast / saturation", "group": "Colour", "params": [
         _N("brightness", "Brightness", -1.0, 1.0, 0.0), _N("contrast", "Contrast", 0.0, 2.0, 1.0),
@@ -828,13 +849,13 @@ VFX = {
         "build": _vfx_zoom, "heavy": True},
     "text": {"label": "Text", "group": "Text and graphics", "params": [
         ("text", "text", "Text", "Your name"), _C("pos", "Place", list(TEXT_POS), "Lower third"),
-        _N("size", "Size (% of height)", 2.0, 20.0, 5.0, 0.5), ("colour", "colour", "Colour", "#ffffff"),
-        ("bool", "box", "Box behind the text", True), ("colour", "boxcolour", "Box colour", "#000000")],
+        _FONT, _N("size", "Size (% of height)", 2.0, 20.0, 5.0, 0.5), ("colour", "colour", "Colour", "#ffffff"),
+        ("bool", "box", "Box behind the text", True), ("colour", "boxcolour", "Box colour", "#000000"), *_BOX_LOOK],
         "build": _vfx_text},
     "clock": {"label": "Clock / date", "group": "Text and graphics", "params": [
         _C("format", "Show", ["Time (24 h)", "Time (hh:mm)", "Date and time", "Date"], "Time (24 h)"),
-        _C("pos", "Place", list(TEXT_POS), "Top right"), _N("size", "Size (% of height)", 2.0, 20.0, 4.0, 0.5),
-        ("colour", "colour", "Colour", "#ffffff"), ("bool", "box", "Box behind the text", True)],
+        _C("pos", "Place", list(TEXT_POS), "Top right"), _FONT, _N("size", "Size (% of height)", 2.0, 20.0, 4.0, 0.5),
+        ("colour", "colour", "Colour", "#ffffff"), ("bool", "box", "Box behind the text", True), *_BOX_LOOK],
         "build": _vfx_clock},
     "logo": {"label": "Logo / watermark", "group": "Text and graphics", "params": [
         ("file", "file", "Picture (PNG with transparency is best)", "", "*.png *.jpg *.jpeg *.webp"),
@@ -967,9 +988,20 @@ def fx_clean(catalog, stack):
     return out
 
 
+def mic_stacks(text):
+    """The sound effects of the microphones 1 to 4: {"0": stack, ... "3": stack}. Presets from before v1.65.14 have one list for all."""
+    try:
+        d = json.loads(text or "{}")
+    except ValueError:
+        d = {}
+    if isinstance(d, list):
+        return {str(i): copy.deepcopy(d) for i in range(4)}
+    return {str(i): d.get(str(i), []) if isinstance(d, dict) else [] for i in range(4)}
+
+
 def fx_chain(catalog, stack, ctx=None):
     """The filter text of the enabled entries of a stack ('' when there is nothing to do)."""
-    ctx = ctx or {}
+    ctx = {} if ctx is None else ctx
     parts = []
     for it in fx_clean(catalog, stack):
         if not it["on"]:
@@ -3335,7 +3367,17 @@ class Recorder:
             wh = None
         return wh or (1920, 1080)
 
-    def _cam_fx(self, i):
+    def _fx_ctx(self, i, size=None):
+        """What the picture effects of camera i need to know. `size` is the size of its picture where they act, when it is not
+        the recorded one: a preview often asks the camera for a smaller one."""
+        w, h = self._cam_size(i)
+        try:
+            fps = int(float(self.main_mode()[1]))
+        except ValueError:
+            fps = 30
+        return {"w": w, "h": h, "fps": fps, "real_h": (size or (w, h))[1]}
+
+    def _cam_fx(self, i, ctx=None):
         """Filters of the picture effects of camera i ('' when none or when comparing)."""
         try:
             if self.v["fx_bypass"].get():
@@ -3343,16 +3385,9 @@ class Recorder:
             stack = self._vfx_dict().get(str(min(i, 3)))
         except ValueError:
             return ""
-        if not stack:
-            return ""
-        w, h = self._cam_size(i)
-        try:
-            fps = int(float(self.main_mode()[1]))
-        except ValueError:
-            fps = 30
-        return fx_chain(VFX, stack, {"w": w, "h": h, "fps": fps})
+        return fx_chain(VFX, stack, ctx or self._fx_ctx(i)) if stack else ""
 
-    def _whole_fx(self, w, h, fps=None):
+    def _whole_fx(self, w, h, fps=None, real_h=None):
         """Filters of the effects that act on the finished picture (the complete layout)."""
         try:
             if self.v["fx_bypass"].get():
@@ -3361,24 +3396,23 @@ class Recorder:
             fps = fps or int(float(self.main_mode()[1]))
         except ValueError:
             return ""
-        return fx_chain(VFX, stack, {"w": int(w), "h": int(h), "fps": fps}) if stack else ""
+        return fx_chain(VFX, stack, {"w": int(w), "h": int(h), "fps": fps, "real_h": real_h or int(h)}) if stack else ""
 
-    def _view_final(self, i):
+    def _view_final(self, i, size=None):
         """The camera's own view plus the whole-video effects: for pictures that are the final
         picture all by themselves (one camera)."""
-        w, h = self._cam_size(i)
-        return ",".join(p for p in (self._cam_view(i), self._whole_fx(w, h)) if p)
+        ctx = self._fx_ctx(i, size)
+        view = self._cam_view(i, ctx=ctx)
+        return ",".join(p for p in (view, self._whole_fx(ctx["w"], ctx["h"], real_h=ctx["real_h"])) if p)
 
     def _wrap_whole(self, fc, w, h, fps=None):
         """Put the whole-video effects after the finished picture [m0] of the graph."""
         fx = self._whole_fx(w, h, fps)
         return [x.replace("[m0]", "[m0pre]") for x in fc] + [f"[m0pre]{fx}[m0]"] if fx else fc
 
-    def _mic_fx(self):
-        try:
-            return fx_chain(AFX, json.loads(self.v["afx_mic"].get() or "[]"))
-        except ValueError:
-            return ""
+    def _mic_fx(self, key="mic"):
+        """Filters of the sound effects of a microphone: 'mic' is number 1, 'x0' is number 2..."""
+        return fx_chain(AFX, mic_stacks(self.v["afx_mic"].get())["0" if key == "mic" else str(int(key[1:]) + 1)])
 
     def _master_fx(self):
         try:
@@ -3546,9 +3580,12 @@ class Recorder:
             parts.append("vflip")
         return ",".join(parts)
 
-    def _cam_view(self, i):
-        """Flip first, then the digital zoom crop, so the pan sliders match what is shown."""
-        return ",".join(p for p in (self._cam_flip(i), self._cam_crop(i), self._cam_fx(i)) if p)
+    def _cam_view(self, i, size=None, ctx=None):
+        """Flip first, then the digital zoom crop, so the pan sliders match what is shown. `size`: see _fx_ctx."""
+        ctx, crop = ctx or self._fx_ctx(i, size), self._cam_crop(i)
+        if crop:
+            ctx["real_h"] /= self._cam_dzoom(i)
+        return ",".join(p for p in (self._cam_flip(i), crop, self._cam_fx(i, ctx)) if p)
 
     # the same, for the camera selected under "Controls for"
     def digital_zoom(self):
@@ -4618,7 +4655,7 @@ class Recorder:
         cmd += ["-thread_queue_size", "1024", "-f", "v4l2", "-input_format", "mjpeg",
                 "-video_size", size, "-framerate", str(rate), "-i", dev]
         chain = []
-        view = self._cam_view(i)
+        view = self._cam_view(i, (sw, sh))
         if view:
             chain.append(view)
             if self._cam_crop(i):
@@ -5081,7 +5118,7 @@ class Recorder:
                 if key not in mixes and not key.startswith("own:"):
                     direct[key] = direct.get(key, 0) + 1
         pools, labels = {}, {}  # labels: key -> labels, one for every output that uses it
-        mic_fx, master_fx = self._mic_fx(), self._master_fx()
+        master_fx = self._master_fx()
         duck = (bool(v["duck_on"]) and "mic" in akeys and "sys" in akeys
                 and ("mix" in mixes or "chosen" in mixes or direct.get("sys", 0) > 0))
         if duck:
@@ -5107,8 +5144,8 @@ class Recorder:
                 chain[-1] += ":min_hard_comp=0.005"               # (it starts again too)
                 if int(v["audio_delay"]) > 0:
                     chain.insert(-1, f"asetpts=PTS+({min(5000, int(v['audio_delay'])) / 1000.0:.3f})/TB")
-            if mic_fx and is_mic(akeys[j]):
-                chain.append(mic_fx)
+            if is_mic(akeys[j]) and self._mic_fx(akeys[j]):
+                chain.append(self._mic_fx(akeys[j]))
             if own:                           # its own track is taken before the ducking
                 fc.append(f"[{nums[j]}:a]{','.join(chain)},asplit={own + 1}[i{j}]" + "".join(f"[own{j}_{t}]" for t in range(own)))
                 labels[f"own:{akeys[j]}"] = [f"own{j}_{t}" for t in range(own)]
@@ -5265,8 +5302,8 @@ class Recorder:
             else:
                 fc.append(f"[0:v]{zoom_vf or 'null'}[m0]")
         else:
-            pres = [zoom_vf] + [self._cam_view(ids[k]) for k in range(1, n)]
             srcs = [src0] + [tuple(int(x) for x in sizes[k].split("x")) for k in range(1, n)]
+            pres = [zoom_vf] + [self._cam_view(ids[k], srcs[k]) for k in range(1, n)]
             behind_too = bool(saving and bgl and v["save_bg"] and (bg_idx is not None or "bg" in akeys))
             if saving:                                # a second copy of every picture, before it gets its place, shape and box
                 for k, i in enumerate(ids):
@@ -5329,7 +5366,8 @@ class Recorder:
             fc += chains
         tap_out = []
         if not test:
-            fc, tap_out = self._tap_graph(fc, ids, fps)
+            opened = [src0 if kind == "camera" else self._screen_in()] + [res_wh(sizes[k]) for k in range(1, n)]
+            fc, tap_out = self._tap_graph(fc, ids, fps, opened)
         cmd += ["-filter_complex", ";".join(fc)]
 
         # ---- outputs
@@ -5532,7 +5570,11 @@ class Recorder:
         return base + wall + ["-f", "rawvideo", "-pixel_format", "yuv420p",
                               "-video_size", f"{cw}x{ch}", "-framerate", str(fps), "-i", "pipe:0"]
 
-    def _tap_graph(self, fc, ids, recorded=None):
+    def _screen_in(self):
+        """(w, h) of the pictures that _video_input just asked for."""
+        return tuple(self._feed_size) if self.src_kind() == "wayland" else tuple(self.screen_geom()[:2])
+
+    def _tap_graph(self, fc, ids, recorded=None, sizes=None):
         """Cameras that have their own preview window get their own picture out of ffmpeg: the input
         is split, one copy feeds the normal graph, the other goes to a pipe of its own.
         Returns (filter chains, extra output arguments)."""
@@ -5546,7 +5588,7 @@ class Recorder:
         for i, t in taps.items():
             k = ids.index(i)
             w, h = t["size"]
-            view = self._cam_view(i)
+            view = self._cam_view(i, sizes[k] if sizes else None)
             used = any(f"[x{k}a]" in f for f in fc)  # does the normal graph still use this input?
             if used:
                 fc.append(f"[{k}:v]split=2[x{k}a][x{k}b]")
@@ -5588,23 +5630,25 @@ class Recorder:
                     "-framerate", str(mode_fps), "-i", self.cam_path()]
         else:
             cmd += self._video_input(self.preview_fps(), want=self._preview_dims())
+        opened = [res_wh(mode_res) if kind == "camera" else self._screen_in()]
         for k, path in enumerate(cams, start=1):
             size, rate = rec_modes[k - 1]
             if not self._cam_hw(ids[k]):
                 size, rate = pick_preview_mode(self._modes_for(path), size, rate, cells[k][0], self.chosen_preview_fps())
+            opened.append(res_wh(size))
             cmd += ["-f", "v4l2", "-input_format", "mjpeg", "-video_size", size,
                     "-framerate", str(rate), "-i", path]
         bg_idx = None
         if layout == LAYOUT_BG and self._bg_file():
             bg_idx = n
             cmd += self._bg_input()
-        pres = [self._cam_view(ids[k]) for k in range(n)]
+        pres = [self._cam_view(ids[k], opened[k]) for k in range(n)]
         srcs = [src0] + [tuple(int(x) for x in rec_modes[k][0].split("x")) for k in range(n - 1)]
         fc = self._compose_graph(pres, cells, layout, pw, ph, self.preview_fps(), ids, positions,
                                  all_fps=True, srcs=srcs, ref_w=W, bg_idx=bg_idx)
         fc = self._wrap_whole(fc, pw, ph, self.preview_fps())
         fc.append(f"[m0]scale={pw}:{ph},format=rgb24[vp]")
-        fc, extra = self._tap_graph(fc, ids)
+        fc, extra = self._tap_graph(fc, ids, sizes=opened)
         return cmd + ["-filter_complex", ";".join(fc), "-map", "[vp]", "-f", "rawvideo", "pipe:1"] + extra
 
     def build_preview_command(self):
@@ -5625,11 +5669,11 @@ class Recorder:
         main = self.main_cam() or 0
         if self.src_kind() != "camera":
             pw, ph = self._preview_dims()
-            pz = self._view_final(0)
-            vf = f"fps={self.preview_fps()}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
             head = (["ffmpeg", "-hide_banner"] + ([] if self.src_kind() == "wayland" else ["-nostdin"])
                     + ["-loglevel", "warning", "-fflags", "nobuffer"]
                     + self._video_input(self.preview_fps(), want=self._preview_dims()))
+            pz = self._view_final(0, self._screen_in())
+            vf = f"fps={self.preview_fps()}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
             if self._deco_on(0):
                 return head + self._pv_one(0, vf, pw, ph, self.screen_out()[0])
             return head + ["-vf", vf, "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]
@@ -5645,7 +5689,7 @@ class Recorder:
             # the exact mode that will be recorded, and shows the zoom you will really get.
             mode_res, mode_fps = res, fps
         pw, ph = preview_size(res, self._box())
-        pz = self._view_final(main)
+        pz = self._view_final(main, res_wh(mode_res))
         vf = f"fps={self.preview_fps()}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
         head = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "warning",
                 "-fflags", "nobuffer", "-f", "v4l2", "-input_format", "mjpeg",

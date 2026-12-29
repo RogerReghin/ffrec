@@ -142,7 +142,7 @@ def commands(name, preset):
     app.processEvents()
     e = w.engine
     e._box_size = (640, 360)                     # the size of the preview area is the window's
-    core._font_file = lambda: "FONT"             # every computer has other fonts
+    core._font_file = lambda *_a: "FONT"             # every computer has other fonts
     out = {}
     for key, make in (("record", lambda: e.build_command(str(tmp / "out.mp4"), preview=False)),
                       ("record_preview", lambda: e.build_command(str(tmp / "out.mp4"), preview=True)),

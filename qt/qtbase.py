@@ -432,6 +432,16 @@ class SettingsPage(UiPage):
         name = self.cfg.get("device", "") if i == 0 else self.extras("cam")[i - 1]["dev"]
         return f"Camera {i + 1} – {name}"
 
+    def mic_ids(self):
+        """The microphones in use: 0 (Microphone 1) and the additional ones (1..3), those that are ticked."""
+        return ([0] if self.cfg.get("audio") else []) + [i + 1 for i, r in enumerate(self.extras("mic")) if r["on"]]
+
+    def mic_name(self, i):
+        return self.cfg.get("asource", "") if i == 0 else self.extras("mic")[i - 1]["src"]
+
+    def mic_label(self, i):
+        return f"Microphone {i + 1} – {self.mic_name(i)}"
+
     def get_setting(self, key):
         m = re.match(r"^(mic|cam)([2-4])_(\w+)$", key)
         if m:

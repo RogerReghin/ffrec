@@ -4,7 +4,11 @@ Last updated 2026-12-29. Update this file when something here changes.
 
 ## Versions
 
-- **v1.65.13**, on the branch `ffmpeg-8`: background audio from another file is played by an ffmpeg of its own
+- **v1.65.14**, on the branch `text-and-mic-effects`, which starts from `ffmpeg-8`: `afx_mic` is a dict per microphone, like `vfx` (`mic_stacks` also reads the
+  one list of older presets, for every microphone); `cb_fxmic` replaces the two radio buttons. `find_fonts` in `systems/` lists the fonts, and the preset
+  keeps the name, not the file. ffmpeg takes `boxborderw` only as a number of pixels (a formula silently counts as 0), so `_drawtext` needs the
+  height of the picture at that place of the graph: `real_h` in `_fx_ctx`. A new place that builds a picture must pass the size it opens.
+- **v1.65.13**, on `main`, without a tag or a release of its own (decided on 2026-12-29): the next release is v1.65.14, with the notes of both: background audio from another file is played by an ffmpeg of its own
   (`play_file`), read as fast as it is played (`SoundPlayer` with `steady`): the ffmpeg of a preview or recording gives such a sound only in step with
   the pictures, so nothing was waiting and it had gaps. In a recording it skips what it is late (`since`). The sound of the background video still comes
   with the pictures; `HEAD_START` lets the player keep all of it, and `catch_up` makes ffmpeg 8 hurry after a pause. Microphones with "Allow preview" (`mic_hear`, and `hear` in
@@ -102,7 +106,10 @@ Last updated 2026-12-29. Update this file when something here changes.
   file and track, and that a flash is in all files at the same time (2 frames). VAAPI could not be tried.
 - v1.65.13, with simulated devices, ffmpeg 6.1 and 8.1 (compiled by `build_ffmpeg.sh`, but not on Ubuntu 24.04): the 40 tests that run without xvfb.
   `t_qt_hide.py` is about hiding the windows, with a made-up tray; `t_qt_mics.py` is about "Allow preview"; `t_qt_files.py bglisten` checks that played sound comes evenly.
-  The workflow and the AppImage with ffmpeg 8 were not tried yet: only GitHub can.
+  On 2026-12-29 the workflow passed on GitHub with both, and both AppImages of that run worked on the real machine.
+- v1.65.14, with simulated devices, ffmpeg 6.1 and 8.1: the 41 tests that run without xvfb. `t_qt_effects.py` measures the box of a text in recordings and
+  previews, and checks which effects each microphone gets. `filesrec` failed once with 8.1 in the full run: under load ffrec took the encoder for late and went on
+  recording after Stop for longer than the 20 s that the test waits. It passed when repeated, and so did 50 more such recordings under load. To check on the real machine: the list of fonts, also in the AppImage, and two real microphones.
 - v1.65.13 on Zorin OS 18: all 46 tests passed, with the six screen cases, and listening to a real HDMI capture card works.
   The gaps in the background audio are gone there too (see v1.65.13 above). More use of the CPU was seen before that repair, and no longer after it;
   with simulated cameras v1.65.12 and v1.65.13 always used the same.
@@ -130,7 +137,7 @@ Last updated 2026-12-29. Update this file when something here changes.
 - The tests and the build run twice, with the ffmpeg 6.1 of Ubuntu 24.04 and with ffmpeg 8 (`packaging/build_ffmpeg.sh` compiles
   a fixed version with only what ffrec uses, linked with the libraries of Ubuntu; GitHub keeps the result until the script changes).
   A release gets both AppImages, `ffrec.vX.Y.Z.appimage` and `ffrec.vX.Y.Z-ffmpeg8.appimage`, and only when everything passed with both.
-  Decided on 2026-12-29 for v1.65.13. Still to try: the AppImage with ffmpeg 8 with real cameras and VAAPI.
+  Decided on 2026-12-29. The job that makes the draft with both files runs for the first time with the tag v1.65.14.
 - Qt (`.github/actions/setup/action.yml`) and the tools (`packaging/get_tools.sh`) have fixed versions.
 - For Windows and macOS: a `build` job for each, whose files the `release` job also takes.
 

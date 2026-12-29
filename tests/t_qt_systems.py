@@ -112,6 +112,10 @@ check("2g a message of the desktop", calls(linux.notify, "Hello")[2] == [["notif
 with mock.patch.object(linux.os.path, "exists", lambda p: p == "/dev/dri"):
     check("2h a graphics card for VAAPI, none for NVENC", linux.gpu_present("VAAPI") and not linux.gpu_present("NVENC"))
 check("2i the font that fc-match gives", calls(linux.find_font, out=__file__)[0] == __file__)
+FONTS = ("Zeta|0|80|100|0|/f/zeta.ttf\nZeta|0|200|100|0|/f/zeta-bold.ttf\nZeta|100|200|100|0|/f/zeta-bold-italic.ttf\nZeta|0|200|75|0|/f/zeta-narrow.ttf\n"
+         "Var|0|[100 900]|100|0|/f/var.ttf\nVar|0|200|100|458752|/f/var.ttf\nSecond|0|200|100|1|/f/two.ttc\n.Hidden|0|80|100|0|/f/h.ttf\nOld|0|80|100|0|/f/old.pcf\nbroken line\n")
+got = calls(linux.find_fonts, out=FONTS)[0]
+check("2i the installed fonts: the bold file of each, only what ffmpeg can open", got == {"Zeta": "/f/zeta-bold.ttf", "Var": "/f/var.ttf"}, str(got))
 check("2j the temporary folders have the names of before", linux.user_temp_dir("text") == f"{tempfile.gettempdir()}/ffrec-text-{os.getuid()}")
 got = mock.Mock()
 linux.stop_ffmpeg(got)
