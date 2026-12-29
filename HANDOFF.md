@@ -127,10 +127,10 @@ Last updated 2026-12-29. Update this file when something here changes.
   because it records an X11 screen and GitHub has none (now it gets one from xvfb). The second run passed, and its AppImage worked on Zorin OS 18. The draft release was not
   made by GitHub yet: the next tag is its first use. What fails is said on the page of the run. Up to v1.65.8 every AppImage was made
   from the one before it, so the first ones built from scratch need a careful look on the real machine.
-- On the branch `ffmpeg-8`: the tests and the build run twice, with the ffmpeg 6.1 of Ubuntu 24.04 and with ffmpeg 8 (`packaging/build_ffmpeg.sh` compiles
+- The tests and the build run twice, with the ffmpeg 6.1 of Ubuntu 24.04 and with ffmpeg 8 (`packaging/build_ffmpeg.sh` compiles
   a fixed version with only what ffrec uses, linked with the libraries of Ubuntu; GitHub keeps the result until the script changes).
-  `ffrec.vX.Y.Z-ffmpeg8.appimage` is under "Artifacts" of the run and never in the release. A release needs both to pass.
-  Open: try it with real cameras and VAAPI, then decide if it is published too. If so, the log of ffrec should say which ffmpeg it uses.
+  A release gets both AppImages, `ffrec.vX.Y.Z.appimage` and `ffrec.vX.Y.Z-ffmpeg8.appimage`, and only when everything passed with both.
+  Decided on 2026-12-29 for v1.65.13. Still to try: the AppImage with ffmpeg 8 with real cameras and VAAPI.
 - Qt (`.github/actions/setup/action.yml`) and the tools (`packaging/get_tools.sh`) have fixed versions.
 - For Windows and macOS: a `build` job for each, whose files the `release` job also takes.
 

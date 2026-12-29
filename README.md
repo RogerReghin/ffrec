@@ -65,7 +65,12 @@ and your devices.
 
 ## AppImage
 
-The AppImage uses its own ffmpeg. To use the one of your computer, for example a newer one, start it like this:
+Every release has two of them:
+
+- `ffrec.vX.Y.Z.appimage`, with ffmpeg 6.1: take this one when in doubt.
+- `ffrec.vX.Y.Z-ffmpeg8.appimage`, with ffmpeg 8: newer, and it can also stream with WHIP.
+
+An AppImage uses its own ffmpeg. To use the one of your computer, for example a newer one, start it like this:
 
 ```
 FFREC_USE_SYSTEM_TOOLS=1 ./ffrec.vX.Y.Z.appimage
@@ -81,11 +86,11 @@ ffmpeg, GStreamer and the helper tools inside). See the comments in the script f
 
 GitHub builds it too (`.github/workflows/appimage.yml`), on Ubuntu 24.04 and after all the tests:
 
-- A tag with the version, such as `v1.66.0`, makes a draft release with the AppImage and the notes of `CHANGELOG.md`.
+- A tag with the version, such as `v1.66.0`, makes a draft release with both AppImages and the notes of `CHANGELOG.md`.
 - "Run workflow" on the Actions page only builds it, to try it: it is under "Artifacts" of that run.
 
-Both are tested and built a second time with ffmpeg 8, which Ubuntu 24.04 does not have (`packaging/build_ffmpeg.sh` compiles
-it). That AppImage, `ffrec.vX.Y.Z-ffmpeg8.appimage`, is an experiment: it is under "Artifacts" of the run, not in the release.
+Everything is tested and built twice: with the ffmpeg 6.1 of Ubuntu 24.04, and with ffmpeg 8, which Ubuntu 24.04 does not have
+(`packaging/build_ffmpeg.sh` compiles it).
 
 The same steps on an own Ubuntu 24.04 or Zorin OS 18:
 

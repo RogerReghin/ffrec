@@ -4,6 +4,8 @@ Every version is one commit; `git diff vA..vB` (by commit) shows the exact chang
 Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 
 ## v1.65.13
+- There are two AppImages now. `ffrec.v1.65.13.appimage` has ffmpeg 6.1, as before, and is the one to take when in doubt.
+  `ffrec.v1.65.13-ffmpeg8.appimage` is the same ffrec with ffmpeg 8, and is new: it can also stream with WHIP.
 - "Listen" also plays microphones and capture cards. Each microphone on the Audio tab has a new checkbox "Allow preview", not ticked by default;
   "Listen to the sound" on the Preview tab then plays it, with its Volume and Delay but without effects. Both checkboxes work at once, also during a
   recording. Use headphones: near speakers a microphone hears itself, and it echoes or howls. The Preview tab warns of it, and also says why
@@ -25,7 +27,6 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
   itself calls so.
 - The log says which ffmpeg is used, at the start of ffrec and of each recording.
 - WHIP needs ffmpeg 8.0 or newer. ffrec and `README.md` said 7.1.
-- GitHub also tests and builds ffrec with ffmpeg 8, to try it. The AppImage of the release has ffmpeg 6.1, as before.
 
 ## v1.65.12
 - New on the Video tab, Layout: "Also save each source". Besides the joined video, which stays as it was, every camera is saved by itself: its
