@@ -12,6 +12,11 @@ STAMP=$(sha256sum < "$0")
 if [ -x "$OUT/ffmpeg" ] && [ "$(cat "$OUT/built_from" 2>/dev/null)" = "$STAMP" ]; then echo "$OUT is up to date"; exit 0; fi
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
 cd "$WORK"
+failed() {  # step, file with the reason: shown here, and on the page of the run on GitHub
+    echo "$1 failed:"; cat "$2"
+    if [ -n "$GITHUB_ACTIONS" ]; then echo "::error title=ffmpeg $VERSION, $1::$(tail -c 3000 "$2" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"; fi
+    exit 1
+}
 curl -fsSL --retry 3 -o ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-$VERSION.tar.xz"
 echo "$CHECKSUM  ffmpeg.tar.xz" | sha256sum --check --quiet
 tar xf ffmpeg.tar.xz
@@ -25,8 +30,8 @@ cd "ffmpeg-$VERSION"
     --enable-vaapi --enable-libdrm --enable-ffnvcodec --enable-nvenc \
     --enable-libfreetype --enable-libharfbuzz --enable-libfontconfig --enable-libfribidi \
     --enable-libpulse --enable-xlib --enable-libxcb --enable-libxcb-shm --enable-libxcb-shape --enable-libxcb-xfixes \
-    > configure.txt 2>&1 || { tail -20 configure.txt ffbuild/config.log; exit 1; }
-make -j"$(nproc)" > make.txt 2>&1 || { grep -m5 -A3 "error" make.txt || tail -20 make.txt; exit 1; }
+    > configure.txt 2>&1 || { { tail -n 30 ffbuild/config.log; grep -A 2 "ERROR\|requested, but\|not found" configure.txt || tail -n 20 configure.txt; } > why.txt 2>&1 || true; failed configure why.txt; }
+make -j"$(nproc)" > make.txt 2>&1 || { grep -m 5 -A 3 "error" make.txt > why.txt || tail -n 20 make.txt > why.txt; failed make why.txt; }
 mkdir -p "$OUT"
 rm -f "$OUT/built_from"
 cp ffmpeg ffprobe "$OUT/"
