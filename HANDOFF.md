@@ -4,8 +4,10 @@ Last updated 2026-12-29. Update this file when something here changes.
 
 ## Versions
 
-- **v1.65.13**, on the branch `ffmpeg-8`: `even_pace` in `ffrec.py` gives a file whose sound is played a head start of 0.05 s and not ffmpeg's 0.5 s;
-  with 0.5 s its sound came in lumps, and `SoundPlayer` (which keeps 0.25 s) left some out. Microphones with "Allow preview" (`mic_hear`, and `hear` in
+- **v1.65.13**, on the branch `ffmpeg-8`: background audio from another file is played by an ffmpeg of its own
+  (`play_file`), read as fast as it is played (`SoundPlayer` with `steady`): the ffmpeg of a preview or recording gives such a sound only in step with
+  the pictures, so nothing was waiting and it had gaps. In a recording it skips what it is late (`since`). The sound of the background video still comes
+  with the pictures; `HEAD_START` lets the player keep all of it, and `catch_up` makes ffmpeg 8 hurry after a pause. Microphones with "Allow preview" (`mic_hear`, and `hear` in
   `xmics`) are played by `_follow_mics`, called by the tick of the preview: it compares what should be heard with what runs. Each has its own
   `pacat --record` (`mic_stream` in `systems/`), so the ffmpeg command does not change. The rest of it is the workflow: see below.
   `tray_hide` hides all windows before any recording: `_hide_first` waits for the tray icon, `Host.withdraw` hides every top-level window (`minimize` without a tray), and
@@ -98,7 +100,8 @@ Last updated 2026-12-29. Update this file when something here changes.
   `t_qt_hide.py` is about hiding the windows, with a made-up tray; `t_qt_mics.py` is about "Allow preview"; `t_qt_files.py bglisten` checks that played sound comes evenly.
   The workflow and the AppImage with ffmpeg 8 were not tried yet: only GitHub can.
 - v1.65.13 on Zorin OS 18: all 46 tests passed, with the six screen cases, and listening to a real HDMI capture card works.
-  Not good yet: the background audio with "Listen" jumps and has noise, and ffrec uses more CPU than before.
+  The gaps in the background audio are gone there too (see v1.65.13 above). More use of the CPU was seen before that repair, and no longer after it;
+  with simulated cameras v1.65.12 and v1.65.13 always used the same.
 - On Zorin OS 18, v1.65.12: all 44 tests passed, with the six screen cases, and recordings with real devices were fine (which encoder was not noted).
 - On Zorin OS 18, v1.65.11: all 41 tests passed, with the six screen cases.
 - On Zorin OS 18, v1.65.10: all 39 tests passed, with the six screen cases.

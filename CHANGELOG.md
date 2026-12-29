@@ -14,8 +14,8 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
   - They are hidden before the recording starts, so ffrec is no longer in the first pictures of the desktop.
   - A hidden ffrec makes no preview, so "Show preview while recording" cannot be chosen with it.
   - Without a system tray all windows are minimized. (They stayed open before.)
-- "Listen" on the Preview tab: the background audio no longer skips. A short piece of its sound was left out in the preview, at the start and when
-  a background video started again; with ffmpeg 8 more often.
+- "Listen" on the Preview tab: the background audio no longer skips or crackles. Another audio file is now played by itself, so it goes on evenly
+  when the computer is busy and the pictures are late. The sound of the background video no longer loses short pieces.
 - WHIP needs ffmpeg 8.0 or newer. ffrec and `README.md` said 7.1.
 - GitHub also tests and builds ffrec with ffmpeg 8, to try it. The AppImage of the release has ffmpeg 6.1, as before.
 

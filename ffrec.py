@@ -28,8 +28,16 @@ import threading
 import queue
 import time
 import urllib.parse
+import warnings
 from datetime import datetime
 from fractions import Fraction
+
+try:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")          # Python 3.12 says that it will be removed
+        import audioop
+except ImportError:                              # Python 3.13 and newer
+    audioop = None
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:                        # qt/ and the tests load this file from other folders
@@ -1873,14 +1881,26 @@ class SourceFeed:
         self._send(pic)
 
 
+def louder(data, percent):
+    """Sound (16 bits) with another volume. This runs all the time while something is played: audioop needs far less of the CPU, but
+    Python 3.13 and newer do not have it."""
+    if audioop:
+        return audioop.mul(data, 2, percent / 100)
+    x = array.array("h", data)
+    return array.array("h", [y * percent // 100 for y in x] if percent <= 100 else [max(-32768, min(32767, y * percent // 100)) for y in x]).tobytes()
+
+
 class SoundPlayer:
     """Plays sound from a pipe of ffmpeg. The pipe is always read at once, so a device that stalls or disappears never
     holds up ffmpeg (a recording); what cannot be played in time is left out, so that the sound stays with the picture."""
     RATE, SECOND = 48000, 48000 * 4
     WAIT = 0.25                                  # seconds of sound that may wait here
+    KEEP = 1.0                                   # and of a file with its own ffmpeg, see play_file
 
-    def __init__(self, fd, device="default", volume=100, delay=0.0, log=None, room=0):
-        """`room`: seconds that can come at once, for a file that ffmpeg reads ahead."""
+    def __init__(self, fd, device="default", volume=100, delay=0.0, log=None, room=0, steady=False, since=None):
+        """`room`: seconds that can come at once, for a file that ffmpeg reads ahead. `steady`: the pipe gives sound as fast as it is
+        read, so it is read as fast as it is played, and nothing is left out. `since`: the time of day when it should have begun."""
+        self.steady, self.since = steady, since
         self.device, self.volume, self.on, self.log = device, volume, True, log or (lambda text: None)
         self.delay, self.room = max(0.0, delay), room
         self.gain = 1.0                                          # the volume of a microphone, which can be over 100%
@@ -1892,16 +1912,27 @@ class SoundPlayer:
     def _read(self):
         self._add(bytes(int(self.delay * self.RATE) * 4))        # a sound that is held back
         most, left = int((self.WAIT + self.delay + self.room) * self.SECOND), b""
+        late = None                                              # bytes to skip
         while True:
+            if self.steady:
+                with self.ready:
+                    while self.size > (self.KEEP + self.delay) * self.SECOND and not self.ended:
+                        self.ready.wait(0.1)
             try:
-                data = os.read(self.fd, 7680)
+                data = b"" if self.ended else os.read(self.fd, 7680)
             except OSError:
                 data = b""
             if not data:
                 break
             data = left + data
             left, data = data[len(data) - len(data) % 4:], data[:len(data) - len(data) % 4]
-            self._add(data, most)
+            if self.since is not None:
+                if late is None:
+                    late = max(0, int((time.time() - self.since) * self.RATE) * 4)
+                late, data = max(0, late - len(data)), data[late:]
+                if not data:
+                    continue
+            self._add(data, None if self.steady else most)
         os.close(self.fd)
         self.ended = True
         with self.ready:
@@ -1929,6 +1960,12 @@ class SoundPlayer:
         if p and p.poll() is None:
             p.kill()
 
+    def end(self):
+        self.ended = True
+        with self.ready:
+            self.ready.notify_all()
+        self._end_player()
+
     def _write(self):
         told = False
         while not self.ended:
@@ -1946,7 +1983,7 @@ class SoundPlayer:
                     self.size -= len(data)
                 part = 100 if not data else int(max(0, min(100, int(self.volume))) * self.gain) if self.on else 0
                 if part != 100:
-                    data = array.array("h", [max(-32768, min(32767, x * part // 100)) for x in array.array("h", data)]).tobytes()
+                    data = louder(data, part)
                 try:
                     p.stdin.write(data)
                 except (OSError, ValueError):
@@ -1967,6 +2004,32 @@ class SoundPlayer:
                     time.sleep(1)
                 if device == self.device:
                     self.device = "default"
+
+
+def play_file(path, gain, owner, since=None, **kw):
+    """Play a sound file again and again until the process `owner` ends. It has an ffmpeg of its own: that of a preview or recording gives
+    such a sound only together with the pictures, and it had gaps whenever they were a little late. None: it could not be started."""
+    r, w = os.pipe()
+    try:
+        p = subprocess.Popen(["ffmpeg", "-v", "error", "-nostdin", "-threads", "1", "-stream_loop", "-1", "-i", path, "-map", "0:a:0", "-af",
+                              f"volume={gain:.2f},aresample=async=1:min_hard_comp=0.005", "-ac", "2", "-ar", str(SoundPlayer.RATE), "-f", "s16le", "pipe:1"],
+                             stdin=subprocess.DEVNULL, stdout=w, stderr=subprocess.DEVNULL)
+    except OSError:
+        os.close(r)
+        return None
+    finally:
+        os.close(w)
+    player = SoundPlayer(r, steady=True, since=since, **kw)
+
+    def watch():
+        while owner.poll() is None and not player.ended:
+            time.sleep(0.1)
+        player.end()
+        p.kill()
+        p.wait()
+
+    threading.Thread(target=watch, daemon=True).start()
+    return player
 
 
 # ffmpeg works first on the output that is behind the others. The played sound must never be that one, or the pictures wait for it:
@@ -2048,14 +2111,15 @@ def one_clock(cmd, delays=()):
     return cmd[:head] + ["-copyts"] + out + seg + cmd[i:], timed
 
 
+HEAD_START = 0.5  # seconds that ffmpeg is ahead when it reads a file with -re
 READ_AHEAD = 6    # seconds. (With more, all that a live camera has is read, and at the end ffmpeg waits for its next part.)
 
 
 @functools.lru_cache(None)
-def can_read_ahead():
-    """ffmpeg 6.1 and newer can."""
+def can_read_ahead(option="readrate_initial_burst"):
+    """ffmpeg 6.1 and newer can. (readrate_catchup: ffmpeg 8.)"""
     try:
-        return "readrate_initial_burst" in subprocess.run(["ffmpeg", "-hide_banner", "-h", "long"], capture_output=True, text=True, timeout=10).stdout
+        return option in subprocess.run(["ffmpeg", "-hide_banner", "-h", "long"], capture_output=True, text=True, timeout=10).stdout
     except (OSError, subprocess.SubprocessError):
         return False
 
@@ -2072,15 +2136,12 @@ def read_ahead(cmd):
     return out
 
 
-def even_pace(cmd):
-    """For sound that is played: a file that starts again and again comes evenly. With -re, ffmpeg reads the first half second at once.
-    ffmpeg 6.1 then stops for a moment at every new start, and ffmpeg 8 always hurries to be that much ahead, more than SoundPlayer keeps."""
-    if not can_read_ahead():
+def catch_up(cmd):
+    """For sound that is played: when ffmpeg was busy for a moment, it reads the files faster until it is in time again. ffmpeg 8 does
+    that with only 5% more speed if it is not told otherwise (older versions as fast as they can): the player had nothing for seconds."""
+    if not can_read_ahead("readrate_catchup"):
         return cmd
-    out = []
-    for a in cmd:
-        out += ["-readrate", "1", "-readrate_initial_burst", "0.05"] if a == "-re" and out[-2:] == ["-stream_loop", "-1"] else [a]
-    return out
+    return [b for a in cmd for b in ([a, "-readrate_catchup", "4"] if a == "-re" else [a])]
 
 
 def set_clock(cmd, t0):
@@ -4269,7 +4330,7 @@ class Recorder:
     def _add_players(self, cmd, multi, recording=False):
         """The command with one more output for each video file or network camera that is used with its own sound; see
         _start_players. `multi`: the command holds the sources back by their Delay."""
-        self._player_room = {}
+        self._player_room, self._player_file = {}, None
         self._player_pipes, n, ids, more = [], -1, self._ctl_ids(), []
         held = max(0, -int(self._values()["audio_delay"])) / 1000.0 if recording else 0      # the pictures are later: see _build_multi
         for k in [k for k, a in enumerate(cmd) if a == "-i"]:
@@ -4295,23 +4356,21 @@ class Recorder:
         path = self._bg_sound()
         if path:
             n = max((n for n, k in enumerate(k for k, a in enumerate(cmd) if a == "-i") if cmd[k + 1] == path), default=None)
-            ahead = f",{AHEAD}"
-            if n is None:
-                ahead = ""           # (ffmpeg would never read an input that only an output an hour ahead needs)
-                k = max(k for k, a in enumerate(cmd) if a == "-i") + 2      # a preview has no sound of its own: one more input
-                n, cmd = cmd.count("-i"), cmd[:k] + self._bg_sound_input(path) + cmd[k:]
+            if n is None or self.v["bg_audio"].get() != BG_AUDIO[1]:         # it belongs to no picture: see play_file
+                self._player_file, path = (path, held, recording), None
+        if path:
             r, w = os.pipe()
             self._player_pipes.append((r, w, held))
-            if "-readrate_initial_burst" in cmd:
-                self._player_room[r] = READ_AHEAD + 1
-            cmd = cmd + ["-map", f"{n}:a:0", "-af", f"volume={self._bg_gain():.2f},aresample=async=1:min_hard_comp=0.005{ahead}", "-ac", "2", "-ar", str(SoundPlayer.RATE),
+            # What comes ahead must wait in the player: it is what is played while ffmpeg is busy with something else for a moment.
+            self._player_room[r] = READ_AHEAD + 1 if "-readrate_initial_burst" in cmd else HEAD_START
+            cmd = cmd + ["-map", f"{n}:a:0", "-af", f"volume={self._bg_gain():.2f},aresample=async=1:min_hard_comp=0.005,{AHEAD}", "-ac", "2", "-ar", str(SoundPlayer.RATE),
                          "-f", "s16le", f"pipe:{w}"]
         for k in reversed(more):
             cmd = cmd[:k] + ["-thread_type", "slice"] + cmd[k:]
-        return even_pace(cmd) if self._player_pipes else cmd
+        return catch_up(cmd) if self._player_pipes else cmd
 
-    def _start_players(self, started=True):
-        """After ffmpeg was started (or could not be): our copies of the pipes are closed, and the sound is played."""
+    def _start_players(self, started):
+        """After ffmpeg was started (or could not be: None): our copies of the pipes are closed, and the sound is played."""
         self._players = []
         for r, w, delay in self._player_pipes:
             os.close(w)
@@ -4320,7 +4379,12 @@ class Recorder:
                                                  self._player_room.get(r, 0)))
             else:
                 os.close(r)
-        self._player_pipes = []
+        self._player_pipes, more, self._player_file = [], self._player_file, None
+        if started and more:
+            path, delay, recording = more
+            p = play_file(path, self._bg_gain(), started, self._clock_t0 if recording else None, device=self.v["listen_dev"].get(),
+                          volume=self.v["listen_vol"].get(), delay=delay, log=self.lines.put)
+            self._players += [p] if p else []
 
     def mics_to_hear(self):
         """{key: (pulse source, gain 0..2, seconds of delay)} of the microphones that "listen" plays: allowed on the Audio tab, and used."""
@@ -4413,11 +4477,11 @@ class Recorder:
             p = self._spawn(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             pass_fds=self._spawn_taps() + tuple(w for _r, w, _d in self._player_pipes))
         except OSError as e:
-            self._start_players(False)
+            self._start_players(None)
             self._close_cam_taps()
             messagebox.showerror("Failed to start ffmpeg", str(e))
             return
-        self._start_players()
+        self._start_players(p)
         self._attach_cam_readers()
         pw, ph = self._preview_dims()
         self.preview_proc = p
@@ -5750,13 +5814,13 @@ class Recorder:
                 stdout=subprocess.PIPE if want_preview else subprocess.DEVNULL,
                 pass_fds=self._spawn_taps() + tuple(w for _r, w, _d in self._player_pipes))
         except OSError as e:
-            self._start_players(False)
+            self._start_players(None)
             self._close_cam_taps()
             self._drop_empty_folder()
             self._tray_stop()
             messagebox.showerror("Failed to start ffmpeg", str(e))
             return
-        self._start_players()
+        self._start_players(self.proc)
         self._attach_cam_readers()
         if want_preview:
             pw, ph = self._preview_dims()
@@ -5903,6 +5967,9 @@ class Recorder:
             self.after(1000, lambda: self._countdown(0))
             return
         self.lbl_status.config(text="Finalizing file…")
+        for p in self._players:
+            if p.steady:                         # (the others end with ffmpeg)
+                p.end()
         stop_ffmpeg(self.proc)
         self.after(20000, self._force_kill)
 

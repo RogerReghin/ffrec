@@ -5,6 +5,7 @@ import array
 import http.server
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -454,27 +455,24 @@ def background_listening():
 
     class Player:
         def __init__(self):
-            self.stdin, self.data, self.busy = self, [], 0       # busy: until when it plays
+            self.stdin, self.data, self.busy, self.late = self, [], 0, []      # busy: until when it plays; late: (time, seconds without sound)
             heard.append(self)
 
         def write(self, data):
             self.data.append((time.time(), max(map(abs, array.array("h", data)), default=0)))
+            self.late.append((time.time(), time.time() - self.busy))
             self.busy = max(self.busy, time.time() - 0.05) + len(data) / 192000      # (a real one has 60 ms of sound waiting, see audio_stream)
             time.sleep(max(0, self.busy - time.time()))
 
         poll = kill = terminate = close = flush = wait = lambda self, *a, **k: None
 
     core.audio_stream = lambda device, rate: Player()
-    add, came = core.SoundPlayer._add, []        # (time, seconds of sound that have come)
-
-    def _add(self, data, most=None):
-        came.append((time.time(), (came[-1][1] if came else 0) + len(data) / self.SECOND))
-        add(self, data, most)
-
-    core.SoundPlayer._add = _add
+    x = array.array("h", [-32768, -1000, 0, 1000, 32767]).tobytes()
+    check("12q another volume", [list(array.array("h", core.louder(x, n))) for n in (20, 200)] in (
+        [[-6554, -200, 0, 200, 6553], [-32768, -2000, 0, 2000, 32767]], [[-6554, -200, 0, 200, 6554], [-32768, -2000, 0, 2000, 32767]]))
     for name, cfg in (("the clip", CLIP), ("another file", {**OTHER, "bg_audio_file": str(beep)}), ("another file, two cameras", {**OTHER, **CAM2, "bg_audio_file": str(beep)})):
         for rec in (False, True):
-            del heard[:], came[:]
+            del heard[:]
             w = make({**BG, **cfg, "listen": True, "listen_rec": rec, "bg_gain": 50, "template": "listen"})
             w.show_tab("preview")
             pv, seen = w.preview, []
@@ -487,11 +485,17 @@ def background_listening():
             beeps = [b[0] for a, b in zip(heard[0].data, heard[0].data[1:]) if b[1] > 1500 >= a[1]] if heard else []
             check(f"12n {name}, {'recording' if rec else 'preview'}: it is heard, at its volume and pace", 9000 < loudest < 16000 and len(beeps) >= 2 and all(1.7 < b - a < 2.3 for a, b in zip(beeps, beeps[1:])) and w.engine._photo is not None,
                   f"{loudest} {[round(b - a, 2) for a, b in zip(beeps, beeps[1:])]} {w.log_lines[-2:]}")
-            if not rec:                          # (a recording reads the file seconds ahead, and SoundPlayer has room for it)
-                ahead = max(s - (t - came[1][0]) for t, s in came[1:]) if len(came) > 1 else 9
-                check(f"12p {name}: its sound comes evenly (SoundPlayer leaves out what is 0.25 s ahead)", ahead < 0.15, f"{ahead:.2f} s ahead")
             gap = max([b - a for a, b in zip(seen[3:], seen[4:])] or [99])
             check(f"12o {name}, {'recording' if rec else 'preview'}: the picture stays smooth", len(seen) > 25 and gap < 0.5, f"{len(seen)} {gap:.2f}")
+            if heard:                            # ffmpeg can do nothing for a moment, as on a computer with much to do
+                p, t0 = w.engine.proc or w.engine.preview_proc, time.time()
+                os.kill(p.pid, signal.SIGSTOP)
+                time.sleep(0.3)
+                os.kill(p.pid, signal.SIGCONT)
+                pump(2.5)
+                late = max([b for t, b in heard[0].late if t > t0] or [9])
+                lost = [x.dropped for x in w.engine._players]
+                check(f"12p {name}, {'recording' if rec else 'preview'}: {'nothing is left out' if cfg is CLIP else 'the sound goes on'} while ffmpeg is held up", (late < 0.1 or cfg is CLIP) and lost == [0], f"{late:.2f} {lost}")
             if rec:
                 w.engine.stop()
                 pump(20, lambda: w.engine.proc is None and not w.engine.fixing)

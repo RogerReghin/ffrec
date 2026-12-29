@@ -365,6 +365,7 @@ class Host(QObject):
         self._pv_win = self._pv_label_d = None
         self.cam_win, self._cam_taps, self._cam_readers, self._cam_sizes = {}, {}, {}, {}
         self._players, self._player_pipes = [], []   # the sound that is played (SoundPlayer)
+        self._player_file = None                     # the background audio that play_file will play
         self._mics, self._mics_seen = {}, 0          # the microphones that are played, see _follow_mics
         self._enc_hist, self._rec_t0, self._lag_min, self._stop_target = [], 0.0, None, None
         self._cam_photos, self._box_after, self._modes_cache, self._out_extras = {}, None, {}, []
