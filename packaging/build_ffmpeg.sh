@@ -29,7 +29,7 @@ cd "ffmpeg-$VERSION"
     --enable-libopus --enable-libmp3lame --enable-libvorbis \
     --enable-vaapi --enable-libdrm --enable-ffnvcodec --enable-nvenc \
     --enable-libfreetype --enable-libharfbuzz --enable-libfontconfig --enable-libfribidi \
-    --enable-libpulse --enable-xlib --enable-libxcb --enable-libxcb-shm --enable-libxcb-shape --enable-libxcb-xfixes \
+    --enable-libpulse --enable-libxcb --enable-libxcb-shm --enable-libxcb-shape --enable-libxcb-xfixes \
     > configure.txt 2>&1 || { { tail -n 30 ffbuild/config.log; grep -A 2 "ERROR\|requested, but\|not found" configure.txt || tail -n 20 configure.txt; } > why.txt 2>&1 || true; failed configure why.txt; }
 make -j"$(nproc)" > make.txt 2>&1 || { grep -m 5 -A 3 "error" make.txt > why.txt || tail -n 20 make.txt > why.txt; failed make why.txt; }
 mkdir -p "$OUT"

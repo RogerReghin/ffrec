@@ -4,4 +4,4 @@ libx264-dev libx265-dev libnuma-dev libvpx-dev libaom-dev libsvtav1enc-dev libda
 libva-dev libdrm-dev libffmpeg-nvenc-dev
 libfreetype-dev libharfbuzz-dev libfontconfig-dev libfribidi-dev
 libssl-dev libsrt-openssl-dev libpulse-dev zlib1g-dev
-libx11-dev libxcb1-dev libxcb-shm0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+libxcb1-dev libxcb-shm0-dev libxcb-shape0-dev libxcb-xfixes0-dev
