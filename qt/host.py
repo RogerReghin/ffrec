@@ -481,7 +481,7 @@ class Host(QObject):
         the person changes it."""
         pv = self.page("preview")
         owner = None
-        for p in self.window.pages.values():
+        for p in (*self.window.pages.values(), self.window.controls):
             if key in getattr(p, "bound", {}):
                 owner = p
                 if key in self.core.PER_CAM_KEYS and p is not pv:
@@ -1046,6 +1046,7 @@ class Host(QObject):
                 self.proc.wait(timeout=15)
             except Exception:
                 self.proc.kill()
+                self.proc.wait()
         self._hide_then = None
         self._stop_preview()
         self._end_mics()

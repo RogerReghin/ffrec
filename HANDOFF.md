@@ -12,6 +12,7 @@ Last updated 2026-12-29. Update this file when something here changes.
   `pacat --record` (`mic_stream` in `systems/`), so the ffmpeg command does not change. The rest of it is the workflow: see below.
   `tray_hide` hides all windows before any recording: `_hide_first` waits for the tray icon, `Host.withdraw` hides every top-level window (`minimize` without a tray), and
   `_start_go` starts 0.4 s later (`HIDE_TIME`, for the animation of the desktop), without preview pictures while `tray_hidden`.
+  The bar at the bottom (`ControlsPage`) is a `SettingsPage` too, for `cfg_stop_delay`; it is not rebuilt when a preset is loaded, only filled.
   To check on the real machine: that no window is in the first pictures of a desktop recording, and where the detached windows come back.
   To check on the real machine: a microphone with headphones and with speakers.
 - v1.65.12, on `main`: "Also save each source" (`save_sources`, `save_bg`). `_saving` tells whether and how; in `_build_multi`

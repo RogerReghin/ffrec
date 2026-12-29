@@ -32,7 +32,7 @@ import traceback
 import sys
 
 from qtbase import *            # noqa: F401,F403  (the helpers and Qt classes, also used by the tests)
-from qtbase import SettingsPage, UiPage
+from qtbase import SettingsPage, UiPage, guard_wheel
 from pages_video import PreviewPage, VideoPage
 from pages_fx import EffectsPage, EffectStackWidget
 from host import Host, normalise
@@ -489,14 +489,14 @@ class PresetsPage(UiPage):
             self.host.load_preset(name)
 
 
-class ControlsPage(UiPage):
-    """The bar at the bottom: Start, Stop, Open video and Open folder. They call the recording code
-    (host.py); the status line and the name of the last file are shown here."""
+class ControlsPage(SettingsPage):
+    """The bar at the bottom: Start, Stop, Open video and Open folder, and the seconds after Stop. The buttons call the
+    recording code (host.py); the status line and the name of the last file are shown here."""
 
     def __init__(self, core, host, ui_path=CONTROLS_UI, parent=None):
-        super().__init__(core, ui_path, parent)
         self.host = host
-        self.bind_actions()
+        super().__init__(core, host.cfg, host.preset, ui_path, parent)
+        guard_wheel(self.widget)
 
     def on_start(self):
         self.host.engine.start()
@@ -637,7 +637,8 @@ class Window(QMainWindow):
         return self.pages.get("effects")
 
     def settings_pages(self):
-        return [self.pages[k] for k in self.SETTINGS_TABS if k in self.pages]
+        """The tabs that show settings, and the bar at the bottom."""
+        return [self.pages[k] for k in self.SETTINGS_TABS if k in self.pages] + ([self.controls] if self.controls else [])
 
     def show_tab(self, which):
         keys = [k for k, _t, _f in self.TABS]
@@ -805,6 +806,8 @@ class Window(QMainWindow):
         self._show_title()
         self.cfg.clear()
         self.cfg.update(self._cfg_of(store, name))
+        self.controls.preset = name
+        self.controls.reload_from_cfg()
         self.reload_ui(list(self.SETTINGS_TABS), collect=False)   # the new preset's values, not the old tabs'
         self.pages["presets"].refresh()
         self.set_status(f"Loaded preset '{name}'.")
@@ -879,6 +882,7 @@ class Window(QMainWindow):
                 self.controls_slot.addWidget(bar.widget)
                 even_out(bar.widget)
                 self.controls = bar
+                bar.changed.connect(lambda: self.cross_refresh(bar))
                 self.reloads += 1
         if errors:
             self.set_status("  ".join(errors), error=True)

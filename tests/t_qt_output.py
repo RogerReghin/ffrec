@@ -81,7 +81,7 @@ p = page()
 check("2a loads with no problems", p.problems == [], str(p.problems))
 check("2b all the cfg_ widgets are connected", set(p.bound) == {n[4:] for n in cfg_names})
 check("2c line edit filled", p.get("cfg_folder").text() == "/tmp/vids")
-check("2d spin box filled", p.get("cfg_stop_delay").value() == 9)
+check("2d spin box filled", p.get("cfg_stream_kbps").value() == p.cfg["stream_kbps"] and p.get("cfg_stop_delay") is None)
 check("2e check box filled", p.get("cfg_one_encode").isChecked() is False)
 check("2f setting not in the preset gets the default", p.get("cfg_hls_time").value() == core.DEFAULTS["hls_time"])
 cb = p.get("cfg_stream_res")
@@ -162,7 +162,7 @@ pb = page(bad)
 check("6a typo in a setting name is reported", any("cfg_folderr" in s for s in pb.problems), str(pb.problems))
 check("6b button without a handler is reported", any("btn_nothing" in s for s in pb.problems))
 check("6c a missing label does not break the page", pb.get("lbl_preview") is None and pb.get("cfg_template") is not None)
-before = '<item row="4" column="0">\n           <widget class="QLabel" name="label_stop_delay">'
+before = '<item row="3" column="0" colspan="3">\n           <widget class="QLabel" name="lbl_preview">'
 assert before in src
 newbox = src.replace(before, '<item row="6" column="0" colspan="3"><widget class="QCheckBox" name="cfg_two_pass">'
                      '<property name="text"><string>Two passes</string></property></widget></item>' + before, 1)
@@ -177,10 +177,10 @@ pn2.get("cfg_two_pass").setChecked(True)
 pn2.save()
 check("6e and it is saved", json.loads(PRES.read_text())["presets"]["Work"]["two_pass"] is True)
 wrong = tmp / "wrong.ui"
-wrong.write_text(src.replace('<widget class="QSpinBox" name="cfg_stop_delay">',
-                             '<widget class="QLabel" name="cfg_stop_delay">'))
+wrong.write_text(src.replace('<widget class="QSpinBox" name="cfg_hls_time">',
+                             '<widget class="QLabel" name="cfg_hls_time">'))
 check("6f wrong kind of widget for a setting is reported",
-      any("cfg_stop_delay" in s for s in page(wrong).problems))
+      any("cfg_hls_time" in s for s in page(wrong).problems))
 
 # ---------------------------------------------------------------- 7. the window and live reload
 write_store()
@@ -384,8 +384,30 @@ pg.get("btn_load").click()
 cur = json.loads(PRES.read_text())
 check("10z Load makes it the current preset", cur["current"] == "Interview" and win.preset == "Interview")
 check("10aa the preset that was left kept what was on screen", cur["presets"]["Work"]["template"] == "left_behind")
-check("10ab the Output tab now shows the loaded preset", win.page.get("cfg_stop_delay").value() == 3
+check("10ab the Output tab now shows the loaded preset", win.page.get("cfg_template").text() != "left_behind"
       and win.page.preset == "Interview")
+extra = win.controls.get("cfg_stop_delay")
+check("10ab2 and the bar at the bottom its seconds after Stop", extra.value() == 3 and cur["presets"]["Work"]["stop_delay"] == 9)
+text = win.controls.get("label_stop_delay")
+words = text.fontMetrics().horizontalAdvance(text.text())
+places = []
+for wide in (win.minimumSizeHint().width(), 1500, 1250):
+    win.resize(wide, 700)
+    app.processEvents()
+    places.append((win.controls.widget.width() - extra.geometry().right(), text.contentsRect().right() - words > 100))
+check("10ab3 they stay at the right edge in every width", len({a for a, _far in places}) == 1 and places[1][1] and places[2][1], str(places))
+check("10ab9 their text is on one line when there is room", text.width() >= words)
+extra.setValue(7)
+check("10ab4 a change is used by the recording code", win.engine.v["stop_delay"].get() == 7)
+win.engine.v["stop_delay"].set(4)
+check("10ab5 and shown when that code changes it", extra.value() == 4)
+win.set_busy(True)
+check("10ab6 they can be changed during a recording", extra.isEnabled())
+win.set_busy(False)
+win.reload_ui("controls")
+check("10ab7 the bar is built again with the same value", win.controls.get("cfg_stop_delay") is not extra and win.controls.get("cfg_stop_delay").value() == 4)
+win.save_current()
+check("10ab8 and it is saved in the preset", json.loads(PRES.read_text())["presets"]["Interview"]["stop_delay"] == 4)
 check("10ac the list marks the new preset in use", "Interview   (in use)" in labels(win.pages["presets"]))
 check("10ad the bar at the top names it", "Interview" in win.lbl_preset.text() and win.windowTitle() == "ffrec")
 check("10ae the Presets page is rebuilt for the same window (still working)",

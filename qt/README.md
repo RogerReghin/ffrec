@@ -89,7 +89,7 @@ More names for the `.ui` files:
 
 | Object name | What it does |
 |---|---|
-| `btn_start`, `btn_stop`, `btn_open`, `btn_open_more` | **Controls bar.** Start, Stop, Open video, Open folder. `lbl_state` is the status line, `lbl_saved` the last file. |
+| `btn_start`, `btn_stop`, `btn_open`, `btn_open_more` | **Controls bar.** Start, Stop, Open video, Open folder. `cfg_stop_delay`: the extra seconds after Stop. `lbl_state` is the status line, `lbl_saved` the last file. |
 | `lbl_picture` | **Preview tab.** The live picture (any QLabel). The program sets its height to what the picture needs for its width. `split_preview` is the `QSplitter` with the picture on the left and `grp_ctl` on the right; `btn_ctl_panel` hides `grp_ctl`. `lbl_result` shows the verdict of the camera test and the zoom check. |
 | `btn_preview`, `btn_detach`, `btn_detach_more`, `btn_test`, `btn_zcheck`, `btn_zreset`, `btn_image`, `btn_reselect` | Live preview, detach (the arrow lists each camera), camera test, Check zoom, Reset zoom, Image adjustments, Choose what to share (Wayland). |
 | `btn_pause1` … `btn_pause4` | Pause or resume that camera. Only shown for network cameras and video files. |

@@ -47,6 +47,8 @@ QPushButton#btn_stop { background: @danger@; color: white; font-weight: bold; }
 QPushButton#btn_stop:hover { background: @danger_hover@; }
 QPushButton#btn_stop:pressed { background: @danger_pressed@; }
 QPushButton#btn_stop:disabled { background: @danger_off@; color: @on_off@; }
+QPushButton#btn_open_more { icon: url(@icons@/folder.png); }
+QPushButton#btn_open_more:disabled { icon: url(@icons@/folder_off.png); }
 QPushButton[swatch="true"] { border: 1px solid @border@; }
 QPushButton[place="true"], QPushButton[place="true"]:focus { padding: 0; border: 1px solid @border@; border-radius: 3px; }
 
@@ -135,7 +137,7 @@ def _icon_dir():
     return _icons
 
 
-def _draw(path, points, colour, dot=False):
+def _draw(path, points, colour, dot=False, fill=False):
     """One small symbol, in the normal and the double size (for scaled desktops)."""
     for size, suffix in ((16, ""), (32, "@2x")):
         img = QImage(size, size, QImage.Format_ARGB32_Premultiplied)
@@ -147,8 +149,13 @@ def _draw(path, points, colour, dot=False):
             p.setBrush(QColor(colour))
             p.drawEllipse(QPointF(size / 2, size / 2), size * 0.22, size * 0.22)
         else:
-            p.setPen(QPen(QColor(colour), size * 0.14, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            p.drawPolyline(QPolygonF([QPointF(x * size, y * size) for x, y in points]))
+            p.setPen(QPen(QColor(colour), size * (0.08 if fill else 0.14), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            shape = QPolygonF([QPointF(x * size, y * size) for x, y in points])
+            if fill:
+                p.setBrush(QColor(colour))
+                p.drawPolygon(shape)
+            else:
+                p.drawPolyline(shape)
         p.end()
         img.save(str(path.with_name(path.stem + suffix + ".png")))
 
@@ -163,6 +170,9 @@ def sheet(dark):
             _draw(d / f"{name}.png", pts, colours["muted"])
             _draw(d / f"{name}_off.png", pts, colours["thumb"])
         _draw(d / "right.png", ((.35, .2), (.65, .5), (.35, .8)), colours["muted"])
+        folder = ((.1, .2), (.4, .2), (.5, .32), (.9, .32), (.9, .82), (.1, .82))
+        _draw(d / "folder.png", folder, colours["text"], fill=True)
+        _draw(d / "folder_off.png", folder, colours["off_text"], fill=True)
         _draw(d / "check.png", ((.2, .52), (.42, .74), (.8, .28)), "#ffffff")
         _draw(d / "dot.png", (), "#ffffff", dot=True)
     text = SHEET.replace("@icons@", d.as_posix())

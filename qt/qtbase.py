@@ -214,10 +214,6 @@ class NameDelegate(QStyledItemDelegate):
         editor.setGeometry(option.rect)
 
 
-# number boxes as wide as one in another group of the tab
-SAME_WIDTH = {"cfg_stop_delay": "cfg_hls_time"}
-
-
 def even_out(root, height=None):
     """Controls of one group get the same size, whatever their text or symbols need: one height
     everywhere; one width for the buttons of a row, and for the short lists and number boxes of a group
@@ -258,10 +254,6 @@ def even_out(root, height=None):
             width = max(w.sizeHint().width() for w in group)
             for w in group:
                 w.setMinimumWidth(width)
-    for name, other in SAME_WIDTH.items():
-        a, b = root.findChild(QWidget, name), root.findChild(QWidget, other)
-        if a is not None and b is not None:
-            a.setMinimumWidth(max(b.minimumWidth(), b.sizeHint().width()))
 
 
 class TabScroll(QScrollArea):
