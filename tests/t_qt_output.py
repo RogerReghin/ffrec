@@ -44,7 +44,7 @@ def write_store(work=None):
     PRES.write_text(json.dumps({"current": "Work", "presets": {
         "Work": work if work is not None else {"quality": 23, "folder": "/tmp/vids", "res": "1920x1080",
                                                "fps": "30", "template": "{preset}_{res}", "stop_delay": 9,
-                                               "tray_hide": False, "stream_url": "rtmp://a.example/live",
+                                               "one_encode": False, "stream_url": "rtmp://a.example/live",
                                                "stream_key": "SECRETKEY"},
         "Other": {"quality": 30}}}))
 
@@ -82,7 +82,7 @@ check("2a loads with no problems", p.problems == [], str(p.problems))
 check("2b all the cfg_ widgets are connected", set(p.bound) == {n[4:] for n in cfg_names})
 check("2c line edit filled", p.get("cfg_folder").text() == "/tmp/vids")
 check("2d spin box filled", p.get("cfg_stop_delay").value() == 9)
-check("2e check box filled", p.get("cfg_tray_hide").isChecked() is False)
+check("2e check box filled", p.get("cfg_one_encode").isChecked() is False)
 check("2f setting not in the preset gets the default", p.get("cfg_hls_time").value() == core.DEFAULTS["hls_time"])
 cb = p.get("cfg_stream_res")
 check("2g stream size list comes from ffrec", [cb.itemText(i) for i in range(cb.count())] == list(core.STREAM_RES))
@@ -162,11 +162,10 @@ pb = page(bad)
 check("6a typo in a setting name is reported", any("cfg_folderr" in s for s in pb.problems), str(pb.problems))
 check("6b button without a handler is reported", any("btn_nothing" in s for s in pb.problems))
 check("6c a missing label does not break the page", pb.get("lbl_preview") is None and pb.get("cfg_template") is not None)
-newbox = src.replace('name="cfg_tray_hide"', 'name="cfg_tray_hide"').replace(
-    '<item row="5" column="0" colspan="3">',
-    '<item row="6" column="0" colspan="3"><widget class="QCheckBox" name="cfg_two_pass">'
-    '<property name="text"><string>Two passes</string></property></widget></item>'
-    '<item row="5" column="0" colspan="3">', 1)
+before = '<item row="4" column="0">\n           <widget class="QLabel" name="label_stop_delay">'
+assert before in src
+newbox = src.replace(before, '<item row="6" column="0" colspan="3"><widget class="QCheckBox" name="cfg_two_pass">'
+                     '<property name="text"><string>Two passes</string></property></widget></item>' + before, 1)
 nb = tmp / "newbox.ui"
 nb.write_text(newbox)
 pn = page(nb, cfg={**core.DEFAULTS, "two_pass": True})
@@ -574,7 +573,7 @@ st = json.loads(PRES.read_text())["presets"]["Work"]
 xm = json.loads(st["xmics"])
 check("11ab Audio settings are saved", st["mic_gain"] == 120 and st["auto_sync"] is False)
 check("11ac extra microphones are saved as ffrec reads them (a list of three)",
-      len(xm) == 3 and xm[0] == {"on": True, "src": "alpha Mic", "gain": 100, "delay": 300}, str(xm))
+      len(xm) == 3 and xm[0] == {"on": True, "src": "alpha Mic", "gain": 100, "delay": 300, "hear": False}, str(xm))
 check("11ad other tabs' settings are kept", st["quality"] == 23 and st["template"] == "keep_{res}")
 check("11ae saving the Audio tab does not write Output settings that were not set", "stream_url" not in st)
 check("11af the real ffrec reads the saved extra microphones back",

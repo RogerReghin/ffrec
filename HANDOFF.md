@@ -1,10 +1,18 @@
 # Where things stand
 
-Last updated 2026-12-28. Update this file when something here changes.
+Last updated 2026-12-29. Update this file when something here changes.
 
 ## Versions
 
-- **v1.65.12**, on `main`: "Also save each source" (`save_sources`, `save_bg`). `_saving` tells whether and how; in `_build_multi`
+- **v1.65.13**, on the branch `ffmpeg-8`: `even_pace` in `ffrec.py` gives a file whose sound is played a head start of 0.05 s and not ffmpeg's 0.5 s;
+  with 0.5 s its sound came in lumps, and `SoundPlayer` (which keeps 0.25 s) left some out. Microphones with "Allow preview" (`mic_hear`, and `hear` in
+  `xmics`) are played by `_follow_mics`, called by the tick of the preview: it compares what should be heard with what runs. Each has its own
+  `pacat --record` (`mic_stream` in `systems/`), so the ffmpeg command does not change. The rest of it is the workflow: see below.
+  `tray_hide` hides all windows before any recording: `_hide_first` waits for the tray icon, `Host.withdraw` hides every top-level window (`minimize` without a tray), and
+  `_start_go` starts 0.4 s later (`HIDE_TIME`, for the animation of the desktop), without preview pictures while `tray_hidden`.
+  To check on the real machine: that no window is in the first pictures of a desktop recording, and where the detached windows come back.
+  To check on the real machine: a microphone with headphones and with speakers.
+- v1.65.12, on `main`: "Also save each source" (`save_sources`, `save_bg`). `_saving` tells whether and how; in `_build_multi`
   every input is split after its own zoom, flip and effects: one copy goes to the joined picture, the other to the list `alone`, which gives the
   extra files or tracks. `_camera_sound` picks the sound of a camera; the mix "chosen" is all sounds without own sounds of files and background audio.
   The files go in a folder of their own (`_own_folder`). `old_layout` translates presets with the two old layouts. A still background is now laid
@@ -86,6 +94,11 @@ Last updated 2026-12-28. Update this file when something here changes.
 - On Zorin OS 18, v1.65.4: all 31 tests passed, with the six screen cases.
 - v1.65.12, with simulated devices, ffmpeg 6.1 and 8.1: 38 tests and four of the six screen cases passed. `t_qt_save.py` checks what is seen and heard in every
   file and track, and that a flash is in all files at the same time (2 frames). VAAPI could not be tried.
+- v1.65.13, with simulated devices, ffmpeg 6.1 and 8.1 (compiled by `build_ffmpeg.sh`, but not on Ubuntu 24.04): the 40 tests that run without xvfb.
+  `t_qt_hide.py` is about hiding the windows, with a made-up tray; `t_qt_mics.py` is about "Allow preview"; `t_qt_files.py bglisten` checks that played sound comes evenly.
+  The workflow and the AppImage with ffmpeg 8 were not tried yet: only GitHub can.
+- v1.65.13 on Zorin OS 18: all 46 tests passed, with the six screen cases, and listening to a real HDMI capture card works.
+  Not good yet: the background audio with "Listen" jumps and has noise, and ffrec uses more CPU than before.
 - On Zorin OS 18, v1.65.12: all 44 tests passed, with the six screen cases, and recordings with real devices were fine (which encoder was not noted).
 - On Zorin OS 18, v1.65.11: all 41 tests passed, with the six screen cases.
 - On Zorin OS 18, v1.65.10: all 39 tests passed, with the six screen cases.
@@ -107,6 +120,10 @@ Last updated 2026-12-28. Update this file when something here changes.
   because it records an X11 screen and GitHub has none (now it gets one from xvfb). The second run passed, and its AppImage worked on Zorin OS 18. The draft release was not
   made by GitHub yet: the next tag is its first use. What fails is said on the page of the run. Up to v1.65.8 every AppImage was made
   from the one before it, so the first ones built from scratch need a careful look on the real machine.
+- On the branch `ffmpeg-8`: the tests and the build run twice, with the ffmpeg 6.1 of Ubuntu 24.04 and with ffmpeg 8 (`packaging/build_ffmpeg.sh` compiles
+  a fixed version with only what ffrec uses, linked with the libraries of Ubuntu; GitHub keeps the result until the script changes).
+  `ffrec.vX.Y.Z-ffmpeg8.appimage` is under "Artifacts" of the run and never in the release. A release needs both to pass.
+  Open: try it with real cameras and VAAPI, then decide if it is published too. If so, the log of ffrec should say which ffmpeg it uses.
 - Qt (`.github/actions/setup/action.yml`) and the tools (`packaging/get_tools.sh`) have fixed versions.
 - For Windows and macOS: a `build` job for each, whose files the `release` job also takes.
 

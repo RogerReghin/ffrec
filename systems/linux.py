@@ -18,7 +18,7 @@ __all__ = [
     "audio_play", "audio_stream", "CAM_FORMAT", "current_modes", "default_monitor", "default_videos_dir", "desktop_modes",
     "detect_caps", "detect_modes", "feeder_cmd", "feeder_started", "find_font", "gpu_present", "grab_zoom_frame", "HIDDEN_CAMS",
     "host_env", "HW_FLIP_CTRL_ALL", "HW_PAN_CTRL_ALL", "kernel_modes", "list_ctrls", "list_loopbacks",
-    "list_microphones", "list_screens", "list_speakers", "_list_v4l2_cameras", "notify", "open_path", "probe_stream",
+    "list_microphones", "list_screens", "list_speakers", "_list_v4l2_cameras", "mic_stream", "notify", "open_path", "probe_stream",
     "read_camera_control", "real_size", "ScreenPortal", "session_type", "set_camera_control", "show_in_folder",
     "source_info", "stop_ffmpeg", "TRAY_CODE", "user_temp_dir", "write_tray_icon"
 ]
@@ -879,6 +879,21 @@ def audio_stream(device, rate):
     try:
         return subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, bufsize=0,
                                 pipesize=8192)
+    except OSError:
+        return None
+
+
+def mic_stream(device, rate, out):
+    """Start a program that writes the sound of a microphone (stereo, 16 bits) into the pipe `out`, with little delay. It does not
+    disturb a recording of the same microphone. None: it cannot be started."""
+    if shutil.which("pacat"):
+        cmd = ["pacat", "--record", "--raw", "--format=s16le", f"--rate={rate}", "--channels=2", "--latency-msec=30",
+               "--client-name=ffrec", "--stream-name=ffrec preview", *([] if device in ("", "default") else [f"--device={device}"])]
+    else:
+        cmd = ["ffmpeg", "-v", "error", "-nostdin", "-f", "pulse", "-fragment_size", "3840", "-i", device or "default",
+               "-ac", "2", "-ar", str(rate), "-f", "s16le", "pipe:1"]
+    try:
+        return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL)
     except OSError:
         return None
 

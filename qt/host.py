@@ -18,7 +18,8 @@ import threading
 import time
 import types
 
-from PySide6.QtCore import QObject, QTimer, Qt
+import shiboken6
+from PySide6.QtCore import QEvent, QObject, QTimer, Qt
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QComboBox, QLabel, QMessageBox, QSlider,
                                QWidget)
@@ -255,8 +256,23 @@ class Var:
         self.host.write(self.key, value)
 
 
+class Minimized(QObject):
+    """Knows which of these windows are still minimized: the person opens one by making it active."""
+
+    def __init__(self, windows):
+        super().__init__()
+        self.windows, self.since = set(windows), time.time()
+        for w in windows:
+            w.installEventFilter(self)
+
+    def eventFilter(self, w, ev):
+        if ev.type() == QEvent.WindowActivate and time.time() - self.since > 0.3:      # (not the change of focus while they go)
+            self.windows.discard(w)
+        return False
+
+
 class RowVar:
-    """One field (on, dev, res, fps, src, gain, delay) of an additional camera or microphone."""
+    """One field (on, dev, res, fps, src, gain, delay, hear) of an additional camera or microphone."""
 
     def __init__(self, host, kind, n, field):
         self.host, self.kind, self.n, self.field = host, kind, n, field
@@ -338,7 +354,7 @@ class Host(QObject):
         self._wraps = {}
         self.v = {k: Var(self, k) for k in core.DEFAULTS if k not in NOT_VARS}
         self.xcam = [{f: RowVar(self, "cam", i, f) for f in ("on", "dev", "res", "fps")} for i in range(3)]
-        self.xmic = [{f: RowVar(self, "mic", i, f) for f in ("on", "src", "gain", "delay")} for i in range(3)]
+        self.xmic = [{f: RowVar(self, "mic", i, f) for f in ("on", "src", "gain", "delay", "hear")} for i in range(3)]
         self._init_state()
 
     # ------------------------------------------------------------------ state
@@ -349,6 +365,7 @@ class Host(QObject):
         self._pv_win = self._pv_label_d = None
         self.cam_win, self._cam_taps, self._cam_readers, self._cam_sizes = {}, {}, {}, {}
         self._players, self._player_pipes = [], []   # the sound that is played (SoundPlayer)
+        self._mics, self._mics_seen = {}, 0          # the microphones that are played, see _follow_mics
         self._enc_hist, self._rec_t0, self._lag_min, self._stop_target = [], 0.0, None, None
         self._cam_photos, self._box_after, self._modes_cache, self._out_extras = {}, None, {}, []
         self._own_folder = None                      # of the files of this recording, when each source is saved
@@ -363,7 +380,10 @@ class Host(QObject):
         self.rec_screen = False
         self.share_lost = None
         self._prog = (None, 0.0)
-        self.tray = None
+        self._tray_why = ""
+        self._down = None                            # see minimize
+        self.tray = self._hide_then = None           # _hide_then: what starts when the windows are hidden
+        self._hidden_windows = []
         self.tray_ready = self.tray_hidden = False
         self.tray_events = queue.Queue()
         self._tray_t0 = self._tray_label_t = 0.0
@@ -573,10 +593,32 @@ class Host(QObject):
         return self._screens_size
 
     def withdraw(self):
-        self.window.hide()
+        """Hide every window: the detached previews and the dialogs too."""
+        self._hidden_windows = self._open_windows()
+        for w in (*self._hidden_windows, self.window):
+            w.hide()
+
+    def _open_windows(self):
+        return [w for w in QApplication.topLevelWidgets() if w.isVisible() and w is not self.window]
+
+    def minimize(self):
+        """The same without a system tray: every window goes to the taskbar or the dock."""
+        self._hidden_windows = self._open_windows()
+        for w in (*self._hidden_windows, self.window):
+            w.showMinimized()
+        self._down = Minimized([self.window, *self._hidden_windows])
 
     def deiconify(self):
-        self.window.show()
+        down, self._down = self._down, None
+        for w in (self.window, *self._hidden_windows):
+            if not shiboken6.isValid(w):         # (it can have been closed for good)
+                continue
+            if down is not None and w in down.windows:
+                # On Wayland a program cannot raise a minimized window, and Qt does not know that it is one: it is opened again.
+                w.hide()
+                w.setWindowState(w.windowState() & ~Qt.WindowMinimized)
+            w.show()
+        self._hidden_windows = []
 
     def lift(self):
         self.window.raise_()
@@ -735,6 +777,7 @@ class Host(QObject):
         for i in list(self.cam_win):
             if i not in ids or len(ids) < 2:
                 self._close_cam_window(i, restart=False)
+        self._mics_seen = 0                      # (the microphones that are played: at the next tick)
         if (self.preview_proc and not self.proc and not self.test_proc
                 and self.preview_state() != self._pv_state):
             self._schedule_preview_restart()
@@ -784,6 +827,9 @@ class Host(QObject):
                     if pv is not None:
                         pv.show_frame(img)
         self._tick_cam_windows()
+        if time.time() - self._mics_seen > 0.25:
+            self._mics_seen = time.time()
+            self._follow_mics()
         running = getattr(self.proc or self.preview_proc, "feeds", None) or ()
         now = [(id(f), f.paused, f.stopped) for f in running]
         if now != self._feeds_seen:              # the buttons that pause them
@@ -999,7 +1045,9 @@ class Host(QObject):
                 self.proc.wait(timeout=15)
             except Exception:
                 self.proc.kill()
+        self._hide_then = None
         self._stop_preview()
+        self._end_mics()
         if self.test_proc and self.test_proc.poll() is None:
             self.test_proc.kill()
         self._release(self.test_proc)

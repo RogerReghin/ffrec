@@ -19,7 +19,8 @@ gets to Windows and macOS.
   stay on the current one.
 - Build the AppImage (`ffrec.v1.NN.P.appimage`) only when asked. A release is made by GitHub, from a tag with the version
   (`.github/workflows/appimage.yml`): the user pushes the tag, tries the file of the draft release and publishes it.
-  New system packages go into `packaging/ubuntu-packages.txt`.
+  New system packages go into `packaging/ubuntu-packages.txt`. The tests and the build also run with ffmpeg 8 (`packaging/build_ffmpeg.sh`):
+  something new that ffrec asks of ffmpeg may need a library in its `configure` line.
 - Before each delivery, run the full regression suite and add tests for what changed. Do not break what worked.
 - Say what was tested only with simulated devices, so it can be checked on the real machine.
 - Interface: flat look, system default font. Never set the main window's position. Keep camera and
@@ -49,7 +50,7 @@ packaging/build_appimage.sh [OLD.appimage]                # writes ffrec.v1.NN.P
 ## Test
 
 ```
-tests/run_qt.sh                 # everything: 44 tests, a few minutes
+tests/run_qt.sh                 # everything: 46 tests, a few minutes
 tests/run_qt.sh tabs engine_v54 # only these
 ```
 

@@ -3,6 +3,22 @@
 Every version is one commit; `git diff vA..vB` (by commit) shows the exact changes.
 Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 
+## v1.65.13
+- "Listen" also plays microphones and capture cards. Each microphone on the Audio tab has a new checkbox "Allow preview", not ticked by default;
+  "Listen to the sound" on the Preview tab then plays it, with its Volume and Delay but without effects. Both checkboxes work at once, also during a
+  recording. Use headphones: near speakers a microphone hears itself, and it echoes or howls. The Preview tab warns of it, and also says why
+  there is nothing to hear. The system sound is never played.
+- "Automatically hide all windows before recording starts" is now on the Preview tab, and works for every recording, not only of the desktop. It was
+  "When recording the desktop, hide this window to the system tray" on the Output tab. It is off in new presets; the presets that exist keep their choice.
+  - All windows are hidden, also the detached previews, the camera windows and the dialogs, and all come back at the end.
+  - They are hidden before the recording starts, so ffrec is no longer in the first pictures of the desktop.
+  - A hidden ffrec makes no preview, so "Show preview while recording" cannot be chosen with it.
+  - Without a system tray all windows are minimized. (They stayed open before.)
+- "Listen" on the Preview tab: the background audio no longer skips. A short piece of its sound was left out in the preview, at the start and when
+  a background video started again; with ffmpeg 8 more often.
+- WHIP needs ffmpeg 8.0 or newer. ffrec and `README.md` said 7.1.
+- GitHub also tests and builds ffrec with ffmpeg 8, to try it. The AppImage of the release has ffmpeg 6.1, as before.
+
 ## v1.65.12
 - New on the Video tab, Layout: "Also save each source". Besides the joined video, which stays as it was, every camera is saved by itself: its
   whole picture with its zoom, flip and effects, without shape, box and position, and with the sound chosen in its Sound box. With the

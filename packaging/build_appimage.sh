@@ -2,6 +2,7 @@
 # Build ffrec.vX.Y.Z.appimage: the Qt window (../qt), ../ffrec.py and everything they need.
 #   packaging/build_appimage.sh                 the libraries come from this system: Ubuntu 24.04 or Zorin OS 18
 #   packaging/build_appimage.sh OLD.appimage    the libraries come from an older ffrec AppImage (any Linux)
+#   FFMPEG=folder packaging/build_appimage.sh   with the ffmpeg 8 of build_ffmpeg.sh: ffrec.vX.Y.Z-ffmpeg8.appimage
 #   needs: PySide6 in ../.venv (or PYSIDE=its folder), patchelf (or PATCHELF=its path), and in packaging/tools/
 #          (or TOOLS=folder):
 #            appimagetool-x86_64.AppImage  -> https://github.com/AppImage/appimagetool/releases
@@ -15,6 +16,12 @@ set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
 BASE=${1:+$(readlink -f "$1")}
+NAME=""
+if [ -n "$FFMPEG" ]; then
+    if [ -n "$BASE" ]; then echo "FFMPEG=folder needs the libraries of this system, not those of an older AppImage"; exit 2; fi
+    export FFMPEG=$(readlink -e "$FFMPEG")
+    NAME=-ffmpeg$("$FFMPEG/ffmpeg" -version | sed -n '1s/^ffmpeg version \([0-9]*\).*/\1/p')
+fi
 TOOLS=${TOOLS:-$HERE/tools}
 VERSION=$(grep -m1 '^APP_VERSION' "$ROOT/ffrec.py" | sed 's/.*"\(v[0-9.]*\)".*/\1/')
 PYSIDE=${PYSIDE:-$("$ROOT/.venv/bin/python" -c 'import PySide6; print(PySide6.__path__[0])')}
@@ -31,6 +38,6 @@ fi
 python3 "$HERE/add_qt.py" "$VERSION" AppDir "$PYSIDE" $LIBS
 chmod -R a+rX,u+w AppDir                        # other users must be able to run it too
 ARCH=x86_64 "$TOOLS/appimagetool-x86_64.AppImage" --appimage-extract-and-run \
-    --runtime-file "$TOOLS/runtime-x86_64" --comp zstd AppDir "ffrec.$VERSION.appimage"
-mv "ffrec.$VERSION.appimage" "$ROOT/"
-echo "Built ffrec.$VERSION.appimage"
+    --runtime-file "$TOOLS/runtime-x86_64" --comp zstd AppDir "ffrec.$VERSION$NAME.appimage"
+mv "ffrec.$VERSION$NAME.appimage" "$ROOT/"
+echo "Built ffrec.$VERSION$NAME.appimage"

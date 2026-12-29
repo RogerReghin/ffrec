@@ -170,10 +170,10 @@ def widget_signal(w):
 
 BINDABLE = (QCheckBox, QSpinBox, QDoubleSpinBox, QSlider, QLineEdit, QComboBox, QPushButton)
 # Fields of the additional cameras (kept by ffrec as the JSON list "xcams") and microphones ("xmics"):
-# cfg_cam2_on / _dev / _res / _fps and cfg_mic2_on / _src / _gain / _delay (numbers 2 to 4).
-EXTRA = {"mic": ("xmics", ("on", "src", "gain", "delay")), "cam": ("xcams", ("on", "dev", "res", "fps"))}
-EXTRA_FIELD = re.compile(r"^cfg_(mic|cam)([2-4])_(on|src|gain|delay|dev|res|fps)$")
-MIC_FIELD = re.compile(r"^cfg_mic([2-4])_(on|src|gain|delay)$")
+# cfg_cam2_on / _dev / _res / _fps and cfg_mic2_on / _src / _gain / _delay / _hear (numbers 2 to 4).
+EXTRA = {"mic": ("xmics", ("on", "src", "gain", "delay", "hear")), "cam": ("xcams", ("on", "dev", "res", "fps"))}
+EXTRA_FIELD = re.compile(r"^cfg_(mic|cam)([2-4])_(on|src|gain|delay|hear|dev|res|fps)$")
+MIC_FIELD = re.compile(r"^cfg_mic([2-4])_(on|src|gain|delay|hear)$")
 
 
 class OpenFilter(QObject):
@@ -413,7 +413,7 @@ class SettingsPage(UiPage):
     # ---- the additional cameras and microphones live inside cfg["xcams"] / cfg["xmics"]
     def extra_defaults(self, kind):
         if kind == "mic":
-            return {"on": False, "src": self.core.DEFAULT_MIC, "gain": 100, "delay": 0}
+            return {"on": False, "src": self.core.DEFAULT_MIC, "gain": 100, "delay": 0, "hear": False}
         return {"on": False, "dev": "", "res": self.core.AUTO, "fps": self.core.AUTO}
 
     def extras(self, kind):

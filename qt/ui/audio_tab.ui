@@ -118,9 +118,15 @@
         <property name="text"><string>Microphone 1</string></property>
        </widget>
       </item>
-      <item row="0" column="1" colspan="3">
+      <item row="0" column="1" colspan="2">
        <widget class="QComboBox" name="cfg_asource">
         <property name="editable"><bool>false</bool></property>
+       </widget>
+      </item>
+      <item row="0" column="3">
+       <widget class="QCheckBox" name="cfg_mic_hear">
+        <property name="text"><string>Allow preview</string></property>
+        <property name="toolTip"><string>The checkbox Listen on the Preview tab then plays this microphone or capture card. Use headphones: near speakers a microphone hears itself, and it echoes or howls.</string></property>
        </widget>
       </item>
       <item row="1" column="0">
@@ -164,9 +170,15 @@
         <property name="text"><string>Microphone 2</string></property>
        </widget>
       </item>
-      <item row="2" column="1" colspan="3">
+      <item row="2" column="1" colspan="2">
        <widget class="QComboBox" name="cfg_mic2_src">
         <property name="editable"><bool>false</bool></property>
+       </widget>
+      </item>
+      <item row="2" column="3">
+       <widget class="QCheckBox" name="cfg_mic2_hear">
+        <property name="text"><string>Allow preview</string></property>
+        <property name="toolTip"><string>The checkbox Listen on the Preview tab then plays this microphone or capture card. Use headphones: near speakers a microphone hears itself, and it echoes or howls.</string></property>
        </widget>
       </item>
       <item row="3" column="0">
@@ -210,9 +222,15 @@
         <property name="text"><string>Microphone 3</string></property>
        </widget>
       </item>
-      <item row="4" column="1" colspan="3">
+      <item row="4" column="1" colspan="2">
        <widget class="QComboBox" name="cfg_mic3_src">
         <property name="editable"><bool>false</bool></property>
+       </widget>
+      </item>
+      <item row="4" column="3">
+       <widget class="QCheckBox" name="cfg_mic3_hear">
+        <property name="text"><string>Allow preview</string></property>
+        <property name="toolTip"><string>The checkbox Listen on the Preview tab then plays this microphone or capture card. Use headphones: near speakers a microphone hears itself, and it echoes or howls.</string></property>
        </widget>
       </item>
       <item row="5" column="0">
@@ -256,9 +274,15 @@
         <property name="text"><string>Microphone 4</string></property>
        </widget>
       </item>
-      <item row="6" column="1" colspan="3">
+      <item row="6" column="1" colspan="2">
        <widget class="QComboBox" name="cfg_mic4_src">
         <property name="editable"><bool>false</bool></property>
+       </widget>
+      </item>
+      <item row="6" column="3">
+       <widget class="QCheckBox" name="cfg_mic4_hear">
+        <property name="text"><string>Allow preview</string></property>
+        <property name="toolTip"><string>The checkbox Listen on the Preview tab then plays this microphone or capture card. Use headphones: near speakers a microphone hears itself, and it echoes or howls.</string></property>
        </widget>
       </item>
       <item row="7" column="0">

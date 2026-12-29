@@ -93,6 +93,10 @@ got = calls(linux.audio_stream, "default", 48000)[2][0]
 check("2u or on the default one", not any(x.startswith("--device") for x in got), str(got))
 got = calls(linux.audio_stream, "a.hdmi", 48000, tools=False)[2][0]
 check("2v by ffmpeg when pacat is missing", got[0] == "ffmpeg" and got[-5:] == ["-f", "pulse", "-device", "a.hdmi", "ffrec"], str(got))
+got = calls(linux.mic_stream, "hdmi.in", 48000, 9)[2][0]
+check("2w a microphone is read with little delay", got[:2] == ["pacat", "--record"] and "--device=hdmi.in" in got and "--latency-msec=30" in got, str(got))
+got = calls(linux.mic_stream, "default", 48000, 9, tools=False)[2][0]
+check("2x by ffmpeg when pacat is missing", got[0] == "ffmpeg" and got[got.index("-i") + 1] == "default" and "-fragment_size" in got, str(got))
 got = calls(linux.set_camera_control, "/dev/video3", "zoom_absolute", 5)
 check("2a a camera control is set", got[1] == [["v4l2-ctl", "-d", "/dev/video3", "-c", "zoom_absolute=5"]] and got[0].returncode == 0, str(got))
 got = calls(linux.read_camera_control, "/dev/video3", "pan_absolute", out="pan_absolute: -3600\n")

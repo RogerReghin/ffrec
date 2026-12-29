@@ -6,7 +6,7 @@ qt/host.py joins the two. Started as a program, this file opens the window.
 Requirements (Ubuntu / Zorin), when it is not the AppImage: see README.md.
 """
 
-APP_VERSION = "v1.65.12"
+APP_VERSION = "v1.65.13"
 
 import functools
 import array
@@ -38,7 +38,7 @@ from systems import (  # noqa: E402,F401         (the tests replace some of thes
     DEFAULT_MIC, audio_play, audio_stream, CAM_FORMAT, current_modes, default_monitor, default_videos_dir, desktop_modes,
     detect_caps, detect_modes, feeder_cmd, feeder_started, find_font, gpu_present, grab_zoom_frame, HIDDEN_CAMS, host_env,
     HW_FLIP_CTRL_ALL, HW_PAN_CTRL_ALL, kernel_modes, list_ctrls, list_loopbacks, list_microphones, list_screens, list_speakers,
-    _list_v4l2_cameras, notify, open_path, probe_stream, read_camera_control, real_size, ScreenPortal, session_type,
+    _list_v4l2_cameras, mic_stream, notify, open_path, probe_stream, read_camera_control, real_size, ScreenPortal, session_type,
     set_camera_control, show_in_folder, source_info, stop_ffmpeg, TRAY_CODE, user_temp_dir, write_tray_icon)
 
 CONFIG_FILE = os.path.expanduser("~/.config/ffrec.json")   # the single settings file of v31 and older
@@ -151,9 +151,9 @@ DEFAULTS = {
     "template": "rec_{res}_{fps}fps_{timestamp}",
     "container": "mp4",
     "stop_delay": 5,
-    "rec_preview": True,
+    "rec_preview": True,       # (not used while tray_hide hides the windows)
     "preview_fps": "Auto",     # pictures per second of the preview; Auto: PREVIEW_FPS
-    "listen": False,           # play the own sound of video files and network cameras with the preview
+    "listen": False,           # play the own sound of video files and network cameras, and the microphones with mic_hear, with the preview
     "listen_rec": False,       # ...and during a recording
     "listen_vol": 100,         # percent, only of what is played
     "listen_dev": "default",   # the device that plays it
@@ -165,7 +165,7 @@ DEFAULTS = {
     "zoom_mode": ZOOM_CAMERA,   # falls back to digital when the camera has no zoom control
     "zoom_digital": 1.0,
     "zoom_hw": -1,
-    "tray_hide": True,   # hide the window to the system tray while recording the desktop
+    "tray_hide": False,  # hide all windows in the system tray (or minimize them) before a recording starts; then it has no preview
     "area": "",         # only this part of the screen (or shared window): "x,y,w,h" in its pixels
     "area_res": "",     # the resolution that was chosen before there was an area
     "portal_token": "",  # lets the Wayland screen-sharing permission be remembered
@@ -183,6 +183,7 @@ DEFAULTS = {
     "mic_gain": 100,    # percent
     "mon_gain": 100,    # percent
     "mic_delay": 0,     # ms: delay of microphone 1
+    "mic_hear": False,  # "Allow preview": "listen" plays microphone 1 too. (Near speakers it hears itself: it echoes or howls.)
     "mon_delay": 0,     # ms: delay of the system sound
     "audio_delay": 0,   # ms: positive delays the audio, negative delays the video
     "sound_tracks": False,  # after the mix, also a track for each of its sounds
@@ -213,7 +214,7 @@ DEFAULTS = {
     "bg_gain": 100,     # percent
     "camcfg": "{}",     # JSON: zoom, pan, flip, focus, image settings of cameras 2-4
     "xcams": "[]",      # JSON: the additional cameras [{"on": bool, "dev": label}]
-    "xmics": "[]",      # JSON: the additional microphones [{"on": bool, "src": label, "gain": %}]
+    "xmics": "[]",      # JSON: the additional microphones [{"on": bool, "src": label, "gain": %, "delay": ms, "hear": bool}]
 }
 
 LAYOUTS = LAYOUT_SIDE, LAYOUT_STACK, LAYOUT_GRID, LAYOUT_PIP, LAYOUT_BG = (
@@ -1882,6 +1883,7 @@ class SoundPlayer:
         """`room`: seconds that can come at once, for a file that ffmpeg reads ahead."""
         self.device, self.volume, self.on, self.log = device, volume, True, log or (lambda text: None)
         self.delay, self.room = max(0.0, delay), room
+        self.gain = 1.0                                          # the volume of a microphone, which can be over 100%
         self.fd, self.proc, self.ended, self.dropped = fd, None, False, 0
         self.parts, self.size, self.ready = [], 0, threading.Condition()
         for work in (self._read, self._write):
@@ -1942,9 +1944,9 @@ class SoundPlayer:
                         self.ready.wait(1)
                     data = self.parts.pop(0) if self.parts else b""
                     self.size -= len(data)
-                part = 100 if not data else max(0, min(100, int(self.volume))) if self.on else 0
-                if part < 100:
-                    data = array.array("h", [x * part // 100 for x in array.array("h", data)]).tobytes()
+                part = 100 if not data else int(max(0, min(100, int(self.volume))) * self.gain) if self.on else 0
+                if part != 100:
+                    data = array.array("h", [max(-32768, min(32767, x * part // 100)) for x in array.array("h", data)]).tobytes()
                 try:
                     p.stdin.write(data)
                 except (OSError, ValueError):
@@ -2067,6 +2069,17 @@ def read_ahead(cmd):
     out = []
     for a in cmd:
         out += ["-readrate", "1", "-readrate_initial_burst", str(READ_AHEAD)] if a == "-re" else [a]
+    return out
+
+
+def even_pace(cmd):
+    """For sound that is played: a file that starts again and again comes evenly. With -re, ffmpeg reads the first half second at once.
+    ffmpeg 6.1 then stops for a moment at every new start, and ffmpeg 8 always hurries to be that much ahead, more than SoundPlayer keeps."""
+    if not can_read_ahead():
+        return cmd
+    out = []
+    for a in cmd:
+        out += ["-readrate", "1", "-readrate_initial_burst", "0.05"] if a == "-re" and out[-2:] == ["-stream_loop", "-1"] else [a]
     return out
 
 
@@ -2877,7 +2890,7 @@ class Recorder:
         """Before starting ffmpeg: one pipe for each camera that has its own window."""
         self._close_cam_taps()
         ids = self._ctl_ids()
-        if len(ids) < 2:
+        if len(ids) < 2 or self.tray_hidden:
             return
         for i in ids:
             if i in self.cam_win:
@@ -4021,7 +4034,7 @@ class Recorder:
     def grab_screen(self, done):
         """Get one picture of the whole screen (or shared window), the way a recording gets it, to select an area on.
         done(w, h, rgb) is called when it is there, or done(0, 0, message) when it failed. False: not possible now."""
-        if self.proc or self.test_proc or self._feed_job or self._whole or self.src_kind() == "camera":
+        if self.proc or self.test_proc or self._feed_job or self._hide_then or self._whole or self.src_kind() == "camera":
             return False
         self._whole, self._whole_done, was_on = True, done, bool(self.preview_proc)
         self._stop_preview()
@@ -4295,7 +4308,7 @@ class Recorder:
                          "-f", "s16le", f"pipe:{w}"]
         for k in reversed(more):
             cmd = cmd[:k] + ["-thread_type", "slice"] + cmd[k:]
-        return cmd
+        return even_pace(cmd) if self._player_pipes else cmd
 
     def _start_players(self, started=True):
         """After ffmpeg was started (or could not be): our copies of the pipes are closed, and the sound is played."""
@@ -4309,14 +4322,75 @@ class Recorder:
                 os.close(r)
         self._player_pipes = []
 
+    def mics_to_hear(self):
+        """{key: (pulse source, gain 0..2, seconds of delay)} of the microphones that "listen" plays: allowed on the Audio tab, and used."""
+        v = {k: self.v[k].get() for k in ("mic_hear", "mic_gain", "mic_delay")}
+        rows = [("mic", v["mic_hear"], self.v["asource"].get(), v["mic_gain"], v["mic_delay"])]
+        rows += [(f"x{i}", *(r[f].get() for f in ("hear", "src", "gain", "delay"))) for i, r in enumerate(self.xmic)]
+        if not any(r[1] for r in rows):
+            return {}
+        used = self.sounds_in_use()
+        return {k: (self.mic_map.get(src, src), max(0, min(200, int(gain))) / 100, max(0, min(5000, int(delay))) / 1000)
+                for k, hear, src, gain, delay in rows if hear and k in used}
+
+    def mic_rows(self):
+        """[{"on", "hear"}] of the microphones 1 to 4, as they are ticked."""
+        return [{"on": self.v["audio"].get(), "hear": self.v["mic_hear"].get()}] + [{f: r[f].get() for f in ("on", "hear")} for r in self.xmic]
+
+    def _follow_mics(self):
+        """Start and stop the players of the microphones, so that they are what the settings say now. Each has its own small program that
+        reads the microphone: the ffmpeg of the preview or recording has nothing to do with it."""
+        on = self.v["listen"].get() and (self.v["listen_rec"].get() if self.proc else self.preview_proc and not self.test_proc)
+        want = self.mics_to_hear() if on else {}
+        for key, m in list(self._mics.items()):
+            if key not in want or (m["src"], m["delay"]) != (want[key][0], want[key][2]):
+                self._end_mic(key)
+            elif m["proc"] is not None and m["proc"].poll() is not None and time.time() - m["since"] > 2:      # unplugged: until it is back
+                told = m["told"]
+                self._end_mic(key)
+                self._mics[key] = {**self._hear_mic(*want[key]), "told": True}
+                if not told:
+                    self._log(f"Listen: {self._mic_name(key)} gives no sound. Trying again.")
+        for key, (src, gain, delay) in want.items():
+            if key not in self._mics:
+                self._mics[key] = self._hear_mic(src, gain, delay)
+                self._log(f"Listen: playing {self._mic_name(key)}.")
+            p = self._mics[key]["player"]
+            p.gain, p.volume = gain, self.v["listen_vol"].get()
+            p.set_device(self.v["listen_dev"].get())
+
+    def _mic_name(self, key):
+        n = 1 if key == "mic" else int(key[1:]) + 2
+        return f"Microphone {n} ({(self.v['asource'] if n == 1 else self.xmic[n - 2]['src']).get()})"
+
+    def _hear_mic(self, src, gain, delay):
+        r, w = os.pipe()
+        p = mic_stream(src, SoundPlayer.RATE, w)
+        os.close(w)
+        player = SoundPlayer(r, self.v["listen_dev"].get(), self.v["listen_vol"].get(), delay, self.lines.put)
+        player.gain = gain
+        return {"src": src, "delay": delay, "proc": p, "player": player, "since": time.time(), "told": False}
+
+    def _end_mic(self, key):
+        m = self._mics.pop(key)
+        m["player"].ended = True
+        m["player"]._end_player()
+        if m["proc"] is not None:
+            m["proc"].kill()
+            m["proc"].wait()
+
+    def _end_mics(self):
+        for key in list(self._mics):
+            self._end_mic(key)
+
     def heard_twice(self):
         """Is the played sound also recorded as part of the system sound?"""
         dev = self.v["listen_dev"].get()
-        return "sys" in self.sounds_in_use() and any(is_own(k) or k == "bg" for k in self.sounds_in_use()) and (
+        return "sys" in self.sounds_in_use() and (any(is_own(k) or k == "bg" for k in self.sounds_in_use()) or self.mics_to_hear()) and (
             dev == "default" or dev + ".monitor" == default_monitor())
 
     def _start_preview(self):
-        if self.proc or self.test_proc or self.preview_proc or self._feed_job:
+        if self.proc or self.test_proc or self.preview_proc or self._feed_job or self._hide_then:
             return
         if not shutil.which("ffmpeg"):
             messagebox.showerror("ffmpeg not found", "Install it with: sudo apt install ffmpeg")
@@ -4377,7 +4451,7 @@ class Recorder:
 
     def test_camera(self):
         """Run the real recording pipeline for a few seconds and report what happened."""
-        if self.proc or self.test_proc or self._feed_job:
+        if self.proc or self.test_proc or self._feed_job or self._hide_then:
             return
         if not shutil.which("ffmpeg"):
             messagebox.showerror("ffmpeg not found", "Install it with: sudo apt install ffmpeg")
@@ -4711,7 +4785,7 @@ class Recorder:
             if have_muxer("whip"):
                 plan["whip"] = (url, str(v.get("whip_token", "")).strip())
             else:
-                plan["why"] = "this ffmpeg has no WHIP output (it needs ffmpeg 7.1 or newer)"
+                plan["why"] = "this ffmpeg has no WHIP output (it needs ffmpeg 8.0 or newer)"
         dev = str(v.get("vcam_dev", "")).strip()
         if v.get("vcam_on") and dev.startswith("/dev/video"):
             plan["vcam"] = dev
@@ -5461,7 +5535,7 @@ class Recorder:
 
     # ---------------------------------------------------------- recording
     def start(self):
-        if self.proc or self.test_proc or self.zcheck or self.fixing or self._feed_job:
+        if self.proc or self.test_proc or self.zcheck or self.fixing or self._feed_job or self._hide_then:
             return
         if not shutil.which("ffmpeg"):
             messagebox.showerror("ffmpeg not found", "Install it with: sudo apt install ffmpeg")
@@ -5507,11 +5581,44 @@ class Recorder:
             self.post_final = unique_path(os.path.join(folder, f"{name}.{pv['container']}"))
             self.out_path = unique_path(os.path.join(folder, f"{name}.raw.mkv"))
         self._stop_preview()  # release the camera before recording
-        self._with_feed(self._start_go)
+        self._with_feed(lambda: self._hide_first(self._start_go))
 
-    # ---- system tray while recording the desktop
+    # ---- system tray while recording
+    HIDE_TIME = 400                              # ms: the desktop takes a moment to make a window disappear
+
+    def _hide_first(self, go):
+        """go() after all windows are hidden, when that is chosen: so they are not in the first pictures of a screen. They are only
+        minimized when there is no tray icon to stop the recording with."""
+        if not self.v["tray_hide"].get():
+            go()
+            return
+        self._hide_then = go
+        self.lbl_status.config(text="Hiding the windows…")
+        for b in (self.btn_start, self.btn_preview, self.btn_test):
+            b.config(state="disabled")
+        self._tray_start()
+
+    def _no_tray(self, why):
+        """There is no tray icon. Before a recording, the windows go to the taskbar or the dock; `why` is written in its log, which starts empty."""
+        self._tray_stop()
+        if not self._hide_then:
+            self._log(f"{why} The windows are open again.")
+        else:
+            self._tray_why = f"{why} The windows are minimized."
+            self.minimize()
+            self.tray_hidden = True
+            self.after(self.HIDE_TIME, self._hidden_go)
+
+    def _hidden_go(self):
+        go, self._hide_then = self._hide_then, None
+        if go:
+            for b in (self.btn_start, self.btn_preview, self.btn_test):
+                b.config(state="normal")
+            self.lbl_status.config(text="Idle")
+            go()
+
     def _tray_start(self):
-        """Start the tray icon; the window is hidden as soon as the icon is confirmed to be there."""
+        """Start the tray icon; the windows are hidden as soon as the icon is confirmed to be there."""
         self._tray_stop()
         icon_dir = user_temp_dir("tray")
         try:
@@ -5520,7 +5627,7 @@ class Recorder:
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                  stderr=subprocess.PIPE)
         except OSError as e:
-            self._log(f"System tray: could not start ({e}). The window stays open.")
+            self._no_tray(f"System tray: could not start ({e}).")
             return
         self.tray, self.tray_ready, self._tray_t0 = p, False, time.time()
         threading.Thread(target=self._tray_reader, args=(p,), daemon=True).start()
@@ -5539,14 +5646,13 @@ class Recorder:
                     continue
                 if ev == "READY":
                     self.tray_ready = True
-                    if self.proc and not self.tray_hidden:
+                    if self._hide_then and not self.tray_hidden:
                         self.withdraw()
                         self.tray_hidden = True
-                        self._log("Recording in the background: use the tray icon to stop.")
+                        self.after(self.HIDE_TIME, self._hidden_go)
                 elif ev.startswith("FAIL"):
-                    self._log("System tray: " + ev[5:] + " The window stays open.")
-                    self._tray_stop()
                     p = None
+                    self._no_tray("System tray: " + ev[5:])
                 elif ev == "stop":
                     self.stop()
                 elif ev == "show":
@@ -5559,11 +5665,9 @@ class Recorder:
         if p.poll() is not None:  # the helper died: never leave the user without a Stop button
             err = [l for l in (p.stderr.read() or b"").decode("utf-8", "replace").strip().splitlines()
                    if l.strip() and "WARNING" not in l]
-            self._log("System tray stopped" + (": " + err[-1] if err else "") + ". Window restored.")
-            self._tray_stop()
-        elif not self.tray_ready and time.time() - self._tray_t0 > 8:
-            self._log("System tray did not start in time. The window stays open.")
-            self._tray_stop()
+            self._no_tray("System tray stopped" + (": " + err[-1] if err else "") + ".")
+        elif not self.tray_ready and time.time() - self._tray_t0 > 5:
+            self._no_tray("System tray did not start in time.")
         elif self.tray_ready and time.time() - self._tray_label_t >= 1.0:
             self._tray_label_t = time.time()
             try:
@@ -5581,7 +5685,7 @@ class Recorder:
             pass
 
     def _tray_stop(self):
-        """Remove the tray icon and bring the window back."""
+        """Remove the tray icon and bring the windows back."""
         p, self.tray = self.tray, None
         self.tray_ready = False
         if p is not None:
@@ -5601,7 +5705,7 @@ class Recorder:
     def _start_go(self):
         if self.proc or self.test_proc:
             return
-        want_preview = bool(self.v["rec_preview"].get()) and not self.rec_sound_only
+        want_preview = bool(self.v["rec_preview"].get()) and not self.rec_sound_only and not self.tray_hidden
         self._prepare_cam_taps()
         cmd = self.build_command(self.out_path, preview=want_preview)
         if self.v["listen"].get() and self.v["listen_rec"].get():
@@ -5616,8 +5720,13 @@ class Recorder:
         self._enc_hist, self._rec_t0, self._lag_min, self._stop_target = [], time.time(), None, None
         self._noise_seen = self._noise_noted = False
         self._log("$ " + " ".join(shlex.quote(c) for c in cmd))
+        if self.tray_hidden:
+            if self.tray is None:
+                self._log(self._tray_why)
+            self._log("Recording in the background: " + ("use the tray icon" if self.tray else "open the minimized window") + " to stop. There is no preview.")
+            self._show_placeholder("No preview: ffrec was hidden when the recording started")
         self._log_audio_sources()
-        if self._player_pipes and self.heard_twice():
+        if self.v["listen"].get() and self.v["listen_rec"].get() and self.heard_twice():
             self._log("Note: what you listen to is also part of the system sound, so the recording has it twice.")
         if self.rec_sound_only:
             self._log("No camera or screen is in use: only the sound is recorded.")
@@ -5644,6 +5753,7 @@ class Recorder:
             self._start_players(False)
             self._close_cam_taps()
             self._drop_empty_folder()
+            self._tray_stop()
             messagebox.showerror("Failed to start ffmpeg", str(e))
             return
         self._start_players()
@@ -5657,8 +5767,6 @@ class Recorder:
         self.rec_screen = self.src_kind() != "camera"
         self.share_lost = None
         self._prog = (None, time.time())
-        if self.v["tray_hide"].get() and self.rec_screen:
-            self._tray_start()
         self.stopping = False
         self.lbl_saved.config(text="")
         self.start_time = time.time()

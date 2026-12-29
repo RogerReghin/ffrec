@@ -24,7 +24,7 @@ made on Zorin OS 18 (Ubuntu 24.04, GNOME on Wayland) with a USB webcam, and keep
   optional two-pass. Three capture modes: encode while recording, raw to disk with no encoding, or
   record raw and encode afterwards.
 - **Outputs:** record and stream with one encode (tee muxer), RTMP/SRT/RTSP, HLS and DASH (with an
-  optional local web server), a virtual webcam (v4l2loopback) and WHIP (needs ffmpeg 7.1 or newer).
+  optional local web server), a virtual webcam (v4l2loopback) and WHIP (needs ffmpeg 8.0 or newer).
 - **Presets** that save every setting, and file names built from tokens: `{res} {fps} {timestamp}
   {date} {time} {preset} {cam1}..{cam4} {mic1}..{mic4}` and strftime codes.
 
@@ -73,6 +73,9 @@ GitHub builds it too (`.github/workflows/appimage.yml`), on Ubuntu 24.04 and aft
 - A tag with the version, such as `v1.66.0`, makes a draft release with the AppImage and the notes of `CHANGELOG.md`.
 - "Run workflow" on the Actions page only builds it, to try it: it is under "Artifacts" of that run.
 
+Both are tested and built a second time with ffmpeg 8, which Ubuntu 24.04 does not have (`packaging/build_ffmpeg.sh` compiles
+it). That AppImage, `ffrec.vX.Y.Z-ffmpeg8.appimage`, is an experiment: it is under "Artifacts" of the run, not in the release.
+
 The same steps on an own Ubuntu 24.04 or Zorin OS 18:
 
 ```
@@ -80,6 +83,14 @@ sudo apt install $(grep -v '^#' packaging/ubuntu-packages.txt)
 packaging/get_tools.sh
 packaging/build_appimage.sh
 packaging/check_appimage.sh ffrec.vX.Y.Z.appimage --tests
+```
+
+With ffmpeg 8:
+
+```
+sudo apt install $(grep -v '^#' packaging/ffmpeg8-packages.txt)
+packaging/build_ffmpeg.sh
+FFMPEG=packaging/tools/ffmpeg8 packaging/build_appimage.sh
 ```
 
 ## Versions

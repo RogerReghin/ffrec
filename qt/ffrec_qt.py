@@ -14,7 +14,7 @@ Designer without touching this code. A few naming rules connect the file to ffre
   lst_presets     the list of presets (Presets tab; a QListWidget the code cannot work without).
   lst_sources     the network cameras and video files (Video tab, Other Sources; a QTreeWidget, see sources.py).
 
-  cfg_mic<N>_on|src|gain|delay   (N = 2..4) fields of the extra microphones (kept by ffrec in "xmics").
+  cfg_mic<N>_on|src|gain|delay|hear   (N = 2..4) fields of the extra microphones (kept by ffrec in "xmics").
   val_<setting>   label that shows a slider's value (as a percentage).
   txt_log         the log (a QPlainTextEdit; Log tab, required).
 
@@ -111,7 +111,7 @@ class OutputPage(SettingsPage):
                  if (want_one and op["why"] and not op["share"]) else "")
         has_whip, has_dash, has_vcam = (core.have_muxer(m) for m in ("whip", "dash", "v4l2"))
         self.say("lbl_whip", "" if has_whip else
-                 "This ffmpeg has no WHIP output (needs ffmpeg 7.1 or newer), so WebRTC is not "
+                 "This ffmpeg has no WHIP output (needs ffmpeg 8.0 or newer), so WebRTC is not "
                  "available here.")
         for name, ok in (("cfg_whip_url", has_whip), ("cfg_whip_token", has_whip),
                          ("cfg_dash_dir", has_dash), ("cfg_vcam_on", has_vcam)):
@@ -249,11 +249,11 @@ class AudioPage(SettingsPage):
         super().refresh()
         mic, sound, picture = bool(self.cfg.get("audio")), self.any_sound(), bool(self.camera_ids())
         for name, on in (("cfg_asource", mic), ("cfg_abitrate", sound), ("cfg_sound_tracks", sound), ("cfg_audio_sys", not picture),
-                         ("cfg_mic_gain", mic), ("val_mic_gain", mic), ("cfg_mic_delay", mic),
+                         ("cfg_mic_gain", mic), ("val_mic_gain", mic), ("cfg_mic_delay", mic), ("cfg_mic_hear", mic),
                          ("cfg_audio_delay", sound and picture), ("cfg_auto_sync", picture and (sound or len(self.camera_ids()) > 1))):
             self.enable(name, on)
         for n, row in zip((2, 3, 4), self._xmics()):
-            for f in ("src", "gain", "delay"):
+            for f in ("src", "gain", "delay", "hear"):
                 self.enable(f"cfg_mic{n}_{f}", row["on"])
             self.enable(f"val_mic{n}_gain", row["on"])
 
@@ -725,7 +725,7 @@ class Window(QMainWindow):
         """Something the recording code changed: every tab shows it, and what cannot be used while
         something runs is switched off."""
         e = self.engine
-        busy = bool(e.proc or e.test_proc)
+        busy = bool(e.proc or e.test_proc or e._hide_then)
         if busy != self.busy:
             self.set_busy(busy)
         for pg in self.settings_pages():
@@ -757,7 +757,7 @@ class Window(QMainWindow):
             if pg is None:
                 continue
             for name, wd in pg.bound.items():
-                if prefixes is None or name.startswith(prefixes):
+                if (prefixes is None or name.startswith(prefixes)) and not name.endswith("_hear"):      # (what is heard is not recorded)
                     wd.setEnabled(False)
 
     def closeEvent(self, ev):
@@ -789,7 +789,7 @@ class Window(QMainWindow):
 
     def load_preset(self, name):
         e = self.engine
-        if (e.proc and e.proc.poll() is None) or (e.test_proc and e.test_proc.poll() is None):
+        if e._hide_then or (e.proc and e.proc.poll() is None) or (e.test_proc and e.test_proc.poll() is None):
             e.messagebox.showinfo("Load preset", "Stop the recording or test first, then load the preset.")
             return
         previewing = bool(e.preview_proc)

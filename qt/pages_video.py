@@ -848,7 +848,7 @@ class PreviewPage(EnginePage):
             if str(self.cfg.get("preview_fps")) not in [str(r) for r in rates]:
                 self.cfg["preview_fps"] = self.core.AUTO
             self.fill_preview_fps(rates)
-            if eng.recorded_fps() and self.cfg.get("rec_preview"):       # the choice is back in the list after the recording
+            if eng.recorded_fps() and self.cfg.get("rec_preview") and not eng.tray_hidden:       # the choice is back in the list after the recording
                 fill_combo(cb, [eng.recorded_fps()], [self.cfg.get("preview_fps")])
         for name in ("cfg_preview_fps", "label_preview_fps"):
             self.enable(name, used and not (eng.proc or eng.test_proc))
@@ -909,13 +909,25 @@ class PreviewPage(EnginePage):
         for name in ("cfg_listen_vol", "val_listen_vol", "label_listen_vol", "cfg_listen_dev", "label_listen_dev"):
             self.enable(name, on)
         self.enable("cfg_listen_rec", on and not rec)
-        self.enable("cfg_listen", not rec or bool(eng._players))
+        ready = eng is not None and eng.page("video") is not None and eng.page("audio") is not None
+        mics = ready and bool(eng.mics_to_hear())
+        self.enable("cfg_listen", not rec or bool(eng._players) or (mics and self.cfg.get("listen_rec")))
         twice = on and self.cfg.get("listen_rec") and eng is not None and eng.page("video") is not None and eng.heard_twice()
-        self.say("lbl_listen_note", "The system sound is recorded too, so the recording will have this sound twice. "
-                                    "Play it on another device, or record it only once." if twice else "")
+        notes = []
+        if on and mics:
+            notes.append("A microphone is played too. Use headphones: near speakers it hears itself, and it echoes or howls. "
+                         "If it does, untick its \"Allow preview\" on the Audio tab.")
+        elif on and ready and not any(self.core.is_own(k) or k == "bg" for k in eng.sounds_in_use()):
+            allowed = any(r["on"] and r["hear"] for r in eng.mic_rows())
+            notes.append("There is nothing to play: no camera has this microphone in its Sound box (Video tab, Sources)." if allowed else
+                         "There is nothing to play. For a microphone or a capture card, tick \"Allow preview\" on the Audio tab.")
+        if twice:
+            notes.append("The system sound is recorded too, so the recording will have this sound twice. "
+                         "Play it on another device, or record it only once.")
+        self.say("lbl_listen_note", " ".join(notes))
         note = self.get("lbl_listen_note")
         if note is not None:
-            note.setVisible(bool(twice))
+            note.setVisible(bool(notes))
 
     # ---- the list "Controls for"
     def after_fill(self):
@@ -1220,6 +1232,7 @@ class PreviewPage(EnginePage):
         self.refresh_preview_fps()
         eng = self.engine()
         self.refresh_listen(eng)
+        self.enable("cfg_rec_preview", not self.cfg.get("tray_hide"))      # hidden windows show nothing
         self.refresh_pause(eng)
         hw = bool(eng._hw_mode()) if eng is not None else False
         for name in ("cfg_zoom_digital", "val_zoom_digital", "cfg_pan_x", "val_pan_x", "cfg_pan_y", "val_pan_y"):
