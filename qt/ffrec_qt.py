@@ -177,7 +177,7 @@ class OutputPage(SettingsPage):
 
 # ---------------------------------------------------------------- the Audio tab
 class AudioPage(SettingsPage):
-    """The Audio tab: system sound volume, sound codec, delay, sync, and the microphones 1 to 4."""
+    """The Audio tab: sound codec, delay and sync, then a group for the system sound and one for each of the microphones 1 to 4."""
     MIC_COMBOS = ("asource", "mic2_src", "mic3_src", "mic4_src")
 
     def __init__(self, core, cfg, preset, ui_path=AUDIO_UI, host=None, parent=None):
@@ -201,6 +201,17 @@ class AudioPage(SettingsPage):
                 f = OpenFilter(self.refresh_mics, cb)
                 cb.installEventFilter(f)
                 self._filters.append(f)
+        self.line_up()
+
+    def line_up(self):
+        """The sliders of all groups begin and end at the same place, whatever their volume is."""
+        first = [self.get(n) for n in ("label_mon_gain", "cfg_audio", "cfg_mic2_on", "cfg_mic3_on", "cfg_mic4_on", *(f"label_vol_{n}" for n in range(1, 5)))]
+        shown = [self.get(f"val_{n}_gain") for n in ("mon", "mic", "mic2", "mic3", "mic4")]
+        for group, width in ((first, max((w.sizeHint().width() for w in first if w), default=0)),
+                             (shown, max((w.fontMetrics().horizontalAdvance("200%") for w in shown if w), default=0) + 2)):
+            for w in group:
+                if w:
+                    w.setMinimumWidth(width)
 
     # ---- microphones
     def load_mics(self):

@@ -16,6 +16,8 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
   - Without a system tray all windows are minimized. (They stayed open before.)
 - "Listen" on the Preview tab: the background audio no longer skips or crackles. Another audio file is now played by itself, so it goes on evenly
   when the computer is busy and the pictures are late. The sound of the background video no longer loses short pieces.
+- Audio tab: each microphone has its own group, like the cameras, and so has the system sound, above them. "Audio delay (ms)" is now
+  "Overall audio delay (ms)".
 - "Extra recording after Stop (s)" moved from the Output tab to the bar with "Start recording" and "Stop", at its right end. "Open folder" has an icon.
 - WHIP needs ffmpeg 8.0 or newer. ffrec and `README.md` said 7.1.
 - GitHub also tests and builds ffrec with ffmpeg 8, to try it. The AppImage of the release has ffmpeg 6.1, as before.

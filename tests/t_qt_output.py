@@ -529,6 +529,21 @@ check("11q an extra microphone that is ticked is usable, the others are not",
       ap.get("cfg_mic2_src").isEnabled() and ap.get("cfg_mic2_gain").isEnabled()
       and not ap.get("cfg_mic3_src").isEnabled() and not ap.get("cfg_mic4_delay").isEnabled())
 ap.get("cfg_mic3_on").setChecked(True)
+groups = [ap.get(n) for n in ("grp_audio", "grp_sys", "grp_mic1", "grp_mic2", "grp_mic3", "grp_mic4")]
+check("11q2 a group for the system sound, above one for each microphone", [g.title() for g in groups] ==
+      ["Audio", "System sound", "Microphone 1", "Microphone 2", "Microphone 3", "Microphone 4"])
+ap.widget.resize(1000, 900)
+ap.widget.show()
+for key, vol in (("mon", 200), ("mic", 5), ("mic2", 100)):
+    ap.get(f"cfg_{key}_gain").setValue(vol)
+app.processEvents()
+check("11q3 in this order", [g.y() for g in groups] == sorted({g.y() for g in groups}))
+check("11q4 each holds its own controls", all(ap.get(w).parentWidget() is g for g, names in zip(groups[1:], (
+      ("cfg_mon_gain", "cfg_mon_delay"), ("cfg_audio", "cfg_asource", "cfg_mic_hear", "cfg_mic_gain", "cfg_mic_delay"),
+      *([f"cfg_mic{n}_{f}" for f in ("on", "src", "hear", "gain", "delay")] for n in (2, 3, 4)))) for w in names))
+sliders = [ap.get(f"cfg_{k}_gain").geometry() for k in ("mon", "mic", "mic2", "mic3", "mic4")]
+check("11q5 the sliders line up with any volume", max(r.x() for r in sliders) - min(r.x() for r in sliders) <= 1
+      and max(r.right() for r in sliders) - min(r.right() for r in sliders) <= 1, str([(r.x(), r.right()) for r in sliders]))
 check("11r ticking Microphone 3 switches its controls on", ap.get("cfg_mic3_src").isEnabled()
       and ap.get("cfg_mic3_delay").isEnabled() and json.loads(ap.cfg["xmics"])[1]["on"] is True)
 
