@@ -15,6 +15,7 @@ Last updated 2026-12-29. Update this file when something here changes.
   The bar at the bottom (`ControlsPage`) is a `SettingsPage` too, for `cfg_stop_delay`; it is not rebuilt when a preset is loaded, only filled.
   `FFREC_USE_SYSTEM_TOOLS=1` (`AppRun`, in `packaging/build_appdir.py`) puts links to the ffmpeg and ffprobe of the computer in `~/.cache/ffrec/system-ffmpeg`,
   the first folder of `PATH`; `ffmpeg_in_use` writes the version in the log. To check with a real AppImage on the real machine.
+  Messages of the log are `LogLine` (text with a `kind`); `ffmpeg_line` reads the kind from the colors that ffmpeg writes (`FFMPEG_COLORS`) and removes them.
   To check on the real machine: that no window is in the first pictures of a desktop recording, and where the detached windows come back.
   To check on the real machine: a microphone with headphones and with speakers.
 - v1.65.12, on `main`: "Also save each source" (`save_sources`, `save_bg`). `_saving` tells whether and how; in `_build_multi`

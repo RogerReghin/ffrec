@@ -563,7 +563,7 @@ class Host(QObject):
             try:
                 fn(*args)
             except Exception as e:                          # a failing timer must not stop the others
-                self._log(f"Internal error in {getattr(fn, '__name__', fn)}: {e!r}")
+                self._log(self.core.LogLine(f"Internal error in {getattr(fn, '__name__', fn)}: {e!r}", "error"))
                 import traceback
                 traceback.print_exc()
         t.timeout.connect(fire)
@@ -680,7 +680,7 @@ class Host(QObject):
 
     # ------------------------------------------------------------------ what the tabs do for the recording code
     def _log(self, text):
-        self.window.log(str(text))
+        self.window.log(text)
 
     def clear_log(self):
         lg = self.window.pages.get("log")

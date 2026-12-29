@@ -15,13 +15,15 @@ LIGHT = {"bg": "#f4f5f7", "field": "#ffffff", "border": "#d5d9e0", "text": "#1f2
          "accent": "#2563eb", "accent_hover": "#1d4ed8", "accent_pressed": "#1e40af", "accent_off": "#a9c1f5",
          "danger": "#dc2626", "danger_hover": "#b91c1c", "danger_pressed": "#991b1b", "danger_off": "#f2aaaa",
          "off": "#eceef1", "off_text": "#9aa1ab", "thumb": "#c4c9d1", "thumb_hover": "#a9afb9", "link": "#2563eb",
-         "on_off": "#ffffff"}
+         "on_off": "#ffffff",
+         "log_error": "#c81e1e", "log_warning": "#b85c00", "log_command": "#15803d", "log_tool": "#2b5fa8"}
 DARK = {"bg": "#1e2126", "field": "#282c33", "border": "#3d434d", "text": "#e6e8eb", "muted": "#9aa3af",
         "bar": "#16181c", "btn": "#343a43", "hover": "#404752", "pressed": "#4b5360",
         "accent": "#2563eb", "accent_hover": "#3b76f0", "accent_pressed": "#1e40af", "accent_off": "#28406f",
         "danger": "#dc2626", "danger_hover": "#e54848", "danger_pressed": "#991b1b", "danger_off": "#5c2b2d",
         "off": "#24282e", "off_text": "#6d7580", "thumb": "#4b5360", "thumb_hover": "#5f6876", "link": "#7aa7ff",
-        "on_off": "#8f98a5"}
+        "on_off": "#8f98a5",
+        "log_error": "#ff7b72", "log_warning": "#f0a54a", "log_command": "#6fcf8a", "log_tool": "#86b5f5"}
 
 SHEET = """
 QMainWindow, QDialog { background: @bg@; }

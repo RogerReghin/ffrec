@@ -650,6 +650,31 @@ for i in range(300):
     win.log(f"filler {i}")
 app.processEvents()
 check("12d the log scrolls to the newest line", bar.value() == bar.maximum())
+
+
+def colour_of(line):
+    """(kind, colour) of the last line with this text, as the Log tab shows it"""
+    b = lp.txt.document().lastBlock()
+    while b.isValid() and line not in b.text():
+        b = b.previous()
+    return b.begin().fragment().charFormat().foreground().color().name()
+
+
+LINES = {"plain text": "", "$ ffmpeg -i x": "command", core.LogLine("it failed", "error"): "error", "⚠ careful": "warning",
+         core.ffmpeg_line(b"\x1b[0mStream mapping:"): "tool", core.ffmpeg_line(b"\x1b[1;31m[x @ 0x1] \x1b[0m\x1b[0;33mtoo many threads"): "warning",
+         core.ffmpeg_line(b"\x1b[0;33m[x @ 0x2] \x1b[0m\x1b[1;31mno such file"): "error", core.ffmpeg_line(b"\x1b[4;31mfatal thing\x1b[0m"): "error"}
+for x in LINES:
+    win.log(x)
+want = {x: q.style.colours()["log_" + k] if k else "#000000" for x, k in LINES.items()}
+got = {x: colour_of(x) for x in LINES}
+check("12d2 each kind of message has its color", got == want, str(got))
+check("12d3 the colors of ffmpeg's text are not in it", "\x1b" not in lp.txt.toPlainText() and "[x @ 0x2] no such file" in lp.txt.toPlainText())
+check("12d4 nothing but colors: no line", core.ffmpeg_line(b"\x1b[0m") is None and core.ffmpeg_line(b"  ") is None)
+app.setProperty("ffrec_dark", not app.property("ffrec_dark"))
+lp.fill()
+check("12d5 other colors in the other look", colour_of("it failed") == q.style.colours()["log_error"] != got["it failed"])
+app.setProperty("ffrec_dark", not app.property("ffrec_dark"))
+lp.fill()
 win.cfg["stream_key"] = "SECRETKEY"
 win.cfg["whip_token"] = "tok-123456"
 win.log("rtmp://a.example/live/SECRETKEY and Bearer tok-123456 end")

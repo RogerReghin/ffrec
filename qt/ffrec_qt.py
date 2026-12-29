@@ -38,6 +38,7 @@ from pages_fx import EffectsPage, EffectStackWidget
 from host import Host, normalise
 from navbar import MARGIN, MenuButton, NavBar
 from PySide6.QtCore import Signal
+from PySide6.QtGui import QTextCharFormat, QTextCursor
 import desktop
 import style
 
@@ -281,8 +282,27 @@ class LogPage(UiPage):
         self.bind_actions()
         if self.txt is not None:
             self.txt.setReadOnly(True)
-            self.txt.setPlainText("\n".join(host.log_lines))
-            self.scroll_to_end()
+            self.fill()
+            QApplication.styleHints().colorSchemeChanged.connect(self.fill)      # (after style.apply)
+
+    def fill(self, *_a):
+        """All the lines again, in the colors of the light or dark look."""
+        self.txt.clear()
+        cur = QTextCursor(self.txt.document())
+        cur.beginEditBlock()
+        for line in self.host.log_lines:
+            self._write(cur, line)
+        cur.endEditBlock()
+        self.scroll_to_end()
+
+    def _write(self, cur, line):
+        kind, look = getattr(line, "kind", ""), QTextCharFormat()
+        if kind:
+            look.setForeground(QColor(style.colours()["log_" + kind]))
+        cur.movePosition(QTextCursor.End)
+        if not self.txt.document().isEmpty():
+            cur.insertBlock()
+        cur.insertText(line, look)
 
     def scroll_to_end(self):
         if self.txt is not None:
@@ -291,7 +311,7 @@ class LogPage(UiPage):
 
     def append(self, line):
         if self.txt is not None:
-            self.txt.appendPlainText(line)
+            self._write(QTextCursor(self.txt.document()), line)
             self.scroll_to_end()
 
     def clear(self):
@@ -671,7 +691,7 @@ class Window(QMainWindow):
         try:
             self.core.open_path(self.REPOSITORY)
         except OSError as e:
-            self.log(f"Could not open {self.REPOSITORY}: {e}")
+            self.log(self.core.LogLine(f"Could not open {self.REPOSITORY}: {e}", "error"))
 
     def _look_file(self):
         """The look of the window is kept next to the presets (presets.window.json), not in them: it is not a
@@ -696,7 +716,7 @@ class Window(QMainWindow):
             self._look_file().parent.mkdir(parents=True, exist_ok=True)
             self._look_file().write_text(json.dumps({**self._look(), **new}), encoding="utf-8")
         except OSError as e:
-            self.log(f"Could not save the look of the window: {e}")
+            self.log(self.core.LogLine(f"Could not save the look of the window: {e}", "error"))
 
     # ---- the log
     def secrets(self):
@@ -708,9 +728,10 @@ class Window(QMainWindow):
         return out
 
     def log(self, text):
+        kind = self.core.log_line(text).kind
         for key in self.secrets():
             text = text.replace(key, "****")       # never write a stream key or token in the log
-        line = text.rstrip()
+        line = self.core.LogLine(text.rstrip(), kind)
         self.log_lines.append(line)
         del self.log_lines[:-5000]
         if self.pages.get("log"):
@@ -721,7 +742,7 @@ class Window(QMainWindow):
         text = "".join(traceback.format_exception(kind, value, trace))
         sys.stderr.write(text)
         if not issubclass(kind, KeyboardInterrupt):
-            self.log("Internal error (please report):\n" + text)
+            self.log(self.core.LogLine("Internal error (please report):\n" + text, "error"))
 
     def clear_log(self):
         self.log_lines.clear()
@@ -939,7 +960,7 @@ class Window(QMainWindow):
         self.status.setStyleSheet("color: #b45309;" if error else "color: gray;")
         self.status.setText(text)
         if error and self.dev_bar.isHidden():
-            self.log(text)                       # the line is not on screen: say it in the log
+            self.log(self.core.LogLine(text, "error"))      # the line is not on screen: say it in the log
 
 
 def main(argv=None):

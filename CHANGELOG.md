@@ -21,6 +21,8 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 - "Extra recording after Stop (s)" moved from the Output tab to the bar with "Start recording" and "Stop", at its right end. "Open folder" has an icon.
 - `FFREC_USE_SYSTEM_TOOLS=1` before the name of the AppImage: ffrec uses the ffmpeg and ffprobe of your computer, when it has both. It was there before,
   but not described, and replaced all the other tools too.
+- The log has colors: errors in red, warnings in orange, the ffmpeg command in green, what ffmpeg says in blue. Errors and warnings are what ffmpeg
+  itself calls so.
 - The log says which ffmpeg is used, at the start of ffrec and of each recording.
 - WHIP needs ffmpeg 8.0 or newer. ffrec and `README.md` said 7.1.
 - GitHub also tests and builds ffrec with ffmpeg 8, to try it. The AppImage of the release has ffmpeg 6.1, as before.

@@ -149,6 +149,8 @@ check("1a the bar starts idle", c.get("btn_start").isEnabled() and not c.get("bt
 check("1b Start launches ffmpeg", record(w), str(w.log_lines[-5:]))
 check("1c the buttons follow", not c.get("btn_start").isEnabled() and c.get("btn_stop").isEnabled())
 check("1d the command is in the log", any(l.startswith("$ ffmpeg") for l in w.log_lines))
+kinds = {getattr(l, "kind", "?") for l in w.log_lines if l.startswith("$ ffmpeg")}, {getattr(l, "kind", "?") for l in w.log_lines if "Stream #" in l}
+check("1d2 it is known what the command is, and what ffmpeg says", kinds == ({"command"}, {"tool"}), str(kinds))
 check("1e the status shows REC", "REC" in c.get("lbl_state").text(), c.get("lbl_state").text())
 check("1f the video tab is locked while recording", not w.video.get("cfg_res").isEnabled())
 check("1g Start cannot be pressed twice", (c.get("btn_start").click(), True)[1] and e.proc is not None)

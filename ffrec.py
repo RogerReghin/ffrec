@@ -1997,8 +1997,8 @@ class SoundPlayer:
                     pass
             if not self.ended and device == self.device:
                 if not told:
-                    self.log("The sound cannot be played on the chosen device. Trying again" + (
-                        "." if device == "default" else " on the default one."))
+                    self.log(LogLine("The sound cannot be played on the chosen device. Trying again" + (
+                        "." if device == "default" else " on the default one."), "warning"))
                     told = True
                 if time.time() - began < 1:
                     time.sleep(1)
@@ -2113,6 +2113,45 @@ def one_clock(cmd, delays=()):
 
 HEAD_START = 0.5  # seconds that ffmpeg is ahead when it reads a file with -re
 READ_AHEAD = 6    # seconds. (With more, all that a live camera has is read, and at the end ffmpeg waits for its next part.)
+
+
+class LogLine(str):
+    """A message for the log that knows what it is: "error", "warning", "command", "tool" (what ffmpeg or GStreamer says) or ""."""
+
+    def __new__(cls, text, kind=""):
+        self = super().__new__(cls, text)
+        self.kind = kind
+        return self
+
+
+def log_line(text):
+    """The message as a LogLine. One that does not say what it is, is known by its sign."""
+    if isinstance(text, LogLine):
+        return text
+    text = str(text)
+    first = text.lstrip()[:2]
+    return LogLine(text, "command" if first == "$ " else "warning" if "⚠" in text else "error" if "✖" in text else "")
+
+
+# With this, ffmpeg colors its messages as in a terminal of 16 colors: warnings yellow (33), errors red (31).
+FFMPEG_COLORS = {"AV_LOG_FORCE_COLOR": "1", "TERM": "xterm"}
+COLOR_CODE = re.compile(r"\x1b\[[\d;]*m")
+FFMPEG_NAME = re.compile(r"\x1b\[[\d;]*m(\[[^\]]*\] )\x1b\[0m")      # [the part of ffmpeg that speaks], in a color of its own
+
+
+def ffmpeg_env():
+    env = dict(os.environ, **FFMPEG_COLORS)
+    env.pop("NO_COLOR", None)
+    env.pop("AV_LOG_FORCE_NOCOLOR", None)
+    return env
+
+
+def ffmpeg_line(raw):
+    """What ffmpeg wrote (bytes) as a LogLine without the colors, or None for nothing."""
+    text = FFMPEG_NAME.sub(r"\1", raw.decode("utf-8", "replace"))
+    colors = re.findall(r"\x1b\[\d;(\d+)m", text)
+    text = COLOR_CODE.sub("", text)
+    return LogLine(text, "error" if "31" in colors else "warning" if "33" in colors else "tool") if text.strip() else None
 
 
 @functools.lru_cache(None)
@@ -3929,14 +3968,14 @@ class Recorder:
                     r = set_camera_control(dev, name, val)
                     err = (r.stderr or "").strip()
                     if r.returncode != 0 or err:
-                        self.lines.put(f"Camera {name} on {dev}: v4l2-ctl said: {err or 'exit code %s' % r.returncode}")
+                        self.lines.put(LogLine(f"Camera {name} on {dev}: v4l2-ctl said: {err or 'exit code %s' % r.returncode}", "warning"))
                     else:  # read it back: some cameras accept the command and ignore it
                         now = read_camera_control(dev, name)
                         if now is not None and now != int(val):
-                            self.lines.put(f"Camera {name} on {dev}: sent {val} but the camera reports "
-                                           f"{now} (it did not accept the value).")
+                            self.lines.put(LogLine(f"Camera {name} on {dev}: sent {val} but the camera reports "
+                                                   f"{now} (it did not accept the value).", "warning"))
                 except Exception as e:
-                    self.lines.put(f"Camera {name}: could not run v4l2-ctl ({e})")
+                    self.lines.put(LogLine(f"Camera {name}: could not run v4l2-ctl ({e})", "error"))
         threading.Thread(target=run, daemon=True).start()
 
     def _prepare_camera(self):
@@ -4053,11 +4092,13 @@ class Recorder:
                 parts = re.split(rb"[\r\n]", buf)
                 buf = parts.pop()
                 for part in parts:
-                    if part.strip():
-                        sink.append(part.decode("utf-8", "replace"))
+                    line = ffmpeg_line(part)
+                    if line:
+                        sink.append(line)
                 del sink[:-400]
-            if buf.strip():
-                sink.append(buf.decode("utf-8", "replace"))
+            line = ffmpeg_line(buf)
+            if line:
+                sink.append(line)
         t = threading.Thread(target=run, daemon=True)
         t.start()
         return t
@@ -4154,7 +4195,7 @@ class Recorder:
                 if len(rgb) == pw * ph * 3:
                     done(pw, ph, rgb)
                 else:
-                    done(0, 0, "No picture of the screen arrived. " + err.decode("utf-8", "replace").strip()[-200:])
+                    done(0, 0, "No picture of the screen arrived. " + COLOR_CODE.sub("", err.decode("utf-8", "replace")).strip()[-200:])
             wait()
         self._with_feed(go)
         return True
@@ -4200,7 +4241,7 @@ class Recorder:
             self._whole, done, self._whole_done = False, self._whole_done, None
             if done:                             # the picture to select an area on
                 done(0, 0, job["error"])
-            self._log("Screen capture: " + job["error"])
+            self._log(LogLine("Screen capture: " + job["error"], "error"))
             self._set_result("error", "✖ " + job["error"])
             self.lbl_status.config(text="Idle")
             self._show_placeholder("Preview off")
@@ -4273,7 +4314,7 @@ class Recorder:
             if clocked:
                 self._clock_t0 = time.time()
                 cmd = set_clock(cmd, self._clock_t0)
-            return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, **kw)
+            return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, env=ffmpeg_env(), **kw)
         self._screen_t0 = None
         if self._feed_size:  # the size the command was built for (see _video_input)
             feed["w"], feed["h"] = self._feed_size
@@ -4297,7 +4338,7 @@ class Recorder:
                 self._clock_t0 = self._screen_t0 or time.time()
             cmd = set_clock(cmd, self._clock_t0)
         try:
-            p = subprocess.Popen(cmd, stdin=frames, **kw)
+            p = subprocess.Popen(cmd, stdin=frames, env=ffmpeg_env(), **kw)
         except OSError:
             g.kill()
             feed["portal"].close()
@@ -4323,7 +4364,7 @@ class Recorder:
         for raw in g.stderr:
             line = raw.decode("utf-8", "replace").strip()
             if line:
-                self.lines.put("gst: " + line)
+                self.lines.put(LogLine("gst: " + line, "error" if "ERROR" in line else "warning" if "WARN" in line else "tool"))
 
     def _release(self, p):
         """After ffmpeg has ended: stop the GStreamer feeder and close the sharing session."""
@@ -4431,7 +4472,7 @@ class Recorder:
                 self._end_mic(key)
                 self._mics[key] = {**self._hear_mic(*want[key]), "told": True}
                 if not told:
-                    self._log(f"Listen: {self._mic_name(key)} gives no sound. Trying again.")
+                    self._log(LogLine(f"Listen: {self._mic_name(key)} gives no sound. Trying again.", "warning"))
         for key, (src, gain, delay) in want.items():
             if key not in self._mics:
                 self._mics[key] = self._hear_mic(src, gain, delay)
@@ -4654,7 +4695,7 @@ class Recorder:
         if len(self._ctl_ids()) > 1:
             msg = f"Camera {self._test_idx + 1}: " + msg
         self._set_result(level, msg)
-        self._log("Camera test: " + msg.replace("\n", " | "))
+        self._log(LogLine("Camera test: " + msg.replace("\n", " | "), {"error": "error", "warn": "warning"}.get(level, "")))
         if level == "error":
             for line in self.test_err[-6:]:
                 self._log(line)
@@ -4679,7 +4720,7 @@ class Recorder:
         if z and z.get("done"):
             self.zcheck = None
             self._set_result(z["level"], z["msg"])
-            self._log("Zoom check: " + z["msg"])
+            self._log(LogLine("Zoom check: " + z["msg"], {"error": "error", "warn": "warning"}.get(z["level"], "")))
             self._show_placeholder("Preview off")
             for b in (self.btn_start, self.btn_preview, self.btn_test):
                 b.config(state="normal")
@@ -4688,7 +4729,7 @@ class Recorder:
         if pj:
             if pj.get("done"):
                 self.postjob = None
-                self._log(pj["msg"])
+                self._log(LogLine(pj["msg"], "" if pj["ok"] else "error"))
                 self.lbl_status.config(text="Idle")
                 self.btn_start.config(state="normal")
                 if pj["ok"]:
@@ -4699,7 +4740,7 @@ class Recorder:
         tp = getattr(self, "twopass", None)
         if tp and tp.get("done"):
             self.twopass = None
-            self._log(tp["msg"])
+            self._log(LogLine(tp["msg"], "" if tp["ok"] else "error"))
             self.lbl_status.config(text="Idle")
             self.btn_start.config(state="normal")
             if tp["ok"]:
@@ -4707,7 +4748,7 @@ class Recorder:
         f = self.fixing
         if f and f.get("done"):
             self.fixing = None
-            self._log(f["msg"])
+            self._log(LogLine(f["msg"], "" if f["ok"] else "error"))
             self.btn_start.config(state="normal")
             self.lbl_status.config(text="Idle")
             if self.post_final:
@@ -5875,10 +5916,12 @@ class Recorder:
             parts = re.split(rb"[\r\n]", buf)
             buf = parts.pop()
             for p in parts:
-                if p.strip():
-                    self.lines.put(p.decode("utf-8", "replace"))
-        if buf.strip():
-            self.lines.put(buf.decode("utf-8", "replace"))
+                line = ffmpeg_line(p)
+                if line:
+                    self.lines.put(line)
+        line = ffmpeg_line(buf)
+        if line:
+            self.lines.put(line)
 
     # ---- how long to keep recording after Stop, from the encoder's speed
     def _true_progress(self, line):
@@ -6004,7 +6047,7 @@ class Recorder:
 
     def _force_kill(self):
         if self.proc and self.proc.poll() is None:
-            self._log("ffmpeg did not exit in time, terminating.")
+            self._log(LogLine("ffmpeg did not exit in time, terminating.", "warning"))
             self.proc.terminate()
 
     def _poll(self):
@@ -6072,7 +6115,7 @@ class Recorder:
         self.share_lost = why
         self.stopping = True
         self.btn_stop.config(state="disabled")
-        self._log(f"Desktop sharing stopped: {why}. Finishing the recording like a manual Stop.")
+        self._log(LogLine(f"Desktop sharing stopped: {why}. Finishing the recording like a manual Stop.", "warning"))
         feeder = getattr(self.proc, "feeder", None)
         if feeder is not None and feeder.poll() is None:
             feeder.terminate()  # closes ffmpeg's input so that it can finish
@@ -6177,7 +6220,7 @@ class Recorder:
                     self._log(f"Also saved: {extra}")
         else:
             self.lbl_status.config(text="Failed — see log")
-            self._log(f"ffmpeg exited with code {rc}; no output file was written.")
+            self._log(LogLine(f"ffmpeg exited with code {rc}; no output file was written.", "error"))
             self._drop_empty_folder()
         self._release(self.proc)
         self.proc = None
@@ -6231,7 +6274,7 @@ class Recorder:
                 self._log(f"Serving {k}: http://localhost:{self.live_server.port}/{k}/"
                           + ("index.m3u8" if k == "hls" else "manifest.mpd"))
         except OSError as e:
-            self._log(f"Could not start the web server on port {v['serve_port']}: {e}")
+            self._log(LogLine(f"Could not start the web server on port {v['serve_port']}: {e}", "error"))
 
     def _maybe_two_pass(self):
         v = self._values()
