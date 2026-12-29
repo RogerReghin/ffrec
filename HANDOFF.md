@@ -4,7 +4,7 @@ Last updated 2026-12-29. Update this file when something here changes.
 
 ## Versions
 
-- **v1.65.14**, made on the branch `text-and-mic-effects`; it goes to `main` with the tag `v1.65.14`: `afx_mic` is a dict per microphone, like `vfx` (`mic_stacks` also reads the
+- **v1.65.14**, on `main` and published on GitHub on 2026-12-29, with both AppImages (ffmpeg 6.1 and 8): `afx_mic` is a dict per microphone, like `vfx` (`mic_stacks` also reads the
   one list of older presets, for every microphone); `cb_fxmic` replaces the two radio buttons. `find_fonts` in `systems/` lists the fonts, and the preset
   keeps the name, not the file. ffmpeg takes `boxborderw` only as a number of pixels (a formula silently counts as 0), so `_drawtext` needs the
   height of the picture at that place of the graph: `real_h` in `_fx_ctx`. A new place that builds a picture must pass the size it opens.
@@ -14,7 +14,7 @@ Last updated 2026-12-29. Update this file when something here changes.
   the video does. The `movie` filter cannot choose a decoder, and only the one of libvpx reads the transparency of a WebM: `_with_transparency` makes a copy (FFV1).
   The shape "Picture frame" (`FRAME`, `frame1`..`frame4`): `frame_look` finds the opening (transparent parts that do not reach the edge of the picture) and writes
   a mask, `frame_chains` builds the filters. A frame that cannot be used counts as the shape None. `alphamerge` also needs `shortest=1` with an endless mask.
-- **v1.65.13**, on `main`, without a tag or a release of its own (decided on 2026-12-29): the next release is v1.65.14, with the notes of both: background audio from another file is played by an ffmpeg of its own
+- **v1.65.13**, on `main`, without a tag or a release of its own (decided on 2026-12-29): the release v1.65.14 has the notes of both: background audio from another file is played by an ffmpeg of its own
   (`play_file`), read as fast as it is played (`SoundPlayer` with `steady`): the ffmpeg of a preview or recording gives such a sound only in step with
   the pictures, so nothing was waiting and it had gaps. In a recording it skips what it is late (`since`). The sound of the background video still comes
   with the pictures; `HEAD_START` lets the player keep all of it, and `catch_up` makes ffmpeg 8 hurry after a pause. Microphones with "Allow preview" (`mic_hear`, and `hear` in
@@ -116,6 +116,7 @@ Last updated 2026-12-29. Update this file when something here changes.
 - v1.65.14, with simulated devices, ffmpeg 6.1 and 8.1: the 42 tests that run without xvfb. `t_qt_frames.py` is about the picture frames. (With 5 tests at a time on 6 CPUs `savetracks` fails: too much load for its recording of four videos. The normal number, 3, is fine.) `t_qt_effects.py` measures the box of a text in recordings and
   previews, and checks which effects each microphone gets; it also plays animated logos of every kind that is offered. `filesrec` failed once with 8.1 in the full run: under load ffrec took the encoder for late and went on
   recording after Stop for longer than the 20 s that the test waits. It passed when repeated, and so did 50 more such recordings under load. To check on the real machine: the list of fonts, also in the AppImage, and two real microphones.
+- v1.65.14 on Zorin OS 18: all 48 tests passed, with the six screen cases, and both AppImages of the release were tried there.
 - v1.65.13 on Zorin OS 18: all 46 tests passed, with the six screen cases, and listening to a real HDMI capture card works.
   The gaps in the background audio are gone there too (see v1.65.13 above). More use of the CPU was seen before that repair, and no longer after it;
   with simulated cameras v1.65.12 and v1.65.13 always used the same.
@@ -137,13 +138,13 @@ Last updated 2026-12-29. Update this file when something here changes.
 
 - `.github/workflows/appimage.yml` runs the tests (`tests/run_ci.sh`: a failed one is repeated once, nothing may be skipped), builds the AppImage
   from scratch and checks it (`packaging/check_appimage.sh`). The first run, on 2026-12-26, built it; `engine_v49` failed there,
-  because it records an X11 screen and GitHub has none (now it gets one from xvfb). The second run passed, and its AppImage worked on Zorin OS 18. The draft release was not
-  made by GitHub yet: the next tag is its first use. What fails is said on the page of the run. Up to v1.65.8 every AppImage was made
+  because it records an X11 screen and GitHub has none (now it gets one from xvfb). The second run passed, and its AppImage worked on Zorin OS 18.
+  What fails is said on the page of the run. Up to v1.65.8 every AppImage was made
   from the one before it, so the first ones built from scratch need a careful look on the real machine.
 - The tests and the build run twice, with the ffmpeg 6.1 of Ubuntu 24.04 and with ffmpeg 8 (`packaging/build_ffmpeg.sh` compiles
   a fixed version with only what ffrec uses, linked with the libraries of Ubuntu; GitHub keeps the result until the script changes).
   A release gets both AppImages, `ffrec.vX.Y.Z.appimage` and `ffrec.vX.Y.Z-ffmpeg8.appimage`, and only when everything passed with both.
-  Decided on 2026-12-29. The job that makes the draft with both files runs for the first time with the tag v1.65.14.
+  Decided on 2026-12-29. The job that makes the draft ran for the first time with the tag v1.65.14, and worked.
 - Qt (`.github/actions/setup/action.yml`) and the tools (`packaging/get_tools.sh`) have fixed versions.
 - For Windows and macOS: a `build` job for each, whose files the `release` job also takes.
 
