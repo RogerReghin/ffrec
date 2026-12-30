@@ -199,6 +199,7 @@ core.source_start = lambda kind, t: t + SHIFT if t < SHIFT / 2 else t
 if not REAL:
     windows.monitors = lambda: [("DISPLAY1", (0, 0, 1920, 1080), True)]
     windows.default_videos_dir = lambda: str(tmp)
+    core.list_speakers = lambda: [("Speakers", "Speakers")]
 core.list_cameras = lambda: windows._list_v4l2_cameras() + core.list_extra_inputs()
 
 
@@ -244,6 +245,7 @@ def record(w, seconds=4, during=lambda: None):
 
 if PART in ("", "record"):
     w = window()
+    check("4a0 every tab is there", list(w.pages) == [k for k, _t, _f in w.TABS], str(list(w.pages)))
     check("4a no problem while the window is made", not [x for pg in w.pages.values() for x in pg.problems], str([pg.problems for pg in w.pages.values()]))
     shown = [n for pg in w.pages.values() for names in q.ABSENT.values() for n in names if pg.get(n) is not None and not pg.get(n).isHidden()]
     check("4b what Windows cannot do is not shown", not shown, str(shown))
@@ -264,6 +266,12 @@ if PART == "record":
     m = re.search(r"the audio started ([+-]\d+) ms", log)
     check("4h their start times are compared", bool(m) and abs(int(m.group(1))) < 3000, log[-800:])
     check("4i the log shows the command of Windows", "-f dshow" in log or "lavfi" in log)
+    w.close()
+    w = window(tray_hide=True, vcam_on=True, vcam_dev="/dev/video10")
+    ready = w.pages["preview"].get("cfg_rec_preview").isEnabled()
+    got, log = record(w, 1)
+    check("4i2 a preset of Linux that hides the windows and has a virtual webcam: it records, with the window open", len(got) == 2 and ready and w.isVisible()
+          and not w.isMinimized() and "v4l2" not in log and w.engine.v["tray_hide"].get(), str(got) + log[-600:])
     w.close()
 
     screen = next(x for x in v.cam_labels if x.startswith("Screen"))

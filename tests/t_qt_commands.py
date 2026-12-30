@@ -83,6 +83,8 @@ SCEN = {
     "screen_x11": {"hw": False, "device": "Screen X", "res": "1280x720", "audio": True},
     "screen_and_cam": {"hw": False, "device": "Screen X", "layout": "Picture-in-picture",
                        "xcams": XC({"on": True, "dev": "CamA", "res": "640x480", "fps": "30"})},
+    "smaller_screen_and_cam": {"hw": False, "device": "Screen X", "res": "1280x720", "layout": "Picture-in-picture",
+                               "xcams": XC({"on": True, "dev": "CamA", "res": "640x480", "fps": "30"})},
     "one_clock": {"hw": False, "device": "Screen X", "layout": "Picture-in-picture", "audio": True, "auto_sync": True, "mic_delay": 70, "vdelay2": 90,
                   "xcams": XC({"on": True, "dev": "CamA", "res": "640x480", "fps": "30"})},
     "linked_mic": {"hw": False, "device": "Screen X", "layout": "Background image", "bg_image": str(bg), "audio": True, "auto_sync": True,
@@ -167,6 +169,9 @@ for name, preset in SCEN.items():
         want = known.get(name, {})
         diff = next((f"{k}: was {' '.join(want.get(k, ['nothing']))} -- is {' '.join(v)}" for k, v in got.items() if v != want.get(k)), "")
         check(f"{name}: the commands are the same", got == want, diff[:1500])
+# a picture that has its size already is not scaled a second time in another format: that cost 40% of the CPU of a recording
+twice = [name for name, got in made.items() if any("flags=bilinear,scale=" in x for v in got.values() for x in v)]
+check("a zoomed or smaller picture is converted once, when it is resized", not twice, str(twice))
 if WRITE:
     STORE.write_text(json.dumps(made, indent=0, sort_keys=True) + "\n")
     print(f"ok   {len(made)} presets written to {STORE}")

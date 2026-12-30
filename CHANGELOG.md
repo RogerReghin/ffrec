@@ -6,13 +6,16 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 ## v1.xx.x (the Windows port, no version chosen yet)
 - First version for Windows 10 and 11 (`systems/windows.py`), for trying out: cameras and microphones, the screen or a part of it, preview,
   effects, layouts, presets, network cameras and video files. Not there yet: the system sound, the controls of the camera itself (zoom,
-  focus, image), the tray icon and the virtual webcam; their fields are not shown.
+  focus, image), the tray icon and the virtual webcam; their fields are not shown,
+  and a preset from Linux that uses them records without them.
 - Hardware encoding on Windows, H.264: AMD, Intel, NVIDIA and Media Foundation. Each one is tried when ffrec starts, and only those that
   work are offered. "Automatic" takes the first of them, or the processor when there is none.
 - GitHub makes `ffrec.vX.Y.Z.windows.zip`, with its own Python, Qt and ffmpeg.
 - For this, how ffrec is connected with the programs it starts, how their text is read, the list of
   hardware encoders, and the names and folders of the system are in `systems/` now. The ffmpeg commands are the same.
 - A text with a `%` or a `\` is drawn. Before, the whole text was missing with a `%`, also on Linux.
+- A screen recorded in a smaller size, or a picture with digital zoom, needs much less of the processor in a layout with several pictures: it was
+  scaled twice. About 40% less in a recording of a 1080p screen in 720p with a small camera and a text, also on Linux.
 - `packaging/windows/check_pc.cmd` tells what ffrec can use on a Windows PC: cameras, microphones, screens, graphics cards and encoders.
 
 ## v1.65.14

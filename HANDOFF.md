@@ -94,33 +94,44 @@ What there is:
 What is known:
 
 - Works on GitHub's Windows: the build, and `ffrec.exe` starts and draws its six tabs.
-- The run of commit `b11ab9c` there: everything passed but two checks (4m and 4n), both with the text "It's: 100 %". ffmpeg does not take a lone `%`: 6.1 and 8.1
-  leave out the whole text, and the version on Windows most likely stops. `_vfx_text` protects `%` and `\` now. To be confirmed by the next run.
-- New since then, and not run on Windows yet: `find_fonts` (from the registry), `mic_stream` (ffmpeg with DirectShow), and what came with v1.65.13 and v1.65.14.
-- **Nobody has reported trying ffrec on a real Windows PC yet.** Only `check_pc.cmd` was run, on a Windows 11 and a Windows 10 PC. On the first one the fast screen
-  capture (`ddagrab`) and the AMD encoder work. On the second one only `gdigrab` and the processor do, and Media Foundation crashes ffmpeg.
-  Used directly, not from another computer. Its encoder manages about 19 pictures per second in 1080p: use 720p there.
+- The run of commit `b76df53` there passed all of it, on 2026-12-30: build, tests (with the text "It's: 100 %", the fonts from the registry and the microphone of
+  Listen) and the check of the package. The one before had stopped in the build: PyInstaller was asked for `audioop`, which Python 3.13 does not have
+  (`OTHER_SYSTEMS` in `build.py`; check 2i of `t_qt_windows.py` runs this part on Linux too).
+- **Tried by the user on the real Windows 10 PC, with the .zip of `b76df53`:** the screen as Camera 1 with a camera, two microphones, a text and ffmpeg's noise
+  reduction. The file is good, and "Stereo Mix" as a microphone records the system sound, in sync with a video that was played. Not every PC has Stereo Mix.
+- That PC is slow (2 cores): 1080p screen in 720p at 25 fps gave 10 pictures per second, also with "ultrafast". The screen was scaled twice in every layout with several
+  pictures; `_build_multi` adds `format=yuv420p` to the first scale now, which takes 41% off the CPU time here (2 cores, simulated sources). Not measured on that PC yet.
+- On the Windows 11 PC (.zip of `b76df53`) a recording never started: "Hiding the windows…". The preset had `tray_hide`, whose checkbox is not shown on Windows, and
+  ffrec waited for a tray icon. Settings of what is in `LACKS` are ignored now, also `vcam_on` (check 4i2 of `t_qt_windows.py`).
+- **Open, and the most important one: a screen recorded with a camera and microphones has very few fps on Windows** (3 on the Windows 11 PC, with an idle processor; most likely
+  also most of the 10 on the Windows 10 PC). ffmpeg 8 and 9 let only the input run that their filter graph waits for (`best_input` in `fftools/ffmpeg_sched.c`), and
+  `-thread_queue_size` does nothing for an input any more. Cameras and microphones keep their data meanwhile; `ddagrab` and `gdigrab` (and `x11grab`) lose the pictures. The later the
+  sound arrives, the worse. Simulated with ffmpeg 8.1, 30 fps asked: sound 0.05 s late 20 to 30 fps, 0.2 s 10, 0.5 s 4, 1 s 2; a camera 0.3 s late 6. ffmpeg 6.1: 30, 30, 19, 10; 30.
+  Two filter graphs do not help. What does, 30 fps in every case: the screen in an ffmpeg of its own, which sends its pictures with their times (nut, tcp, `-copyts`, a queue of
+  60 pictures at its output). Not built yet, not measured on Windows.
+- `check_pc.cmd` again there, each graphics card on its own: neither can help. ffmpeg cannot open the first one; the second one has no screen for `ddagrab`, and its encoder does
+  not start. So `gdigrab` and the processor; Media Foundation crashes ffmpeg. On the Windows 11 PC `ddagrab` and the AMD encoder work (`check_pc.cmd` only: no recording with ffrec there yet).
+- The system sound without Stereo Mix needs WASAPI loopback, outside ffmpeg (see `PORTING.md`). Proposed to the user as the next step, before the first release; not decided.
 
 To go on, in this order:
 
 1. Done on 2026-12-30: `main` with v1.65.14 is in `windows-port`.
-2. Look at the newest run of the workflow Windows. What failed is in its notes, which can be read without signing in:
+2. Done for `b76df53`; again after each push: look at the newest run of the workflow Windows. What failed is in its notes, which can be read without signing in:
    `https://api.github.com/repos/RogerReghin/ffrec/check-runs/JOB/annotations` (JOB from `.../actions/runs/RUN/jobs`). Correct, push, repeat.
-3. The user tries the .zip on both PCs:
+3. The user tries the .zip on the Windows 11 PC, and what is left on the Windows 10 PC (first: how many fps a screen recording has now):
    - The window opens; cameras, microphones and screens have the right names.
    - Preview of the camera. A minute of camera and microphone: in sync, Stop leaves a file that plays.
    - Screen and microphone: the whole screen is there, also on a scaled screen.
    - The encoder engine "Automatic" (Video tab).
    - Listen, a text effect, a layout, a preset; a video file as a camera, paused during a recording.
    - A folder with an accent or a `'` in its name; "open file" and "open folder".
-4. `check_pc.cmd` once more on the Windows 10 PC: since `ec7810b` it tries each graphics card on its own.
-5. Then step 3 of `PORTING.md`, a version, and a job that puts the .zip in the release.
+4. Then step 3 of `PORTING.md`, a version, and a job that puts the .zip in the release.
 
 Still open: no licence is chosen for ffrec, and the .zip contains an ffmpeg under the GPL; the program is not signed, so SmartScreen warns.
 
 ## Tested
 
-- The ffmpeg commands of 72 presets (288 commands; 76 presets today) are the same as those of v1.63.0, but for the options of AV1 with VBR and CBR,
+- The ffmpeg commands of 72 presets (288 commands; 79 presets today) are the same as those of v1.63.0, but for the options of AV1 with VBR and CBR,
   and in v1.65.2 the sound of 9 of them, which had a microphone that no camera uses.
 - No check of the old Tk suite went from passing to failing when its recording checks ran on the code after the removal.
 - v1.65.0: the 22 tests that run outside Zorin, and three of the six screen cases. Every function that moved is the same as in

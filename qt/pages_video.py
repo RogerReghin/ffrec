@@ -1260,7 +1260,7 @@ class PreviewPage(EnginePage):
         self.refresh_preview_fps()
         eng = self.engine()
         self.refresh_listen(eng)
-        self.enable("cfg_rec_preview", not self.cfg.get("tray_hide"))      # hidden windows show nothing
+        self.enable("cfg_rec_preview", "tray" in self.core.LACKS or not self.cfg.get("tray_hide"))      # hidden windows show nothing
         self.refresh_pause(eng)
         hw = bool(eng._hw_mode()) if eng is not None else False
         for name in ("cfg_zoom_digital", "val_zoom_digital", "cfg_pan_x", "val_pan_x", "cfg_pan_y", "val_pan_y"):

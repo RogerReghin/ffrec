@@ -5118,6 +5118,7 @@ class Recorder:
         v["audio"], v["monitor"] = "mic" in used, "sys" in used
         # what really encodes, and settings that have to fit together (webm, hardware limits)
         v["vcam_dev"] = self._vcam_node() if hasattr(self, "vcam_map") else v["vcam_dev"]
+        v["vcam_on"] = v["vcam_on"] and "virtual webcam" not in LACKS       # (a preset from another system can have it on)
         v["hw_raw"] = bool(v["hw"])
         v["engine"] = effective_engine(v)
         v["hw"] = v["engine"] == "vaapi"
@@ -5597,6 +5598,8 @@ class Recorder:
                 fc.append(f"[0:v]{zoom_vf or 'null'}[m0]")
         else:
             srcs = [src0] + [tuple(int(x) for x in sizes[k].split("x")) for k in range(1, n)]
+            if zoom_vf.endswith(":flags=bilinear"):    # Resized once: this scale makes the format of the layout too, or the scale of
+                zoom_vf += ",format=yuv420p"           # the layout does all the work again for it, with the size already right.
             pres = [zoom_vf] + [self._cam_view(ids[k], srcs[k]) for k in range(1, n)]
             behind_too = bool(saving and bgl and v["save_bg"] and (bg_idx is not None or "bg" in akeys))
             if saving:                                # a second copy of every picture, before it gets its place, shape and box
@@ -6049,7 +6052,7 @@ class Recorder:
     def _hide_first(self, go):
         """go() after all windows are hidden, when that is chosen: so they are not in the first pictures of a screen. They are only
         minimized when there is no tray icon to stop the recording with."""
-        if not self.v["tray_hide"].get():
+        if "tray" in LACKS or not self.v["tray_hide"].get():       # (a preset from another system can have it on)
             go()
             return
         self._hide_then = go
@@ -6080,8 +6083,6 @@ class Recorder:
     def _tray_start(self):
         """Start the tray icon; the windows are hidden as soon as the icon is confirmed to be there."""
         self._tray_stop()
-        if "tray" in LACKS:
-            return
         icon_dir = user_temp_dir("tray")
         try:
             write_tray_icon(icon_dir)
