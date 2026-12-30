@@ -37,6 +37,8 @@ desktop apps must be allowed to use them.
 
 Your presets are in %APPDATA%\\ffrec. The recordings go to your Videos folder.
 
+ffrec is free software under the MIT license: see LICENSE.txt.
+
 The folder "ffmpeg" has FFmpeg, a program of its own under the GNU General Public License, version 3 (see ffmpeg\\LICENSE.txt), built by
 www.gyan.dev. Its source code: {source}
 How it was built, with which libraries: ffmpeg\\README.txt
@@ -110,6 +112,7 @@ def main():
     else:
         get_ffmpeg(folder / "ffmpeg")
     (folder / "README.txt").write_text(README.format(version=version, source=FFMPEG_SOURCE), encoding="utf-8", newline="\r\n")
+    (folder / "LICENSE.txt").write_text((ROOT / "LICENSE").read_text(encoding="utf-8"), encoding="utf-8", newline="\r\n")
     with zipfile.ZipFile(result, "w", zipfile.ZIP_DEFLATED) as z:
         for path in sorted(folder.rglob("*")):
             if path.is_file() and "__pycache__" not in path.parts:

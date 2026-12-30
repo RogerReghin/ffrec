@@ -28,7 +28,7 @@ gets to Windows and macOS.
   microphone lists alphabetical.
 - Target machine: Zorin OS 18 (Ubuntu 24.04 base) on Wayland, ffmpeg 6.1, VAAPI H.264 in low-power mode only
   (no HEVC encoding).
-- Do not add a licence until one is chosen.
+- ffrec is under the MIT license (`LICENSE`), chosen by the user on 2026-12-30. What the packages contain of others keeps its own.
 - This repository is public: no personal details, local paths or stream keys in commits.
 
 ## Set up (once)

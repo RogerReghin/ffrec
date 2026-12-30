@@ -109,7 +109,7 @@ Add regression tests at every step and run the full suite before each delivery.
   System Settings. Without a Developer ID and notarization (US$ 99 a year), the user must choose Open Anyway in Privacy &
   Security.
 - Proposed: start unsigned and explain it in the README.
-- An ffmpeg build with libx264 is under the GPL: shipping it brings its obligations, including the source code. No licence
-  has been chosen for ffrec; do not add one until it is.
+- An ffmpeg build with libx264 is under the GPL: shipping it brings its obligations, including the source code. ffrec
+  itself is under the MIT license; ffmpeg is a separate program beside it.
 
 The notes about macOS come from reading the code and the documentation.

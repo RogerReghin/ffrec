@@ -136,7 +136,8 @@ Decided by the user on 2026-12-30:
 - The port becomes **v1.66.0, for Linux and Windows together**, and both keep the same version from then on: one tag, one release with both AppImages and the .zip.
 - Only a .zip for Windows, no installer for now. It has to be easy to use.
 - To do for it, in this order: H.265 on the graphics card (AMD, Intel, Media Foundation), the tray icon (hide the windows while recording), the zoom and focus of the
-  camera itself, the release with the .zip, a licence (the user chooses it).
+  camera itself, the release with the .zip.
+- The license is MIT (`LICENSE`, also in both packages). It can be another one for later versions.
 
 Still missing on Windows after that:
 
@@ -163,7 +164,7 @@ To go on, in this order:
    - A folder with an accent or a `'` in its name; "open file" and "open folder".
 4. Then step 3 of `PORTING.md`, a version, and a job that puts the .zip in the release.
 
-Still open: no licence is chosen for ffrec, and the .zip contains an ffmpeg under the GPL; the program is not signed, so SmartScreen warns.
+Still open: the .zip contains an ffmpeg under the GPL (its license and the address of its source code are in it); the program is not signed, so SmartScreen warns.
 
 ## Tested
 
@@ -277,4 +278,3 @@ Still open: no licence is chosen for ffrec, and the .zip contains an ffmpeg unde
 - Run `tests/run_qt.sh` on Zorin from a normal terminal, not from VSCodium: the VSCodium Flatpak has its own Python 3.14 and no
   xvfb, so the screen cases cannot run there.
 - `engine_v54` fails 3 checks (text and clock) in the VSCodium terminal: its ffmpeg 8.1 has no `drawtext`.
-- No licence chosen.

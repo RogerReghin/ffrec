@@ -28,6 +28,7 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 - Windows: the system sound is recorded as on Linux, without "Stereo Mix": ffrec asks Windows for what the default speakers or headphones play. It goes on when
   another device is chosen during the recording. A program that uses the sound device for itself alone cannot be heard in it.
 - Windows: "Raw to disk" also works for only a screen in its full size without sound. It failed.
+- ffrec has a license now: MIT.
 - `packaging/windows/check_pc.cmd` tells what ffrec can use on a Windows PC: cameras, microphones, screens, graphics cards and encoders.
 
 ## v1.65.14

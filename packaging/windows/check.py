@@ -42,6 +42,7 @@ copy_program(str(work / "program"))
 want = [p.relative_to(work / "program") for p in (work / "program").rglob("*") if p.is_file()]
 check("the program is the one of this folder", want and all(filecmp.cmp(work / "program" / p, app / p, shallow=False) for p in want))
 check("its version is in the README", version in (home / "README.txt").read_text(encoding="utf-8"))
+check("the license of ffrec is there", "MIT License" in (home / "LICENSE.txt").read_text(encoding="utf-8"))
 env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("PYTHON", "QT_"))}
 env["PATH"] = os.path.join(os.environ.get("WINDIR", "/usr"), "System32" if exe else "bin")
 env["APPDATA"] = str(work / "settings")

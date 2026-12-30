@@ -134,8 +134,12 @@ See `CHANGELOG.md`.
 
 - Hardware zoom: many cameras ignore their own zoom at high resolutions such as 4K. Lower the
   resolution or use Digital zoom.
-- No licence has been chosen yet.
 - GNOME on Wayland, before version 50.5: while a video fills the whole screen, a recording of that screen shows a still picture.
   GNOME sends such a video straight to the monitor and gives screen recorders nothing. The GNOME extension
   [Disable unredirect fullscreen windows](https://extensions.gnome.org/extension/1873/disable-unredirect-fullscreen-windows/)
   should prevent it; full-screen games can become a little slower with it.
+
+## License
+
+ffrec is under the [MIT license](LICENSE). The AppImages and the .zip for Windows also contain programs and libraries of others, which keep their own licenses:
+among them FFmpeg (GPL), Qt and PySide6 (LGPL) and Python (PSF).
