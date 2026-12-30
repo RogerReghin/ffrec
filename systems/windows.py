@@ -7,6 +7,7 @@ import functools
 import io
 import os
 import re
+import secrets
 import socket
 import struct
 import subprocess
@@ -40,7 +41,7 @@ KNOWN_ERRORS = (
     (r"could not find (video|audio) (only )?device|could not enumerate (video|audio)", "A camera or microphone was not found. Check its connection and press 'Rescan'."),
     (r"ddagrab|gdigrab|duplicat", "The screen could not be captured. Windows does not allow it while it shows the lock screen or asks for permission."),
 )
-LACKS = frozenset(("system sound", "tray", "VAAPI", "virtual webcam"))
+LACKS = frozenset(("tray", "VAAPI", "virtual webcam"))
 MENU_ENTRY = False
 SCREEN_APART = True                              # the screen beside other sources has an ffmpeg of its own: see ScreenFeed in ffrec.py
 STDIN = subprocess.PIPE                          # for the key q: see stop_ffmpeg
@@ -213,6 +214,8 @@ def _input(seg, src, clocked):
         w, h = (int(x) for x in take("-video_size").split("x"))
         x, y = (int(n) for n in re.search(r"\+(-?\d+),(-?\d+)$", src).groups())
         return seg + _screen_input((x, y, w, h), take("-framerate"), take("-draw_mouse") or "1")
+    if src == SYSTEM_SOUND:                      # (its times are the time of day already)
+        return seg + ["-f", "matroska", "-i", system_sound().address]
     take("-ts")
     if clocked and "-itsoffset" in seg:          # ffrec counts from the time of day; DirectShow has a clock of its own
         k = seg.index("-itsoffset") + 1
@@ -388,8 +391,11 @@ def list_loopbacks():
     return []
 
 
+SYSTEM_SOUND = "@system"                         # in a command of ffrec: what the computer plays; see SystemSound
+
+
 def default_monitor():
-    return ""                                    # the system sound is not recorded here yet
+    return SYSTEM_SOUND
 
 
 # ------------------------------------------------------------------ screens
@@ -552,27 +558,266 @@ def host_env():
 
 
 # ------------------------------------------------------------------ sound: the default microphone, and playing
-def _default_microphone():
-    """The {...} of the microphone that is chosen in Windows, which is also in its name for ffmpeg, or ""."""
-    ole, found = ctypes.windll.ole32, ""
+@contextmanager
+def _default_device(flow):
+    """The device (IMMDevice) that is chosen in Windows for playing (flow 0) or for recording (1), or None."""
+    ole = ctypes.windll.ole32
     ole.CoInitializeEx(None, 0)                  # (it says no when the thread has done it in another way: that is fine too)
-    maker, device, name = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
+    maker, device = ctypes.c_void_p(), ctypes.c_void_p()
     try:
         if ole.CoCreateInstance(ctypes.byref(_guid("{BCDE0395-E52F-467C-8E3D-C4579291692E}")), None, 23,
-                                ctypes.byref(_guid("{A95664D2-9614-4F35-A746-DE8DB63617E6}")), ctypes.byref(maker)) < 0:
-            return ""
-        p = ctypes.POINTER(ctypes.c_void_p)
-        if _method(maker, 4, ctypes.c_int, ctypes.c_int, p)(1, 0, ctypes.byref(device)) >= 0 \
-                and _method(device, 5, p)(ctypes.byref(name)) >= 0:              # GetDefaultAudioEndpoint, GetId
-            m = re.search(r"\{[0-9a-fA-F-]{36}\}$", ctypes.wstring_at(name.value))
-            found = m.group(0) if m else ""
-            ole.CoTaskMemFree(name)
-    except OSError:
-        pass
+                                ctypes.byref(_guid("{A95664D2-9614-4F35-A746-DE8DB63617E6}")), ctypes.byref(maker)) >= 0:
+            _method(maker, 4, ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p))(flow, 0, ctypes.byref(device))   # GetDefaultAudioEndpoint
+        yield device if device else None
     finally:
         _release(device)
         _release(maker)
-    return found
+
+
+def _device_id(device):
+    name = ctypes.c_void_p()
+    if not device or _method(device, 5, ctypes.POINTER(ctypes.c_void_p))(ctypes.byref(name)) < 0:                            # GetId
+        return ""
+    text = ctypes.wstring_at(name.value)
+    ctypes.windll.ole32.CoTaskMemFree(name)
+    return text
+
+
+def _default_microphone():
+    """The {...} of the microphone that is chosen in Windows, which is also in its name for ffmpeg, or ""."""
+    try:
+        with _default_device(1) as device:
+            m = re.search(r"\{[0-9a-fA-F-]{36}\}$", _device_id(device))
+            return m.group(0) if m else ""
+    except OSError:
+        return ""
+
+
+# ------------------------------------------------------------------ the system sound
+class SoundForm:
+    """How sound is written: a WAVEFORMATEX of Windows, as bytes."""
+
+    def __init__(self, data=struct.pack("<HHIIHHH", 3, 2, 48000, 384000, 8, 32, 0)):             # 48 kHz, stereo, 32 bits with a point
+        self.data = data
+        kind, self.channels, self.rate, _second, self.frame, self.bits, _more = struct.unpack_from("<HHIIHHH", data)
+        self.point = (struct.unpack_from("<H", data, 24)[0] if kind == 0xFFFE else kind) == 3
+
+
+class _Loopback:
+    """What Windows plays now on the device that is chosen there, recorded with WASAPI. Without `form` it has the form of the device.
+    OSError: there is none, or it is gone."""
+
+    def __init__(self, form=None):
+        self.client, self.capture, self.form = ctypes.c_void_p(), ctypes.c_void_p(), form
+        p, now = ctypes.POINTER(ctypes.c_void_p), ctypes.c_int64()
+        self.kernel = ctypes.windll.kernel32
+        self.kernel.QueryPerformanceFrequency(ctypes.byref(now))
+        second = now.value
+        self.kernel.QueryPerformanceCounter(ctypes.byref(now))
+        self.zero = time.time() - now.value / second                             # from the clock of Windows' sound to the time of day
+        try:
+            with _default_device(0) as device:
+                self.device = _device_id(device)
+                if not device:
+                    raise OSError("no device plays sound")
+                self._ok(_method(device, 3, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, p)(                              # Activate
+                    _guid("{1CB9AD4C-DBFA-4C32-B178-C2F568A703B2}"), 23, None, ctypes.byref(self.client)))
+            flags = 0x00020000                                                   # LOOPBACK
+            if form is None:
+                mix = ctypes.c_void_p()
+                self._ok(_method(self.client, 8, p)(ctypes.byref(mix)))                                                         # GetMixFormat
+                self.form = SoundForm(ctypes.string_at(mix.value, 18 + struct.unpack("<H", ctypes.string_at(mix.value + 16, 2))[0]))
+                ctypes.windll.ole32.CoTaskMemFree(mix)
+            else:
+                flags |= 0x80000000 | 0x08000000                                 # AUTOCONVERTPCM, SRC_DEFAULT_QUALITY
+            self._ok(_method(self.client, 3, ctypes.c_int, ctypes.c_uint32, ctypes.c_int64, ctypes.c_int64, ctypes.c_char_p, ctypes.c_void_p)(
+                0, flags, 10 ** 7, 0, self.form.data, None))                     # Initialize: shared, with room for a second
+            self._ok(_method(self.client, 14, ctypes.c_void_p, p)(_guid("{C8ADBD64-E71E-48A0-A4DE-185C395CD317}"), ctypes.byref(self.capture)))  # GetService
+            self._ok(_method(self.client, 10)())                                                                                # Start
+        except BaseException:
+            self.close()
+            raise
+
+    @staticmethod
+    def _ok(result):
+        if result < 0:
+            raise OSError(f"Windows sound error {result & 0xFFFFFFFF:#x}")
+
+    def read(self):
+        """[(time of day of its first sample, the sound)] that came since the last time. Nothing comes while nothing is played."""
+        out, u32, u64 = [], ctypes.c_uint32, ctypes.c_uint64
+        ref = ctypes.POINTER
+        get = _method(self.capture, 3, ref(ctypes.c_void_p), ref(u32), ref(u32), ref(u64), ref(u64))                            # GetBuffer
+        while True:
+            data, frames, flags, place, when = ctypes.c_void_p(), u32(), u32(), u64(), u64()
+            result = get(ctypes.byref(data), ctypes.byref(frames), ctypes.byref(flags), ctypes.byref(place), ctypes.byref(when))
+            self._ok(result)
+            if result or not frames.value:                                       # AUDCLNT_S_BUFFER_EMPTY
+                return out
+            size = frames.value * self.form.frame
+            sound = bytes(size) if flags.value & 2 else ctypes.string_at(data.value, size)                                      # SILENT
+            at = time.time() - frames.value / self.form.rate if flags.value & 4 else self.zero + when.value / 1e7               # TIMESTAMP_ERROR
+            self._ok(_method(self.capture, 4, u32)(frames.value))                                                               # ReleaseBuffer
+            out.append((at, sound))
+
+    def moved(self):
+        """Has another device been chosen in Windows?"""
+        with _default_device(0) as device:
+            return _device_id(device) != self.device
+
+    def close(self):
+        if self.client:
+            _method(self.client, 11)()                                                                                          # Stop
+        for obj in (self.capture, self.client):
+            _release(obj)
+        self.capture = self.client = None
+
+
+class Timeline:
+    """Sound without holes: what is missing becomes silence, and what overlaps is left out. The times follow those of the device."""
+    FAR = 0.03                                   # seconds; a smaller difference is evened out little by little
+
+    def __init__(self, form, begin):
+        self.form, self.at, self.quiet = form, begin, True
+
+    def put(self, when, sound):
+        """[(time, sound)] to pass on for this sound."""
+        out, gap = [], when - self.at
+        far = 0 if self.quiet else self.FAR      # (after a silence nothing can click: the exact time)
+        if gap > far:
+            out = self.silence(when)
+        elif gap < -far:
+            sound = sound[round(-gap * self.form.rate) * self.form.frame:]
+        else:
+            self.at += gap * 0.05
+        if sound:
+            self.quiet = False
+            out.append((self.at, sound))
+            self.at += len(sound) / self.form.frame / self.form.rate
+        return out
+
+    def silence(self, until):
+        out = []
+        while (frames := min(round((until - self.at) * self.form.rate), self.form.rate // 10)) > 0:
+            out.append((self.at, bytes(frames * self.form.frame)))
+            self.at += frames / self.form.rate
+            self.quiet = True
+        return out
+
+
+class SystemSound:
+    """ffmpeg cannot record what Windows plays. It gets it from here, like a file from a web server that only this computer reaches, as
+    a Matroska stream with the time of day. Every ffmpeg that asks has a recording of its own, as long as it is connected."""
+    MARGIN = 0.1                                 # seconds without sound before it is silence: what is played comes a little later
+
+    def __init__(self):
+        self.key = "/" + secrets.token_hex(12)   # other programs do not know it
+        self.wait = socket.socket()
+        self.wait.bind(("127.0.0.1", 0))
+        self.wait.listen(8)
+        self.address = f"http://127.0.0.1:{self.wait.getsockname()[1]}{self.key}"
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self):
+        while True:
+            try:
+                sock = self.wait.accept()[0]
+            except OSError:
+                return
+            threading.Thread(target=self._serve, args=(sock,), daemon=True).start()
+
+    def _serve(self, sock):
+        ready, waiting, stopped = threading.Condition(), [], threading.Event()
+        try:
+            with sock:
+                sock.settimeout(5)
+                asked = b""
+                while b"\r\n\r\n" not in asked and len(asked) < 10000 and (more := sock.recv(4096)):
+                    asked += more
+                if asked.split(b" ")[:2] != [b"GET", self.key.encode()]:
+                    sock.sendall(b"HTTP/1.0 404 Not Found\r\n\r\n")
+                    return
+                sock.settimeout(None)            # (ffmpeg may let it wait: the sound is kept meanwhile)
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                sock.sendall(b"HTTP/1.0 200 OK\r\nContent-Type: video/x-matroska\r\n\r\n")
+
+                def give(data):
+                    with ready:
+                        waiting.append(data)
+                        ready.notify()
+                threading.Thread(target=self._record, args=(give, stopped), daemon=True).start()
+                while True:
+                    with ready:
+                        while not waiting:
+                            ready.wait()
+                        data = b"".join(waiting)
+                        waiting.clear()
+                    if not data:                 # the recording ended with an error
+                        return
+                    sock.sendall(data)
+        except OSError:                          # ffmpeg has ended
+            pass
+        finally:
+            stopped.set()
+
+    def _open(self, form=None):
+        try:
+            return _Loopback(form)
+        except OSError:
+            return None
+
+    def _record(self, give, stopped):
+        """Until `stopped`: the sound of the device that is chosen in Windows, also when that changes."""
+        source = None
+        try:
+            source = self._open()
+            form = source.form if source else SoundForm()
+            line, look = Timeline(form, time.time()), time.monotonic() + 1
+            give(self._head(form))
+            while not stopped.wait(0.01):
+                parts = []
+                try:
+                    if time.monotonic() > look:
+                        look = time.monotonic() + 1
+                        if source and source.moved():
+                            raise OSError("another device")
+                        source = source or self._open(form)
+                    for when, sound in source.read() if source else ():
+                        parts += line.put(when, sound)
+                except OSError:                  # the device is gone, or another one was chosen: on with that one
+                    if source:
+                        source.close()
+                    source = self._open(form)
+                parts += line.silence(time.time() - self.MARGIN)
+                if parts:
+                    give(b"".join(self._part(*part) for part in parts))
+        finally:
+            if source:
+                source.close()
+            give(b"")
+
+    # ---- Matroska: https://www.matroska.org/technical/elements.html
+    @staticmethod
+    def _el(code, data):
+        if isinstance(data, int):
+            data = data.to_bytes(8, "big")
+        return bytes.fromhex(code) + (1 << 56 | len(data)).to_bytes(8, "big") + data
+
+    def _head(self, form):
+        el = self._el
+        codec = b"A_PCM/FLOAT/IEEE" if form.point else b"A_PCM/INT/LIT"
+        track = (el("d7", 1) + el("73c5", 1) + el("83", 2) + el("86", codec)
+                 + el("e1", el("b5", struct.pack(">d", form.rate)) + el("9f", form.channels) + el("6264", form.bits)))
+        return (el("1a45dfa3", el("4282", b"matroska") + el("4287", 4) + el("4285", 2)) + bytes.fromhex("18538067") + b"\x01" + b"\xff" * 7
+                + el("1549a966", el("2ad7b1", 1000)) + el("1654ae6b", el("ae", track)))          # (the times are in microseconds)
+
+    def _part(self, when, sound):
+        return self._el("1f43b675", self._el("e7", round(when * 1e6)) + self._el("a3", b"\x81\0\0\x80" + sound))
+
+
+@functools.lru_cache(None)
+def system_sound():
+    return SystemSound()
 
 
 class _OutCaps(ctypes.Structure):                # WAVEOUTCAPSW

@@ -58,7 +58,7 @@ There is no release for Windows yet. GitHub builds a `ffrec.vX.Y.Z.windows.zip` 
 (`.github/workflows/windows.yml`); it is under "Artifacts" of that run. Unpack the whole folder and start `ffrec.exe`; there is nothing
 to install. The program is not signed, so Windows may show "Windows protected your PC": More info, then Run anyway.
 
-Not on Windows yet: the system sound, zoom and focus of the camera itself, single windows, the virtual webcam and the tray icon. Hardware encoding is for H.264
+Not on Windows yet: zoom and focus of the camera itself, single windows, the virtual webcam and the tray icon. Hardware encoding is for H.264
 only, and only what works on the PC is offered.
 
 The zip contains a separate build of ffmpeg by [gyan.dev](https://www.gyan.dev/ffmpeg/builds/), under the GPL version 3.

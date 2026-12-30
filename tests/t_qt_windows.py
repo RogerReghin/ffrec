@@ -1,17 +1,22 @@
 """systems/windows.py: how it reads ffmpeg's lists and writes its commands, the connections with ffmpeg, and the whole window with real
 recordings, stopped with the key q. Cameras, microphones and the screen are made up, with the clock that DirectShow has. It runs on Linux
 and on Windows; there it also asks the real system what it can."""
+import array
 import ast
 import ctypes  # noqa: F401            (before sys.platform is changed)
 import json
+import math
 import os
 import re
 import socket  # noqa: F401
+import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import urllib.error
+import urllib.request
 import wave
 from pathlib import Path
 
@@ -99,6 +104,9 @@ check("2e a part of the first screen", "ddagrab=output_idx=0:framerate=30:offset
 for name, args in (("a screen where that does not work", ("1280x720", "-1280,0")), ("all the screens", ("3200x1080", "-1280,0"))):
     got = screen(*args)
     check(f"2f {name}", got[got.index("-f") + 1] == "gdigrab" and got[got.index("-offset_x") + 1] == "-1280" and got[got.index("-video_size") + 1] == args[0], str(got))
+got = windows.native(["ffmpeg", "-nostdin", "-copyts", "-thread_queue_size", "1024", "-itsoffset", "-1700000100.5", "-f", "pulse", "-i", windows.default_monitor(), "o"])
+check("2g0 the system sound comes from ffrec, and has the time of day", got[got.index("-itsoffset") + 1] == "-1700000100.5" and got[got.index("-f") + 1] == "matroska"
+      and got[got.index("-i") + 1].startswith("http://127.0.0.1:") and windows.native(["ffmpeg", "-f", "pulse", "-i", windows.default_monitor()])[-1] == got[got.index("-i") + 1], str(got))
 same = ["ffmpeg", "-f", "lavfi", "-i", "testsrc2", "-i", "a b.mp4", "-map", "0:v", "-f", "null", "-"]
 check("2g other commands stay as they are", windows.native(same) == same)
 # (read, not loaded: the module for Linux needs what Python does not have on Windows)
@@ -115,8 +123,99 @@ with tempfile.TemporaryDirectory() as folder:
         got = [str(e)]
 check("2i the package knows every module that the program needs", "PySide6.QtWidgets" in got and "subprocess" in got, str(got))
 
+
+class Beeps:
+    """In place of _Loopback: what the computer plays is a beep of 0.2 s at every whole second. In between nothing comes, as on Windows."""
+    now, gone, opened = "a", False, 0
+
+    def __init__(self, form=None):
+        if Beeps.gone:
+            raise OSError("no device")
+        Beeps.opened += 1
+        self.form, self.n, self.device = form or windows.SoundForm(), round(time.time() * 100), Beeps.now
+
+    def read(self):
+        if Beeps.gone:
+            raise OSError("it was unplugged")
+        out, size = [], self.form.rate // 100
+        while self.n / 100 + 0.02 < time.time():
+            if self.n % 100 < 20:
+                out.append((self.n / 100, array.array("f", [0.5 * math.sin(k / size * 20 * math.pi) for k in range(size) for _ in range(2)]).tobytes()))
+            self.n += 1
+        return out
+
+    def moved(self):
+        return self.device != Beeps.now
+
+    def close(self):
+        pass
+
+
+windows._Loopback = Beeps
+
+
+def beeps(path):
+    """The seconds at which the beeps of a file begin."""
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af", "silencedetect=n=-30dB:d=0.3", "-f", "null", "-"], capture_output=True, text=True)
+    # (ffmpeg 8 also says it at the end of the sound)
+    end = float(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=duration", "-of", "csv=p=0", str(path)],
+                               capture_output=True, text=True).stdout.strip().strip(",") or 0) - 0.05
+    return [float(x) for x in re.findall(r"silence_end: ([\d.]+)", r.stderr) if float(x) < end]
+
+
+def length(path):
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)], capture_output=True, text=True)
+    return float(r.stdout or 0)
+
+
 # ------------------------------------------------------------------ 3. connections, and stopping
 if PART == "":
+    # the timeline of the system sound: (time, how many samples)
+    form = windows.SoundForm()
+    line, short = windows.Timeline(form, 100.0), lambda parts: [(round(t, 4), len(x) // form.frame) for t, x in parts]
+    sound = b"\1" * form.frame * 480
+    got = [short(line.put(100.25, sound)), short(line.put(100.262, sound)), short(line.put(100.2, sound)), short(line.put(100.33, sound))]
+    check("3s1 missing sound becomes silence, up to the exact time", got[0] == [(100.0, 4800), (100.1, 4800), (100.2, 2400), (100.25, 480)], str(got))
+    check("3s2 a small difference is evened out, an overlap is left out", got[1] == [(100.2601, 480)] and got[2] == [] and got[3][0][0] == 100.2701 and got[3][-1] == (100.33, 480), str(got))
+    wide = windows.SoundForm(struct.pack("<HHIIHHHHI", 0xFFFE, 6, 96000, 96000 * 24, 24, 32, 22, 32, 0x3F) + b"\3\0" + bytes(14))
+    check("3s3 the form of a device with six channels", (wide.channels, wide.rate, wide.frame, wide.bits, wide.point) == (6, 96000, 24, 32, True))
+
+    def listen(name, seconds, *more):
+        t = time.time()
+        cmd = windows.native(["ffmpeg", "-v", "error", "-nostdin", "-y", "-copyts", "-itsoffset", f"{-t:.6f}", "-f", "pulse", "-i", windows.default_monitor(), "-t", str(seconds),
+                              "-af", "aresample=async=1:first_pts=0", str(tmp / name)])
+        return t, subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, **windows.PROGRAM)
+    both = [listen("one.wav", 4), listen("two.wav", 4)]
+    ends = [(p.wait(20), p.stderr.read()) for _t, p in both]
+    late = [[abs((t + x + 0.5) % 1 - 0.5) for x in beeps(tmp / f)] for (t, _p), f in zip(both, ("one.wav", "two.wav"))]
+    check("3s4 two programs record it at the same time, every beep at its exact time", ends == [(0, b"")] * 2 and all(len(x) >= 3 and max(x) < 0.003 for x in late), f"{ends} {late}")
+    t, p = listen("moved.wav", 7)                    # (it comes back after 3.5 to 4.6 s, maybe in the middle of a beep)
+    time.sleep(1.2)
+    Beeps.now, before = "b", Beeps.opened
+    time.sleep(1.3)
+    Beeps.gone = True
+    time.sleep(1)
+    Beeps.gone = False
+    done = p.wait(20)
+    p.stderr.close()
+    check("3s5 another device is chosen, and one is unplugged: the recording goes on", done == 0 and abs(length(tmp / "moved.wav") - 7) < 0.1 and Beeps.opened >= before + 2
+          and len(good := [x for x in beeps(tmp / "moved.wav") if not 2.4 < x < 4.7]) >= 3 and all(abs((t + x + 0.5) % 1 - 0.5) < 0.003 for x in good), f"{done} {length(tmp / 'moved.wav')} {Beeps.opened - before} {beeps(tmp / 'moved.wav')}")
+    Beeps.gone = True
+    _t, p = listen("none.wav", 2)
+    done = p.wait(20)
+    p.stderr.close()
+    Beeps.gone = False
+    check("3s6 a computer that cannot play sound: silence", done == 0 and abs(length(tmp / "none.wav") - 2) < 0.1 and beeps(tmp / "none.wav") == [], str(done))
+    end = time.time() + 5
+    while (left := [x.name for x in threading.enumerate() if "_record" in x.name or "_serve" in x.name]) and time.time() < end:
+        time.sleep(0.05)
+    check("3s7 nothing goes on after that", not left, str(left))
+    try:
+        said = urllib.request.urlopen(windows.system_sound().address[:-1], timeout=5).status
+    except urllib.error.HTTPError as e:
+        said = e.code
+    check("3s8 another program does not get it without the key", said == 404, str(said))
+
     a, b = windows.Link(to_program=True, large=True), windows.Link()
     p = subprocess.Popen(["ffmpeg", "-v", "error", "-nostdin", "-f", "s16le", "-ar", "8000", "-ac", "1", "-i", a.address, "-f", "s16le", b.address], stdin=subprocess.DEVNULL,
                          **windows.PROGRAM, **windows.links_for([a, b]))
@@ -256,11 +355,12 @@ if PART in ("", "record"):
     w = window()
     check("4a0 every tab is there", list(w.pages) == [k for k, _t, _f in w.TABS], str(list(w.pages)))
     check("4a no problem while the window is made", not [x for pg in w.pages.values() for x in pg.problems], str([pg.problems for pg in w.pages.values()]))
-    shown = [n for pg in w.pages.values() for names in q.ABSENT.values() for n in names if pg.get(n) is not None and not pg.get(n).isHidden()]
+    shown = [n for pg in w.pages.values() for what, names in q.ABSENT.items() if what in windows.LACKS for n in names if pg.get(n) is not None and not pg.get(n).isHidden()]
     check("4b what Windows cannot do is not shown", not shown, str(shown))
     v = w.pages["video"]
     sounds = [v.get("cfg_aud1").itemText(i) for i in range(v.get("cfg_aud1").count())]
-    check("4c nor is the system sound a choice", sounds and not [s for s in sounds if "system" in s.lower()], str(sounds))
+    check("4c the system sound is a choice", core.AUD_MICS_SYS in sounds and "System sound" in sounds and w.effects.SYSTEM in
+          [w.effects.get("cb_atest_src").itemText(i) for i in range(w.effects.get("cb_atest_src").count())], str(sounds))
     check("4d the cameras and the screen are in the list", all(x in w.pages["video"].cam_labels for x in ("Desk Camera", "Desk Camera (2)")) and any(x.startswith("Screen") for x in v.cam_labels), str(v.cam_labels))
 if PART == "record":
     e = w.engine
@@ -293,6 +393,7 @@ if PART == "record":
     check("4j screen and microphone, on one clock", [s["codec_name"] for s in got] == ["h264", "aac"] and "on one clock" in log, str(got) + log[-900:])
     m = re.search(r"started after: screen (-?\d+) ms, microphone (-?\d+) ms", log)
     check("4k both clocks are understood", bool(m) and all(-500 < int(x) < 5000 for x in m.groups()), log[-900:])
+    print("     length of picture and sound:", [x["duration"] for x in got])
     check("4l they start together in the file", len(got) == 2 and abs(float(got[0]["start_time"]) - float(got[1]["start_time"])) < 0.2, str(got))
     w.close()
 
@@ -319,6 +420,16 @@ if PART == "record":
     w.engine._stop_preview()
     check("4l6 and leaves nothing behind", feed.stopped and dec.poll() is not None)
     LATE = 0
+    w.close()
+
+    # the screen with the system sound: a beep at every whole second of the clock
+    w = window(device=screen, res="1280x720", aud1="System sound")
+    e = w.engine
+    got, log = record(w)
+    late = [(e._clock_t0 + x + 0.5) % 1 - 0.5 for x in beeps(e.last_saved)] if e.last_saved else []
+    print("     the beeps, ms late:", [round(x * 1000) for x in late], " length of picture and sound:", [x["duration"] for x in got])
+    check("4l7 screen and system sound, each beep at its time", [s["codec_name"] for s in got] == ["h264", "aac"] and "system sound" in log and len(late) >= 3
+          and all(abs(x) < 0.04 for x in late), f"{late} {got} " + log[-900:])
     w.close()
 
 if PART == "files":
@@ -400,6 +511,28 @@ if PART == "real":
         took = time.time() - t
         p.kill()
         check("6f sound is played at its own pace", 0.7 < took < 1.5 and p.poll() == 0, f"{took:.2f} s")
+    # the system sound, while a tone is played (GitHub's computers may have no speakers: then it is silence)
+    try:
+        source, why = real._Loopback(), ""
+        print("     system sound:", source.form.rate, "Hz,", source.form.channels, "channels,", source.form.bits, "bits, floating point:", source.form.point)
+        source.close()
+    except OSError as err:
+        source, why = None, str(err)
+        print("     no system sound:", err)
+    check("6f2 the sound of Windows can be asked for", source is not None or "no device" in why, why)
+    player, more = real.audio_stream("default", 48000), threading.Event()
+
+    def tone():
+        part = array.array("h", [int(8000 * math.sin(k * 2 * math.pi / 48)) for k in range(4800) for _ in range(2)]).tobytes()
+        while player and not more.is_set():
+            player.write(part)
+    threading.Thread(target=tone, daemon=True).start()
+    r = subprocess.run(real.native(["ffmpeg", "-hide_banner", "-nostats", "-y", "-f", "pulse", "-i", real.default_monitor(), "-t", "3", "-af", "volumedetect", str(tmp / "system.wav")]),
+                       stdin=subprocess.DEVNULL, capture_output=True, **real.TEXT, timeout=60)
+    more.set()
+    loud = float((re.findall(r"max_volume: (\S+) dB", r.stderr) or ["-99"])[0])
+    print("     recorded for 3 s, loudest:", loud, "dB")
+    check("6f3 the system sound is recorded", r.returncode == 0 and abs(length(tmp / "system.wav") - 3) < 0.1 and (loud > -60 or not (player and source)), r.stderr[-500:])
     x, y, wide, high = real.monitors()[0][1]
     cmd = real.native(["ffmpeg", "-hide_banner", "-y", "-f", "x11grab", "-framerate", "15", "-video_size", f"{wide // 2 * 2}x{high // 2 * 2}", "-draw_mouse", "1", "-i", f":0+{x},{y}",
                        "-t", "2", "-pix_fmt", "yuv420p", str(tmp / "screen.mp4")])

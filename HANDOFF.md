@@ -15,7 +15,7 @@ Last updated 2026-12-30. Update this file when something here changes.
   of the sound test. Measured with made-up noise of -46 dB and a synthetic voice, the same with ffmpeg 6.1 and 8.1: in the pauses 1.4 dB less noise with the usual settings and
   6 to 8 dB with the learned ones; during the voice 8 dB less hiss, but the low tones under the voice stay. `afftdn` delays the sound by 25 ms, `arnndn` by 10.
   In the catalogue of effects, `only` hides a setting until another one has a certain value, `tips` are the tooltips, and `before` reads older presets. The presets "Clean voice" and
-  "Streaming" are as they were: without learning, their noise reduction does little. **To be tried with a real microphone.**
+  "Streaming" are as they were: without learning, their noise reduction does little. Tried by the user with real microphones on both Windows PCs.
 - Before that, also v1.xx.x: step 2a of `PORTING.md`. `Link` and `links_for` in `systems/linux.py` are the pipes with ffmpeg
   (`SourceFeed`, played sound, windows of single cameras); `PROGRAM` and `TEXT` are the options of every program that is started.
 - **v1.65.14**, on `main` and published on GitHub on 2026-12-29, with both AppImages (ffmpeg 6.1 and 8): `afx_mic` is a dict per microphone, like `vfx` (`mic_stacks` also reads the
@@ -115,17 +115,20 @@ What is known:
   `-thread_queue_size` does nothing for an input any more. Cameras and microphones keep their data meanwhile; `ddagrab`, `gdigrab` and `x11grab` lose the pictures.
   Now, on Windows, a screen beside other inputs is recorded by an ffmpeg of its own (`screen_apart` and `ScreenFeed` in `ffrec.py`, `SCREEN_APART` in `systems/`): its pictures
   come as nut with their time of day, and up to 2 s of them wait in ffrec. Simulated with a camera that is 0.5 s late: 30 fps instead of 3 (check 4l2 of
-  `t_qt_windows.py`), sound and screen within 35 ms with ffmpeg 6.1 and 8.1. Confirmed by the user on the Windows 11 PC; the Windows 10 PC is still to be tried.
+  `t_qt_windows.py`), sound and screen within 35 ms with ffmpeg 6.1 and 8.1. Confirmed by the user on both PCs: 25 to 35 fps on the Windows 10 PC, with effects.
 - **The camera was half a second early there.** Its driver gives every picture a time 510 ms before it arrives (`ffmpeg -v verbose` says "diff" for each packet). With
   Delay 450 for the camera, set by hand, everything was in sync: screen with system sound, claps in the picture with the microphone. So `_input` in
-  `systems/windows.py` gives every camera `-use_video_device_timestamps 0` now, and the Delay goes back to 0. To be confirmed with the next .zip, also with the camera of
-  the Windows 10 PC. What the camera really needs (less than 0.1 s as a rule) is no longer corrected by itself.
+  `systems/windows.py` gives every camera `-use_video_device_timestamps 0` now, and the Delay goes back to 0. Confirmed by the user on both PCs with the .zip of `e8d2e34`. What the camera really needs (less than 0.1 s as a rule) is no longer corrected by itself.
 - Not done: the same for X11 on Linux with ffmpeg 8, which loses pictures in the same way when a source is late (`SCREEN_APART = True` in `systems/linux.py`; try it with the
   screen cases on Zorin). A Wayland screen has its own program already.
 - Found, not corrected: "Raw to disk" with only a screen, without sound and in its full size, cannot work on Windows (`-c:v copy` of `ddagrab`: "No bmp codec tag found").
 - `check_pc.cmd` again there, each graphics card on its own: neither can help. ffmpeg cannot open the first one; the second one has no screen for `ddagrab`, and its encoder does
   not start. So `gdigrab` and the processor; Media Foundation crashes ffmpeg. On the Windows 11 PC `ddagrab` and the AMD encoder work (`check_pc.cmd` only: no recording with ffrec there yet).
-- The system sound without Stereo Mix needs WASAPI loopback, outside ffmpeg (see `PORTING.md`). Proposed to the user as the next step, before the first release; not decided.
+- **The system sound** (`SystemSound` in `systems/windows.py`): ffmpeg cannot record what Windows plays, not even its newest version. ffrec records it with WASAPI loopback
+  (`_Loopback`, with ctypes) and is a small web server for its own ffmpegs, on this computer only and with a secret address: `native` turns the source `@system` into
+  `-f matroska -i http://127.0.0.1:...`. Its times are the time of day, so nothing else had to change. Windows sends nothing while nothing is played: `Timeline` fills that with silence.
+  Tested with made-up sound: each beep at its exact time in a recording with the screen, two programs at once, another device chosen, a device unplugged, none at all.
+  **Not tried on a real PC yet**; on GitHub, `real` asks Windows itself (6f2, 6f3), and says whether that computer has a sound device.
 
 To go on, in this order:
 
@@ -221,7 +224,7 @@ Still open: no licence is chosen for ffrec, and the .zip contains an ffmpeg unde
 
 ## To check on the real machine
 
-- v1.xx.x: "Learn the noise" (Effects tab, Sound) with a real microphone, on Linux and on Windows; how much noise is left during the voice, also with Smoothing 5 to 10.
+- v1.xx.x: the system sound on both Windows PCs: alone, with the screen, with a microphone, with nothing played for a while, and when headphones are plugged in during the recording.
 - v1.xx.x (Windows port), on Linux: a short try of everything that uses the pipes: listening, pausing, and the windows of single cameras.
 - v1.65.9: pause a real RTSP camera (network cameras and files were tried).
 - v1.65.8: a real camera, encoded by the graphics card, in front of a background video, also one of 4K.

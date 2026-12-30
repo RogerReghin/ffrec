@@ -31,7 +31,7 @@ Run ffrec on Windows and macOS as well as Linux, from the same code, without cha
 | Microphones | `pactl`, `-f pulse` | `dshow` | `avfoundation` |
 | Mute and volume check (`source_info`) | `pactl` | skip at first | skip at first |
 | Screen | `x11grab`, Wayland portal | `ddagrab` or `gdigrab` | `avfoundation` screen device |
-| System sound | PulseAudio monitor | virtual driver such as VB-Cable, or WASAPI loopback outside ffmpeg | virtual driver such as BlackHole |
+| System sound | PulseAudio monitor | WASAPI loopback, outside ffmpeg (`SystemSound`) | virtual driver such as BlackHole |
 | Zoom, focus, image controls | `v4l2-ctl` | off at first | off at first |
 | Virtual webcam | v4l2loopback | off | off |
 | Hardware encoding | VAAPI, NVENC | NVENC, Quick Sync (`qsv`), AMD (`amf`), Media Foundation (`mf`) | VideoToolbox |
