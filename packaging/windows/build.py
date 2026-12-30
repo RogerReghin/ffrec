@@ -19,9 +19,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packaging"))
 from copy_program import copy_program  # noqa: E402
 
-FFMPEG = "https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-essentials_build.zip"
-FFMPEG_SHA256 = "60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba"
-FFMPEG_SOURCE = "https://github.com/FFmpeg/FFmpeg/commit/946fcce07b"             # (from the README.txt of that build)
+# (ffmpeg 8, as in the AppImage: every test also runs with it on Linux)
+FFMPEG = "https://github.com/GyanD/codexffmpeg/releases/download/8.1.2/ffmpeg-8.1.2-essentials_build.zip"
+FFMPEG_SHA256 = "db580001caa24ac104c8cb856cd113a87b0a443f7bdf47d8c12b1d740584a2ec"
+FFMPEG_SOURCE = "https://github.com/FFmpeg/FFmpeg/commit/38b88335f9"             # (from the README.txt of that build)
 WORK, EXE = ROOT / "build", ".exe" if os.name == "nt" else ""
 # What one system does not have. ffrec does without PIL, and without audioop, which left Python in 3.13.
 OTHER_SYSTEMS = {"fcntl", "winsound", "winreg", "gi", "gi.repository", "PIL", "audioop"}

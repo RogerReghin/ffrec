@@ -8,8 +8,8 @@ param([string]$Ffmpeg = "", [string]$Out = "")
 $ErrorActionPreference = "Stop"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $Out) { $Out = Join-Path $Here "ffrec_check.txt" }
-$Url = "https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-essentials_build.zip"
-$Sum = "60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba"
+$Url = "https://github.com/GyanD/codexffmpeg/releases/download/8.1.2/ffmpeg-8.1.2-essentials_build.zip"
+$Sum = "db580001caa24ac104c8cb856cd113a87b0a443f7bdf47d8c12b1d740584a2ec"
 $Lines = New-Object System.Collections.Generic.List[string]
 $Verdicts = New-Object System.Collections.Generic.List[string]
 

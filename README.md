@@ -63,7 +63,7 @@ The program is not signed, so Windows may show "Windows protected your PC": *Mor
 Not on Windows yet: single windows and the virtual webcam. Hardware encoding is for H.264
 and H.265, and only what works on the PC is offered.
 
-The zip contains a separate build of ffmpeg by [gyan.dev](https://www.gyan.dev/ffmpeg/builds/), under the GPL version 3.
+The zip contains a separate build of ffmpeg 8.1 by [gyan.dev](https://www.gyan.dev/ffmpeg/builds/), under the GPL version 3.
 
 ## Noise models
 

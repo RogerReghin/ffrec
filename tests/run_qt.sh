@@ -80,6 +80,7 @@ run systems   120 "$PY $ROOT/t_qt_systems.py"
 run windows   120 "$PY $ROOT/t_qt_windows.py"
 run windowsrec 120 "$PY $ROOT/t_qt_windows.py record"
 run windowsfiles 120 "$PY $ROOT/t_qt_windows.py files"
+run windowsagain 200 "$PY $ROOT/t_qt_windows.py again"
 wait
 JOBS=1                                           # the screen cases one by one: they watch the clock
 run sync      120 "$PY $ROOT/t_qt_sync.py"

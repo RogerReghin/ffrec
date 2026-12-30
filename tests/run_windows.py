@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 env = dict(os.environ, PATH=str(ROOT / "build/out/ffrec/ffmpeg") + os.pathsep + os.environ["PATH"], PYTHONUTF8="1", PYTHONFAULTHANDLER="1")
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 bad = []
-for part in ("", "record", "files", "real"):
+for part in ("", "record", "again", "files", "real"):
     name, t = part or "quick", time.time()
     # (into a file: a program that stays behind would keep a pipe open)
     with tempfile.TemporaryFile() as out:
@@ -28,7 +28,7 @@ for part in ("", "record", "files", "real"):
     if not good:
         bad.append(name)
         lines = text.splitlines()
-        said = [x[:900] for x in lines if x.startswith("FAIL")] + ["..."] + [x[:300] for x in lines[-12:]]
+        said = [x[:2500] for x in lines if x.startswith("FAIL")] + ["..."] + [x[:300] for x in lines[-12:]]
         if os.environ.get("GITHUB_ACTIONS"):
             note = "\n".join([result] + said)[:3800]
             print(f"::error title=Test windows {name}::" + note.replace("%", "%25").replace("\r", "").replace("\n", "%0A"), flush=True)

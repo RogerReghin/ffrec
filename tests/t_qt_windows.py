@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import urllib.error
 import urllib.request
 import wave
@@ -24,7 +25,7 @@ REAL = os.name == "nt"
 for stream in (sys.stdout, sys.stderr):
     stream.reconfigure(encoding="utf-8", errors="replace")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-PART = sys.argv[1] if len(sys.argv) > 1 else ""                     # "": what is quick; "record", "files": real recordings; "real": what Windows itself says
+PART = sys.argv[1] if len(sys.argv) > 1 else ""                     # "": what is quick; "record", "files": real recordings; "again": one of them several times; "real": what Windows itself says
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "qt")]
 tmp = Path(tempfile.mkdtemp(prefix="ffrec windows, it's "))         # (a folder name that needs care)
@@ -409,7 +410,7 @@ def record(w, seconds=4, during=lambda: None):
     return (probe(e.last_saved).get("streams", []) if e.last_saved else []), log
 
 
-if PART in ("", "record"):
+if PART in ("", "record", "again"):
     w = window()
     check("4a0 every tab is there", list(w.pages) == [k for k, _t, _f in w.TABS], str(list(w.pages)))
     check("4a no problem while the window is made", not [x for pg in w.pages.values() for x in pg.problems], str([pg.problems for pg in w.pages.values()]))
@@ -527,6 +528,44 @@ if PART == "record":
     if w.engine.last_saved:
         Path(w.engine.last_saved).unlink()
     w.close()
+
+if PART == "again":
+    # The screen with the system sound froze once on GitHub, after 0.7 s, with ffmpeg 9.0.2. When it does so again, this says what each part is doing.
+    w.close()
+    screen = next(x for x in v.cam_labels if x.startswith("Screen"))
+    if REAL:
+        size = re.search(r"x11:(\d+)x(\d+)\+(-?\d+)\+(-?\d+)", dict(v.cam_map)[screen]).groups()
+        windows._outputs = lambda: [(0, tuple(int(n) for n in (size[2], size[3], size[0], size[1])))]
+
+    def doing():
+        """What the threads of the sound and of the screen do, and what waits in them."""
+        out, names = [], {t.ident: t.name for t in threading.enumerate()}
+        for ident, frame in list(sys._current_frames().items()):
+            at = traceback.extract_stack(frame)[-1]
+            while frame and frame.f_code.co_name not in ("_serve", "_record", "_read", "_write"):
+                frame = frame.f_back
+            if not frame or "threading" in frame.f_code.co_filename:
+                continue
+            has, note = frame.f_locals, ""
+            if isinstance(has.get("waiting"), list):
+                note = f"{sum(map(len, has['waiting']))} bytes wait"
+            elif "line" in has:
+                note = f"{time.time() - has['line'].at:.2f} s behind"
+            elif isinstance(has.get("self"), core.ScreenFeed):
+                note = f"{has['self'].size} bytes wait"
+            out.append(f"{names.get(ident)}: {frame.f_code.co_name}:{frame.f_lineno}, {at.name}:{at.lineno} {note}")
+        return out
+    froze = []
+    for n in range(6):
+        w = window(device=screen, res="1280x720", aud1="System sound")
+        e, now = w.engine, []
+        got, log = record(w, 3, lambda: now.extend(doing()))
+        long = [float(x.get("duration", 0)) for x in got]
+        print(f"     {n + 1}: length of picture and sound:", long, flush=True)
+        if len(long) != 2 or min(long) < 2:
+            froze.append(f"{n + 1}: {long} {now} " + log[-300:])
+        w.close()
+    check("4m the screen with the system sound, six times: it never freezes", not froze, f"{len(froze)} times; " + " | ".join(froze))
 
 if PART == "files":
     # a video file as a camera, with its sound, that is paused; text on the picture

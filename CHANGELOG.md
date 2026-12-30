@@ -16,7 +16,7 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 - A text with a `%` or a `\` is drawn. Before, the whole text was missing with a `%`, also on Linux.
 - A screen recorded in a smaller size, or a picture with digital zoom, needs much less of the processor in a layout with several pictures: it was
   scaled twice. About 40% less in a recording of a 1080p screen in 720p with a small camera and a text, also on Linux.
-- Windows: a screen recorded together with a camera or microphones keeps its FPS. It had 3 to 10 pictures per second, because ffmpeg 9 stops the
+- Windows: a screen recorded together with a camera or microphones keeps its FPS. It had 3 to 10 pictures per second, because newer versions of ffmpeg stop the
   screen while it waits for a source that is late. The screen has an ffmpeg of its own now; the log shows both commands.
 - Windows: a camera is in sync with the sound, also one that reports wrong times: the time at which its pictures arrive is used. (The picture of a
   real webcam was half a second early.) A Delay that was set by hand for that has to go back to 0.
