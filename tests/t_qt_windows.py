@@ -126,13 +126,15 @@ check("2i the package knows every module that the program needs", "PySide6.QtWid
 
 class Beeps:
     """In place of _Loopback: what the computer plays is a beep of 0.2 s at every whole second. In between nothing comes, as on Windows."""
-    now, gone, opened = "a", False, 0
+    now, gone, opened, last = "a", False, 0, 0
 
     def __init__(self, form=None):
         if Beeps.gone:
             raise OSError("no device")
         Beeps.opened += 1
         self.form, self.n, self.device = form or windows.SoundForm(), round(time.time() * 100), Beeps.now
+        if self.n - Beeps.last < 10:             # right after another one: 20 ms are missing in between
+            self.n = Beeps.last + 2
 
     def read(self):
         if Beeps.gone:
@@ -142,6 +144,7 @@ class Beeps:
             if self.n % 100 < 20:
                 out.append((self.n / 100, array.array("f", [0.5 * math.sin(k / size * 20 * math.pi) for k in range(size) for _ in range(2)]).tobytes()))
             self.n += 1
+        Beeps.last = self.n
         return out
 
     def moved(self):
@@ -238,11 +241,13 @@ if PART == "":
         cmd = windows.native(["ffmpeg", "-v", "error", "-nostdin", "-y", "-copyts", "-itsoffset", f"{-t:.6f}", "-f", "pulse", "-i", windows.default_monitor(), "-t", str(seconds),
                               "-af", "aresample=async=1:first_pts=0", str(tmp / name)])
         return t, subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, **windows.PROGRAM)
+    time.sleep((0.5 - time.time()) % 1)              # (not while a beep begins, which would lose its first part)
     both = [listen("one.wav", 4), listen("two.wav", 4)]
     ends = [(p.wait(20), p.stderr.read()) for _t, p in both]
     late = [[abs((t + x + 0.5) % 1 - 0.5) for x in beeps(tmp / f)] for (t, _p), f in zip(both, ("one.wav", "two.wav"))]
     check("3s4 two programs record it at the same time, every beep at its exact time", ends == [(0, b"")] * 2 and all(len(x) >= 3 and max(x) < 0.003 for x in late), f"{ends} {late}")
-    t, p = listen("moved.wav", 7)                    # (it comes back after 3.5 to 4.6 s, maybe in the middle of a beep)
+    time.sleep((0.06 - time.time()) % 1)             # always the hard case: the other device, and the one that comes back, begin in the middle of a beep
+    t, p = listen("moved.wav", 7)
     time.sleep(1.2)
     Beeps.now, before = "b", Beeps.opened
     time.sleep(1.3)
@@ -252,7 +257,7 @@ if PART == "":
     done = p.wait(20)
     p.stderr.close()
     check("3s5 another device is chosen, and one is unplugged: the recording goes on", done == 0 and abs(length(tmp / "moved.wav") - 7) < 0.1 and Beeps.opened >= before + 2
-          and len(good := [x for x in beeps(tmp / "moved.wav") if not 2.4 < x < 4.7]) >= 3 and all(abs((t + x + 0.5) % 1 - 0.5) < 0.003 for x in good), f"{done} {length(tmp / 'moved.wav')} {Beeps.opened - before} {beeps(tmp / 'moved.wav')}")
+          and len(good := [x for x in beeps(tmp / "moved.wav") if not 2.4 < x < 4.7]) >= 3 and all(abs((t + x + 0.5) % 1 - 0.5) < 0.001 for x in good), f"{done} {length(tmp / 'moved.wav')} {Beeps.opened - before} {beeps(tmp / 'moved.wav')}")
     Beeps.gone = True
     _t, p = listen("none.wav", 2)
     done = p.wait(20)

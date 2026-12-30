@@ -921,6 +921,7 @@ class SystemSound:
                     if source:
                         source.close()
                     source = self._open(form)
+                    line.quiet = True            # (the hole between the two devices is filled, or the sound would be early from here on)
                 parts += line.silence(time.time() - self.MARGIN)
                 if parts:
                     give(b"".join(self._part(*part) for part in parts))
