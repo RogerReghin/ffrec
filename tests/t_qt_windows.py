@@ -307,7 +307,8 @@ if PART == "record":
     print(f"     {rate:.1f} pictures per second, longest gap {gap * 1000:.0f} ms")
     check("4l2 a screen beside a slow camera keeps its pictures", rate > (24 if REAL else 28) and "on one clock" in log, f"{rate:.1f} {gap:.2f} " + log[-900:])
     alone = [c for c in made[begin:] if "rawvideo" in c and any("grab" in x for x in c)]
-    check("4l3 it has an ffmpeg of its own, that makes it smaller, and the log shows both", len(alone) == 2 and "scale=1280:720:flags=bilinear,format=yuv420p" in alone[0]
+    check("4l3 it has an ffmpeg of its own, that makes it smaller, and the log shows both", len(alone) == 2 and ("scale=1280:720:flags=bilinear,format=yuv420p" in alone[0] or
+          (REAL and "format=yuv420p" in alone[0]))   # (the screen of GitHub has 1024x768: it stays in that size)
           and "records the screen" in log and not any("grab" in x for c in made[begin:] if "libx264" in c for x in c), str(made[begin:]))
     check("4l4 that one ends with the recording", not [t for t in threading.enumerate() if "_read_errors" in t.name or "(_read)" in t.name], str(threading.enumerate()))
     w.engine._start_preview()
