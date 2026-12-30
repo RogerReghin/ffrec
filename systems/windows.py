@@ -6,6 +6,7 @@ import ctypes
 import functools
 import io
 import os
+import queue
 import re
 import secrets
 import socket
@@ -27,7 +28,7 @@ __all__ = [
     "kernel_modes", "KNOWN_ERRORS", "LACKS", "Link", "links_for", "list_ctrls", "list_loopbacks",
     "list_microphones", "list_screens", "list_speakers", "_list_v4l2_cameras", "MENU_ENTRY", "mic_stream", "native", "notify", "open_path", "probe_stream",
     "PROGRAM", "read_camera_control", "real_size", "SCREEN_APART", "ScreenPortal", "session_type", "set_camera_control", "show_in_folder",
-    "source_info", "source_start", "started", "STDIN", "stop_ffmpeg", "TEXT", "TRAY_CODE", "user_temp_dir", "write_tray_icon"
+    "source_info", "source_start", "started", "start_tray", "STDIN", "stop_ffmpeg", "TEXT", "TRAY_CODE", "user_temp_dir"
 ]
 
 DEFAULT_CAMERA = ""                              # none has a name that is known before: the first one of the list
@@ -41,7 +42,7 @@ KNOWN_ERRORS = (
     (r"could not find (video|audio) (only )?device|could not enumerate (video|audio)", "A camera or microphone was not found. Check its connection and press 'Rescan'."),
     (r"ddagrab|gdigrab|duplicat", "The screen could not be captured. Windows does not allow it while it shows the lock screen or asks for permission."),
 )
-LACKS = frozenset(("tray", "VAAPI", "virtual webcam"))
+LACKS = frozenset(("VAAPI", "virtual webcam"))
 MENU_ENTRY = False
 SCREEN_APART = True                              # the screen beside other sources has an ffmpeg of its own: see ScreenFeed in ffrec.py
 STDIN = subprocess.PIPE                          # for the key q: see stop_ffmpeg
@@ -365,26 +366,158 @@ def detect_modes(device):
     return {s: sorted((r for r in found[pick][s] if r), reverse=True) for s in sorted(found[pick], key=pixels, reverse=True)}
 
 
-def detect_caps(dev, screen=False):
-    """What a camera can do by itself. Its controls are not used here yet."""
-    return {"hw_zoom": None, "hw_pan": {"pan_x": None, "pan_y": None},
-            "hw_flip": {"flip_h": False, "flip_v": False}, "hw_af": None, "hw_focus": None}
+# The controls of a camera, with the names that they have on Linux: (where DirectShow has it, its number there, is it the automatic mode of it?)
+_CONTROLS = {
+    "zoom_absolute": ("camera", 3, False), "pan_absolute": ("camera", 0, False), "tilt_absolute": ("camera", 1, False),
+    "focus_automatic_continuous": ("camera", 6, True), "focus_absolute": ("camera", 6, False),
+    "brightness": ("picture", 0, False), "contrast": ("picture", 1, False), "hue": ("picture", 2, False), "saturation": ("picture", 3, False),
+    "sharpness": ("picture", 4, False), "gamma": ("picture", 5, False), "backlight_compensation": ("picture", 8, False), "gain": ("picture", 9, False),
+    "white_balance_automatic": ("picture", 7, True), "white_balance_temperature": ("picture", 7, False)}
+_AUTO, _MANUAL = 1, 2
+
+
+class _Camera:
+    """The controls of a camera (IAMCameraControl and IAMVideoProcAmp). They can be used while ffmpeg records it. OSError: there is no such camera."""
+
+    def __init__(self, name):
+        ole, p, self.parts, held = ctypes.windll.ole32, ctypes.POINTER(ctypes.c_void_p), {}, []
+        ole.CoInitializeEx(None, 0)
+
+        def new():
+            held.append(ctypes.c_void_p())
+            return held[-1]
+        maker, every, context, found = new(), new(), new(), new()
+        try:
+            ole.CreateBindCtx(0, ctypes.byref(context))
+            if ole.CoCreateInstance(ctypes.byref(_guid("{62BE5D10-60EB-11D0-BD3B-00A0C911CE86}")), None, 1,
+                                    ctypes.byref(_guid("{29840822-5B84-11D0-BD3B-00A0C911CE86}")), ctypes.byref(maker)) < 0:
+                raise OSError("DirectShow does not answer")
+            _method(maker, 3, ctypes.c_void_p, p, ctypes.c_uint32)(_guid("{860BB310-5D01-11D0-BD3B-00A0C911CE86}"), ctypes.byref(every), 0)     # the cameras
+            while every and not found:
+                one, text = new(), ctypes.c_void_p()
+                if _method(every, 3, ctypes.c_uint32, p, ctypes.c_void_p)(1, ctypes.byref(one), None) != 0:                 # Next
+                    raise OSError("the camera is not connected")
+                if _method(one, 20, ctypes.c_void_p, ctypes.c_void_p, p)(context, None, ctypes.byref(text)) < 0:            # GetDisplayName
+                    continue
+                here = ctypes.wstring_at(text.value).replace(":", "_")           # (as ffmpeg writes it)
+                ole.CoTaskMemFree(text)
+                if here == name and _method(one, 8, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, p)(                  # BindToObject
+                        context, None, _guid("{56A86895-0AD4-11CE-B03A-0020AF0BA770}"), ctypes.byref(found)) < 0:
+                    raise OSError("the camera does not answer")
+            if not found:
+                raise OSError("the camera is not connected")
+            for part, number in (("camera", "{C6E13370-30AC-11D0-A18C-00A0C9118956}"), ("picture", "{C6E13360-30AC-11D0-A18C-00A0C9118956}")):
+                here = ctypes.c_void_p()
+                if _method(found, 0, ctypes.c_void_p, p)(_guid(number), ctypes.byref(here)) >= 0:                           # QueryInterface
+                    self.parts[part] = here
+        finally:
+            for obj in reversed(held):
+                _release(obj)
+
+    def range(self, part, number):
+        """(lowest, highest, step, usual value, which modes it has), or None."""
+        got = [ctypes.c_long() for _ in range(5)]
+        if part not in self.parts or _method(self.parts[part], 3, ctypes.c_long, *[ctypes.POINTER(ctypes.c_long)] * 5)(number, *map(ctypes.byref, got)) < 0:
+            return None
+        return tuple(x.value for x in got)
+
+    def get(self, part, number):
+        """(value, mode), or None."""
+        value, mode, p = ctypes.c_long(), ctypes.c_long(), ctypes.POINTER(ctypes.c_long)
+        if part not in self.parts or _method(self.parts[part], 5, ctypes.c_long, p, p)(number, ctypes.byref(value), ctypes.byref(mode)) < 0:
+            return None
+        return value.value, mode.value
+
+    def set(self, part, number, value, mode):
+        return part in self.parts and _method(self.parts[part], 4, ctypes.c_long, ctypes.c_long, ctypes.c_long)(number, value, mode) >= 0
+
+    def close(self):
+        for obj in self.parts.values():
+            _release(obj)
+        self.parts = {}
+
+
+@contextmanager
+def _camera(device):
+    """The controls of a camera. (Those that a program makes have none, and nothing of that program is loaded here.)"""
+    if not device.startswith("@device_pnp_"):
+        raise OSError("this camera has no controls")
+    camera = _Camera(device)
+    try:
+        yield camera
+    finally:
+        camera.close()
 
 
 def list_ctrls(device):
-    return {}
+    """{name: {"type", "min", "max", "step", "default", "value", "inactive"}} of what the camera can do by itself."""
+    out = {}
+    try:
+        with _camera(device) as camera:
+            for name, (part, number, auto) in _CONTROLS.items():
+                can, now = camera.range(part, number), camera.get(part, number)
+                if can is None or now is None:
+                    continue
+                low, high, step, usual, modes = can
+                if auto and modes & _AUTO:
+                    out[name] = {"type": "bool", "default": 1, "value": int(bool(now[1] & _AUTO)), "inactive": False}
+                elif not auto and high > low and modes & _MANUAL:
+                    out[name] = {"type": "int", "min": low, "max": high, "step": max(1, step), "default": usual, "value": now[0], "inactive": bool(now[1] & _AUTO)}
+    except OSError:
+        pass
+    return out
+
+
+def detect_caps(dev, screen=False):
+    """What a camera can do by itself: zoom, pan/tilt, auto-focus and manual focus. (DirectShow has no flip.)"""
+    can = {} if screen else list_ctrls(dev)
+    span = lambda name: tuple(can[name][k] for k in ("min", "max", "step", "default")) if name in can else None
+    zoom = span("zoom_absolute")
+    return {"hw_zoom": zoom, "hw_pan": {k: span(c) if zoom else None for k, c in HW_PAN_CTRL_ALL.items()},
+            "hw_flip": {"flip_h": False, "flip_v": False},
+            "hw_af": "focus_automatic_continuous" if "focus_automatic_continuous" in can else None, "hw_focus": span("focus_absolute")}
 
 
 def set_camera_control(device, name, value):
-    return subprocess.CompletedProcess([], 1, "", "camera controls are not available on Windows yet")
+    """Change one control of a camera. Returns it like a program that has ended: its return code and its message."""
+    why = "the camera does not have it"
+    try:
+        if name in _CONTROLS:
+            part, number, auto = _CONTROLS[name]
+            with _camera(device) as camera:
+                now = camera.get(part, number)
+                if now is not None:
+                    done = camera.set(part, number, now[0], _AUTO if value else _MANUAL) if auto else camera.set(part, number, int(value), _MANUAL)
+                    why = "" if done else "the camera did not accept it"
+    except OSError as e:
+        why = str(e)
+    return subprocess.CompletedProcess([], 1 if why else 0, "", why)
 
 
 def read_camera_control(device, name):
-    return None
+    """The value a control of a camera has now, or None."""
+    part, number, auto = _CONTROLS.get(name, ("", 0, False))
+    with _camera(device) as camera:
+        now = camera.get(part, number)
+    return None if now is None else int(bool(now[1] & _AUTO)) if auto else now[0]
 
 
 def grab_zoom_frame(device, res, fps, out_png, zoom_value, seconds=5):
-    return 1, "camera controls are not available on Windows yet"
+    """Record from the camera for a few seconds with its own zoom at zoom_value (set again once it runs, because cameras may forget it) and
+    keep the last picture. Returns (ffmpeg's exit code, its error text)."""
+    set_camera_control(device, "zoom_absolute", zoom_value)
+    p = subprocess.Popen(native(["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-f", "v4l2", "-input_format", CAM_FORMAT.get(device, "mjpeg"),
+                                 "-video_size", res, "-framerate", str(fps), "-i", device, "-vf", "fps=2,scale=320:-2", "-update", "1", "-t", str(seconds), out_png]),
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **TEXT)
+    for wait in (0.4, 0.8, 1.3):
+        time.sleep(wait)
+        set_camera_control(device, "zoom_absolute", zoom_value)
+    try:
+        return p.returncode if p.poll() is not None else p.wait(seconds + 20), p.stderr.read()
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
+        return 1, "the camera did not answer in time"
 
 
 def list_loopbacks():
@@ -549,8 +682,8 @@ def real_size(connector, w, h, scale, desktop):
     return round(w * scale), round(h * scale)
 
 
-# only for Linux: a shared Wayland screen, the menu and the tray icon
-current_modes = kernel_modes = feeder_cmd = feeder_started = probe_stream = ScreenPortal = TRAY_CODE = write_tray_icon = None
+# only for Linux: a shared Wayland screen, and the code of its tray icon
+current_modes = kernel_modes = feeder_cmd = feeder_started = probe_stream = ScreenPortal = TRAY_CODE = None
 
 
 def host_env():
@@ -1011,6 +1144,65 @@ def default_videos_dir():
     return os.path.join(os.path.expanduser("~"), "Videos")
 
 
+class _Tray:
+    """The icon near the clock while ffrec is hidden, made with Qt. It behaves like the program that does this on Linux (see TRAY_CODE in
+    linux.py): it says READY, FAIL, stop or show, hears "label ...", and goes away when its stdin is closed."""
+
+    def __init__(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+        from PySide6.QtWidgets import QMenu, QSystemTrayIcon
+        self.said, self.ended, self.stdin, self.stderr = queue.Queue(), False, self, io.BytesIO()
+        self.stdout = iter(self.said.get, None)
+        dot = QPixmap(64, 64)
+        dot.fill(Qt.transparent)
+        with QPainter(dot) as paint:
+            paint.setRenderHint(QPainter.Antialiasing)
+            paint.setPen(Qt.NoPen)
+            paint.setBrush(QColor("#dc2626"))
+            paint.drawEllipse(4, 4, 56, 56)
+        self.menu = QMenu()
+        self.info = self.menu.addAction("Recording")
+        self.info.setEnabled(False)
+        self.menu.addAction("■  Stop recording").triggered.connect(lambda: self.said.put(b"stop"))
+        self.menu.addAction("Show ffrec window").triggered.connect(lambda: self.said.put(b"show"))
+        self.icon = QSystemTrayIcon(QIcon(dot))
+        self.icon.setToolTip("ffrec is recording")
+        self.icon.setContextMenu(self.menu)
+        self.icon.activated.connect(lambda why: why == QSystemTrayIcon.DoubleClick and self.said.put(b"show"))
+        self.icon.show()
+        self.said.put(b"READY" if QSystemTrayIcon.isSystemTrayAvailable() else b"FAIL Windows shows no tray icons now.")
+
+    def write(self, data):
+        text = data.decode("utf-8", "replace").strip()
+        if text.startswith("label ") and not self.ended:
+            self.info.setText(text[6:])
+            self.icon.setToolTip("ffrec: " + text[6:][:100])                     # (Windows takes 127 letters)
+
+    def flush(self):
+        pass
+
+    def close(self):
+        if not self.ended:
+            self.ended = True
+            self.icon.hide()
+            self.icon.deleteLater()
+            self.menu.deleteLater()
+            self.said.put(None)
+    kill = close
+
+    def poll(self):
+        return 0 if self.ended else None
+
+    def wait(self, timeout=None):
+        return 0
+
+
+def start_tray(code):
+    """Show the tray icon; returns what can be asked and stopped like the program of Linux."""
+    return _Tray()
+
+
 def user_temp_dir(name):
     """A folder for small temporary files; the temporary folder is that of the user already. It may not exist yet."""
     return os.path.join(tempfile.gettempdir(), f"ffrec-{name}")
@@ -1027,4 +1219,4 @@ def show_in_folder(path):
 
 
 def notify(text):
-    """(The window shows a message of its own, and is never hidden here.)"""
+    """(The window comes back by itself, with a message of its own.)"""

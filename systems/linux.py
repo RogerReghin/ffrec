@@ -8,6 +8,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -22,7 +23,7 @@ __all__ = [
     "kernel_modes", "KNOWN_ERRORS", "LACKS", "Link", "links_for", "list_ctrls", "list_loopbacks",
     "list_microphones", "list_screens", "list_speakers", "_list_v4l2_cameras", "MENU_ENTRY", "mic_stream", "native", "notify", "open_path", "probe_stream",
     "PROGRAM", "read_camera_control", "real_size", "SCREEN_APART", "ScreenPortal", "session_type", "set_camera_control", "show_in_folder",
-    "source_info", "source_start", "started", "STDIN", "stop_ffmpeg", "TEXT", "TRAY_CODE", "user_temp_dir", "write_tray_icon"
+    "source_info", "source_start", "started", "start_tray", "STDIN", "stop_ffmpeg", "TEXT", "TRAY_CODE", "user_temp_dir"
 ]
 
 DEFAULT_CAMERA = "/dev/video0"
@@ -911,6 +912,13 @@ def write_tray_icon(directory, name="ffrec-rec"):
     os.makedirs(directory, exist_ok=True)
     with open(os.path.join(directory, name + ".png"), "wb") as f:
         f.write(png)
+
+
+def start_tray(code):
+    """Start the tray icon: a program that says and hears what is written above TRAY_CODE. OSError: it cannot be started."""
+    icon_dir = user_temp_dir("tray")
+    write_tray_icon(icon_dir)
+    return subprocess.Popen([sys.executable, "-c", code, icon_dir, "ffrec-rec"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
 
 def detect_caps(dev, screen=False):

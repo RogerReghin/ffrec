@@ -48,7 +48,7 @@ from systems import (  # noqa: E402,F401         (the tests replace some of thes
     desktop_modes, detect_caps, detect_modes, feeder_cmd, feeder_started, find_font, find_fonts, gpu_present, grab_zoom_frame, HIDDEN_CAMS, host_env,
     HW_APIS, HW_FLIP_CTRL_ALL, HW_PAN_CTRL_ALL, HW_TESTED, INSTALL_FFMPEG, kernel_modes, KNOWN_ERRORS, LACKS, Link, links_for, list_ctrls, list_loopbacks, list_microphones, list_screens, list_speakers,
     _list_v4l2_cameras, MENU_ENTRY, mic_stream, native, notify, open_path, probe_stream, PROGRAM, read_camera_control, real_size, SCREEN_APART, ScreenPortal, session_type,
-    set_camera_control, show_in_folder, source_info, source_start, started, STDIN, stop_ffmpeg, TEXT, TRAY_CODE, user_temp_dir, write_tray_icon)
+    set_camera_control, show_in_folder, source_info, source_start, started, start_tray, STDIN, stop_ffmpeg, TEXT, TRAY_CODE, user_temp_dir)
 
 CONFIG_FILE = config_dir() + ".json"   # the single settings file of v31 and older
 PRESETS_FILE = os.path.join(config_dir(), "presets.json")
@@ -4495,8 +4495,8 @@ class Recorder:
         return out
 
     def _apply_hw_zoom(self):
-        """Set the camera's own zoom (and pan/tilt) through V4L2; works while the camera is
-        streaming. Anything v4l2-ctl complains about is shown in the log."""
+        """Set the camera's own zoom (and pan/tilt); works while the camera is
+        streaming. What goes wrong is shown in the log."""
         self._hw_after = None
         if not self._hw_mode():
             return
@@ -4529,14 +4529,14 @@ class Recorder:
                     r = set_camera_control(dev, name, val)
                     err = (r.stderr or "").strip()
                     if r.returncode != 0 or err:
-                        self.lines.put(LogLine(f"Camera {name} on {dev}: v4l2-ctl said: {err or 'exit code %s' % r.returncode}", "warning"))
+                        self.lines.put(LogLine(f"Camera {name} on {dev}: it was not set: {err or 'exit code %s' % r.returncode}", "warning"))
                     else:  # read it back: some cameras accept the command and ignore it
                         now = read_camera_control(dev, name)
                         if now is not None and now != int(val):
                             self.lines.put(LogLine(f"Camera {name} on {dev}: sent {val} but the camera reports "
                                                    f"{now} (it did not accept the value).", "warning"))
                 except Exception as e:
-                    self.lines.put(LogLine(f"Camera {name}: could not run v4l2-ctl ({e})", "error"))
+                    self.lines.put(LogLine(f"Camera {name}: it could not be set ({e})", "error"))
         threading.Thread(target=run, daemon=True).start()
 
     def _prepare_camera(self):
@@ -6333,12 +6333,8 @@ class Recorder:
     def _tray_start(self):
         """Start the tray icon; the windows are hidden as soon as the icon is confirmed to be there."""
         self._tray_stop()
-        icon_dir = user_temp_dir("tray")
         try:
-            write_tray_icon(icon_dir)
-            p = subprocess.Popen([sys.executable, "-c", TRAY_CODE, icon_dir, "ffrec-rec"],
-                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                 stderr=subprocess.PIPE)
+            p = start_tray(TRAY_CODE)
         except OSError as e:
             self._no_tray(f"System tray: could not start ({e}).")
             return

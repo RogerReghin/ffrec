@@ -154,6 +154,37 @@ class Beeps:
 windows._Loopback = Beeps
 
 
+class MadeUp:
+    """In place of _Camera: a camera with a zoom, a tilt, both kinds of focus and some controls of the picture."""
+    can = {("camera", 3): (100, 500, 10, 100, 2), ("camera", 1): (-36, 36, 1, 0, 2), ("camera", 6): (0, 250, 5, 20, 3), ("picture", 0): (0, 255, 1, 128, 2),
+           ("picture", 7): (2800, 6500, 10, 4600, 3), ("picture", 1): (5, 5, 1, 5, 2)}
+    now, asked, open = {}, [], 0
+
+    def __init__(self, name):
+        if name != CAM:
+            raise OSError("the camera is not connected")
+        MadeUp.open += 1
+
+    def range(self, part, number):
+        return self.can.get((part, number))
+
+    def get(self, part, number):
+        return self.now.setdefault((part, number), (self.can[part, number][3], self.can[part, number][4] & 1 or 2)) if (part, number) in self.can else None
+
+    def set(self, part, number, value, mode):
+        self.asked.append((part, number, value, mode))
+        low, high = self.can[part, number][:2]
+        if low <= value <= high:
+            self.now[part, number] = value, mode
+        return low <= value <= high
+
+    def close(self):
+        MadeUp.open -= 1
+
+
+windows._Camera = MadeUp
+
+
 def beeps(path):
     """The seconds at which the beeps of a file begin."""
     r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af", "silencedetect=n=-30dB:d=0.3", "-f", "null", "-"], capture_output=True, text=True)
@@ -170,6 +201,28 @@ def length(path):
 
 # ------------------------------------------------------------------ 3. connections, and stopping
 if PART == "":
+    # the controls of the camera itself
+    can = windows.list_ctrls(CAM)
+    check("3c1 the controls of a camera, with the names of Linux", can == {
+        "zoom_absolute": {"type": "int", "min": 100, "max": 500, "step": 10, "default": 100, "value": 100, "inactive": False},
+        "tilt_absolute": {"type": "int", "min": -36, "max": 36, "step": 1, "default": 0, "value": 0, "inactive": False},
+        "focus_automatic_continuous": {"type": "bool", "default": 1, "value": 1, "inactive": False},
+        "focus_absolute": {"type": "int", "min": 0, "max": 250, "step": 5, "default": 20, "value": 20, "inactive": True},
+        "brightness": {"type": "int", "min": 0, "max": 255, "step": 1, "default": 128, "value": 128, "inactive": False},
+        "white_balance_automatic": {"type": "bool", "default": 1, "value": 1, "inactive": False},
+        "white_balance_temperature": {"type": "int", "min": 2800, "max": 6500, "step": 10, "default": 4600, "value": 4600, "inactive": True}}, str(can))
+    check("3c2 what ffrec makes of them", windows.detect_caps(CAM) == {"hw_zoom": (100, 500, 10, 100), "hw_pan": {"pan_x": None, "pan_y": (-36, 36, 1, 0)},
+          "hw_flip": {"flip_h": False, "flip_v": False}, "hw_af": "focus_automatic_continuous", "hw_focus": (0, 250, 5, 20)}, str(windows.detect_caps(CAM)))
+    none = {"hw_zoom": None, "hw_pan": {"pan_x": None, "pan_y": None}, "hw_flip": {"flip_h": False, "flip_v": False}, "hw_af": None, "hw_focus": None}
+    check("3c3 a screen, a camera that is a program, and one that is gone have none", windows.detect_caps(CAM, True) == windows.detect_caps(cams["Made by a program"])
+          == windows.detect_caps(cams["Desk Camera (2)"]) == none)
+    done = [windows.set_camera_control(CAM, n, x) for n, x in (("zoom_absolute", 300), ("focus_automatic_continuous", 0), ("focus_absolute", 60), ("zoom_absolute", 900), ("gain", 3))]
+    check("3c4 they are set", [r.returncode for r in done] == [0, 0, 0, 1, 1] and [windows.read_camera_control(CAM, n) for n in (
+        "zoom_absolute", "focus_automatic_continuous", "focus_absolute", "gain")] == [300, 0, 60, None] and all(r.stderr for r in done[3:]) and MadeUp.open == 0, str(done) + str(MadeUp.now))
+    windows.set_camera_control(CAM, "focus_automatic_continuous", 1)
+    check("3c5 the automatic focus comes back", windows.read_camera_control(CAM, "focus_automatic_continuous") == 1 and MadeUp.asked[-1] == ("camera", 6, 60, 1), str(MadeUp.asked))
+    MadeUp.now.clear()
+
     # the timeline of the system sound: (time, how many samples)
     form = windows.SoundForm()
     line, short = windows.Timeline(form, 100.0), lambda parts: [(round(t, 4), len(x) // form.frame) for t, x in parts]
@@ -376,11 +429,40 @@ if PART == "record":
     check("4h their start times are compared", bool(m) and abs(int(m.group(1))) < 3000, log[-800:])
     check("4i the log shows the command of Windows", "-f dshow" in log or "lavfi" in log)
     w.close()
+    # the tray icon: all windows are hidden, and its menu shows them and stops the recording
+    from PySide6.QtWidgets import QSystemTrayIcon
+    there, seen = QSystemTrayIcon.isSystemTrayAvailable, []
+    QSystemTrayIcon.isSystemTrayAvailable = staticmethod(lambda: True)
     w = window(tray_hide=True, vcam_on=True, vcam_dev="/dev/video10")
-    ready = w.pages["preview"].get("cfg_rec_preview").isEnabled()
+    e = w.engine
+
+    def menu():
+        icon, act = e.tray, {a.text().strip("■ "): a for a in e.tray.menu.actions()}
+        seen.extend([w.isVisible(), icon.icon.isVisible() or not REAL, icon.info.text()])
+        act["Show ffrec window"].trigger()
+        seen.append(pump(3, w.isVisible))
+        act["Stop recording"].trigger()
+        seen.append(pump(8, lambda: e.proc is None))
+        seen.append(icon.poll() == 0 and e.tray is None)
+    got, log = record(w, 2.5, menu)
+    check("4i2 a preset of Linux that hides the windows and has a virtual webcam: it records, with an icon in the tray", len(got) == 2 and seen[:2] == [False, True]
+          and "REC" in seen[2] and seen[3:] == [True] * 3 and w.isVisible() and "tray icon" in log and "v4l2" not in log, f"{seen} {got} " + str([x for x in log.splitlines() if "v4l2" in x or "tray" in x]))
+    QSystemTrayIcon.isSystemTrayAvailable = staticmethod(lambda: False)
     got, log = record(w, 1)
-    check("4i2 a preset of Linux that hides the windows and has a virtual webcam: it records, with the window open", len(got) == 2 and ready and w.isVisible()
-          and not w.isMinimized() and "v4l2" not in log and w.engine.v["tray_hide"].get(), str(got) + log[-600:])
+    check("4i3 Windows shows no tray icons: the windows are minimized, and come back", len(got) == 2 and "no tray icons" in log and w.isVisible() and not w.isMinimized(), log[-600:])
+    QSystemTrayIcon.isSystemTrayAvailable = there
+    w.close()
+    # the zoom of the camera itself
+    MadeUp.now.clear()
+    w = window(zoom_mode=core.ZOOM_CAMERA, zoom_hw=250, autofocus=False, focus=40)
+    got, log = record(w, 1)
+    check("4i4 the camera gets its zoom and its focus, and the picture is not zoomed again", MadeUp.now.get(("camera", 3)) == (250, 2) and MadeUp.now.get(("camera", 6)) == (40, 2)
+          and "crop=" not in log and "was not set" not in log and len(got) == 2, f"{MadeUp.now} " + log[-600:])
+    png = str(tmp / "zoom.png")
+    was_native, windows.native = windows.native, core.native
+    rc, err = windows.grab_zoom_frame(CAM, "640x480", 30, png, 400, 3)
+    windows.native = was_native
+    check("4i5 the zoom check has its picture", rc == 0 and os.path.exists(png) and MadeUp.now[("camera", 3)] == (400, 2), err)
     w.close()
 
     screen = next(x for x in v.cam_labels if x.startswith("Screen"))
@@ -515,6 +597,9 @@ if PART == "real":
     check("6c a font", os.path.exists(real.find_font()))
     fonts = real.find_fonts()
     check("6c2 the list of fonts", len(fonts) > 10 and "Arial" in fonts and all(os.path.exists(p) for p in fonts.values()), str(list(fonts.items())[:20]))
+    check("6c3 the controls of the cameras are asked for", real.list_ctrls("@device_pnp_none") == {} and "not connected" in real.set_camera_control("@device_pnp_none", "zoom_absolute", 1).stderr,
+          real.set_camera_control("@device_pnp_none", "zoom_absolute", 1).stderr)
+    print("     controls:", {n: list(real.list_ctrls(d)) for n, d in real._list_v4l2_cameras()})
     print("     microphone:", repr(real._default_microphone()), " speakers:", real.list_speakers(), " cameras:", real._list_v4l2_cameras())
     check("6d the clock of DirectShow", abs(real.clock_shift(new=True) - (time.time() - time.monotonic())) < 5, f"{real.clock_shift()} {time.time() - time.monotonic()}")
     with wave.open(str(tmp / "s.wav"), "wb") as f:

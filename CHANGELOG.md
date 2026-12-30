@@ -5,9 +5,8 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 
 ## v1.xx.x (the Windows port, no version chosen yet)
 - First version for Windows 10 and 11 (`systems/windows.py`), for trying out: cameras and microphones, the screen or a part of it, preview,
-  effects, layouts, presets, network cameras and video files. Not there yet: the controls of the camera itself (zoom,
-  focus, image), the tray icon and the virtual webcam; their fields are not shown,
-  and a preset from Linux that uses them records without them.
+  effects, layouts, presets, network cameras and video files. Not there yet: a single window as the picture, AV1 on the
+  graphics card and the virtual webcam; its fields are not shown, and a preset from Linux that uses it records without it.
 - Hardware encoding on Windows, H.264 and H.265: AMD, Intel, NVIDIA and Media Foundation. Each one is tried when ffrec starts, and only those that
   work are offered. "Automatic" takes the first of them, or the processor when there is none.
 - GitHub makes `ffrec.vX.Y.Z.windows.zip`, with its own Python, Qt and ffmpeg.
@@ -28,6 +27,9 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 - Windows: the system sound is recorded as on Linux, without "Stereo Mix": ffrec asks Windows for what the default speakers or headphones play. It goes on when
   another device is chosen during the recording. A program that uses the sound device for itself alone cannot be heard in it.
 - Windows: "Raw to disk" also works for only a screen in its full size without sound. It failed.
+- Windows: "Automatically hide all windows before recording starts" works, with an icon near the clock that shows them again and stops the recording.
+  Windows 11 can keep that icon behind the arrow "^".
+- Windows: the camera's own zoom, pan, tilt, focus and picture settings (brightness, white balance...) can be used, when the camera has them.
 - ffrec has a license now: MIT.
 - `packaging/windows/check_pc.cmd` tells what ffrec can use on a Windows PC: cameras, microphones, screens, graphics cards and encoders.
 
