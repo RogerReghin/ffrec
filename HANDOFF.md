@@ -4,19 +4,20 @@ Last updated 2026-12-30. Update this file when something here changes.
 
 ## Versions
 
-- **The Windows port goes on** since 2026-12-30: see the next section. It has no version yet, `v1.xx.x`, until the user chooses one.
-- **v1.xx.x**, step 2b of `PORTING.md`, the first version for Windows. `native()` in `systems/` turns a finished
+- **v1.66.0 is the next release**, for Linux and Windows together (chosen by the user on 2026-12-30). It is on `windows-port`; not released yet: see the next section.
+- **v1.66.0**, step 2b of `PORTING.md`, the first version for Windows. `native()` in `systems/` turns a finished
   command (v4l2, pulse, x11grab) into the one for the system; on Linux it changes nothing. Tested on Linux with made-up DirectShow devices
-  (`t_qt_windows.py`). **Not tried on a real Windows PC yet**: the calls to Windows itself (screens, default microphone, playing sound), and
-  everything with real cameras and microphones.
-- **v1.xx.x, the noise reductions** (Linux too). `learn_noise` in `ffrec.py`: `afftdn` prints its noise profile (`bn=`) after the commands `sn start` and `sn stop`; that
+  (`t_qt_windows.py`). The user tried it with real cameras, microphones and network
+  cameras on Windows 10 and 11, up to the noise reductions. **Not tried on a real Windows PC yet**: what came after that, namely the system sound, "Raw to disk" of only
+  a screen, H.265 on the graphics card, the tray icon, and the zoom, focus and picture settings of a camera.
+- **v1.66.0, the noise reductions** (Linux too). `learn_noise` in `ffrec.py`: `afftdn` prints its noise profile (`bn=`) after the commands `sn start` and `sn stop`; that
   goes into the preset as `nt=custom:bn=...`, so the silence is recorded once and not in every recording. The noise floor is the lowest `nf` with which that silence is
   reduced by 18 of 20 dB, found by trying. The noise is learned behind the effects before it (`learn_input`, `on_learn` in `qt/pages_fx.py`); the final mix takes the source
   of the sound test. Measured with made-up noise of -46 dB and a synthetic voice, the same with ffmpeg 6.1 and 8.1: in the pauses 1.4 dB less noise with the usual settings and
   6 to 8 dB with the learned ones; during the voice 8 dB less hiss, but the low tones under the voice stay. `afftdn` delays the sound by 25 ms, `arnndn` by 10.
   In the catalogue of effects, `only` hides a setting until another one has a certain value, `tips` are the tooltips, and `before` reads older presets. The presets "Clean voice" and
   "Streaming" are as they were: without learning, their noise reduction does little. Tried by the user with real microphones on both Windows PCs.
-- Before that, also v1.xx.x: step 2a of `PORTING.md`. `Link` and `links_for` in `systems/linux.py` are the pipes with ffmpeg
+- Before that, also v1.66.0: step 2a of `PORTING.md`. `Link` and `links_for` in `systems/linux.py` are the pipes with ffmpeg
   (`SourceFeed`, played sound, windows of single cameras); `PROGRAM` and `TEXT` are the options of every program that is started.
 - **v1.65.14**, on `main` and published on GitHub on 2026-12-29, with both AppImages (ffmpeg 6.1 and 8): `afx_mic` is a dict per microphone, like `vfx` (`mic_stacks` also reads the
   one list of older presets, for every microphone); `cb_fxmic` replaces the two radio buttons. `find_fonts` in `systems/` lists the fonts, and the preset
@@ -88,7 +89,6 @@ Last updated 2026-12-30. Update this file when something here changes.
 ## The Windows port: where it stands, 2026-12-30
 
 Everything is on the branch `windows-port`; `main` has nothing of it. `PORTING.md` has the plan (this is step 2b) and what was found out.
-The titles of its first two commits say v1.66.0, which was never released: that number is free.
 
 What there is:
 
@@ -164,7 +164,7 @@ To go on, in this order:
    - The encoder engine "Automatic" (Video tab).
    - Listen, a text effect, a layout, a preset; a video file as a camera, paused during a recording.
    - A folder with an accent or a `'` in its name; "open file" and "open folder".
-4. Then step 3 of `PORTING.md`, a version, and a job that puts the .zip in the release.
+4. `windows-port` goes into `main`, then the tag v1.66.0: the draft release has both AppImages and the .zip. Try all three, then publish.
 
 Still open: the .zip contains an ffmpeg under the GPL (its license and the address of its source code are in it); the program is not signed, so SmartScreen warns.
 
@@ -242,12 +242,13 @@ Still open: the .zip contains an ffmpeg under the GPL (its license and the addre
   A release gets both AppImages, `ffrec.vX.Y.Z.appimage` and `ffrec.vX.Y.Z-ffmpeg8.appimage`, and only when everything passed with both.
   Decided on 2026-12-29. The job that makes the draft ran for the first time with the tag v1.65.14, and worked.
 - Qt (`.github/actions/setup/action.yml`) and the tools (`packaging/get_tools.sh`) have fixed versions.
-- For Windows and macOS: a `build` job for each, whose files the `release` job also takes.
+- A tag also runs `windows.yml` (the job `windows` of `appimage.yml`), and the draft gets the .zip too: only when everything passed on both systems. Not run yet with a tag.
+- For macOS: a `build` job, whose files the `release` job also takes.
 
 ## To check on the real machine
 
-- v1.xx.x: the system sound on both Windows PCs: alone, with the screen, with a microphone, with nothing played for a while, and when headphones are plugged in during the recording.
-- v1.xx.x (Windows port), on Linux: a short try of everything that uses the pipes: listening, pausing, and the windows of single cameras.
+- v1.66.0: the system sound on both Windows PCs: alone, with the screen, with a microphone, with nothing played for a while, and when headphones are plugged in during the recording.
+- v1.66.0 (Windows port), on Linux: a short try of everything that uses the pipes: listening, pausing, and the windows of single cameras.
 - v1.65.9: pause a real RTSP camera (network cameras and files were tried).
 - v1.65.8: a real camera, encoded by the graphics card, in front of a background video, also one of 4K.
 - A real recording with a real camera and microphone.

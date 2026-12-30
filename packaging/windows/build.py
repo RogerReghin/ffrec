@@ -28,9 +28,14 @@ OTHER_SYSTEMS = {"fcntl", "winsound", "winreg", "gi", "gi.repository", "PIL", "a
 README = """ffrec {version} for Windows 10 and 11
 ===================================
 
-Start it with ffrec.exe. Keep all the files of this folder together. There is nothing to install.
+1. Unpack the .zip first: right-click it and choose Extract All. ffrec cannot start from inside the .zip.
+2. Open the folder "ffrec" and double-click ffrec.exe. There is nothing to install.
+3. Windows may show "Windows protected your PC", because the program is not signed: choose More info, then Run anyway.
 
-Windows may show "Windows protected your PC", because the program is not signed: choose More info, then Run anyway.
+Keep all the files of this folder together. You can put the folder where you like. To find ffrec in the Start menu: right-click ffrec.exe, Pin to Start.
+A new version: unpack it into a new folder and delete the old one. Your presets stay. To remove ffrec, delete its folder.
+
+ffrec hides itself while it records, when that is chosen: the red dot near the clock (maybe behind the arrow ^) brings it back and stops the recording.
 
 If the cameras or microphones cannot be opened: Windows settings, Privacy (Windows 11: Privacy & security), Camera and Microphone:
 desktop apps must be allowed to use them.

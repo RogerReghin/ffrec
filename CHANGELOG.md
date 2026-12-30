@@ -3,8 +3,9 @@
 Every version is one commit; `git diff vA..vB` (by commit) shows the exact changes.
 Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 
-## v1.xx.x (the Windows port, no version chosen yet)
-- First version for Windows 10 and 11 (`systems/windows.py`), for trying out: cameras and microphones, the screen or a part of it, preview,
+## v1.66.0
+- ffrec is for Linux and for Windows from now on, with the same version for both.
+- First version for Windows 10 and 11 (`systems/windows.py`): cameras and microphones, the screen or a part of it, preview,
   effects, layouts, presets, network cameras and video files. Not there yet: a single window as the picture, AV1 on the
   graphics card and the virtual webcam; its fields are not shown, and a preset from Linux that uses it records without it.
 - Hardware encoding on Windows, H.264 and H.265: AMD, Intel, NVIDIA and Media Foundation. Each one is tried when ffrec starts, and only those that

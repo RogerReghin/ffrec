@@ -1,6 +1,6 @@
 # ffrec
 
-A Python UI for using ffmpeg to record cameras and screens with audio, on Linux. A first version for Windows 10 and 11 is being tried out.
+A Python UI for using ffmpeg to record cameras and screens with audio, on Linux and on Windows 10 and 11.
 
 ffrec is a Python program with a Qt window that builds and runs ffmpeg commands for you. It was
 made on Zorin OS 18 (Ubuntu 24.04, GNOME on Wayland) with a USB webcam, and keeps a flat, plain look.
@@ -52,11 +52,13 @@ delete `~/.local/share/applications/ffrec.desktop`.
 
 `qt/README.md` tells how to change the layout of the window.
 
-## Windows (being tried out)
+## Windows
 
-There is no release for Windows yet. GitHub builds a `ffrec.vX.Y.Z.windows.zip` for every push to the branch `windows-port`
-(`.github/workflows/windows.yml`); it is under "Artifacts" of that run. Unpack the whole folder and start `ffrec.exe`; there is nothing
-to install. The program is not signed, so Windows may show "Windows protected your PC": More info, then Run anyway.
+1. Download `ffrec.vX.Y.Z.windows.zip` from the [Releases](https://github.com/RogerReghin/ffrec/releases) page.
+2. Right-click it and choose *Extract All*. (ffrec cannot start from inside the .zip.)
+3. Open the folder `ffrec` and start `ffrec.exe`. There is nothing to install.
+
+The program is not signed, so Windows may show "Windows protected your PC": *More info*, then *Run anyway*. For a new version, unpack it into a new folder; your presets stay.
 
 Not on Windows yet: single windows and the virtual webcam. Hardware encoding is for H.264
 and H.265, and only what works on the PC is offered.
@@ -102,7 +104,7 @@ ffmpeg, GStreamer and the helper tools inside). See the comments in the script f
 
 GitHub builds it too (`.github/workflows/appimage.yml`), on Ubuntu 24.04 and after all the tests:
 
-- A tag with the version, such as `v1.66.0`, makes a draft release with both AppImages and the notes of `CHANGELOG.md`.
+- A tag with the version, such as `v1.66.0`, makes a draft release with both AppImages, the .zip for Windows and the notes of `CHANGELOG.md`.
 - "Run workflow" on the Actions page only builds it, to try it: it is under "Artifacts" of that run.
 
 Everything is tested and built twice: with the ffmpeg 6.1 of Ubuntu 24.04, and with ffmpeg 8, which Ubuntu 24.04 does not have

@@ -18,7 +18,7 @@ gets to Windows and macOS.
 - A delivery is the source code (`APP_VERSION` in `ffrec.py` is the version). Go up one version per delivery, unless told to
   stay on the current one.
 - Build the AppImage (`ffrec.v1.NN.P.appimage`) only when asked. A release is made by GitHub, from a tag with the version
-  (`.github/workflows/appimage.yml`): the user pushes the tag, tries the two files of the draft release (ffmpeg 6.1 and 8) and publishes it.
+  (`.github/workflows/appimage.yml`): the user pushes the tag, tries the three files of the draft release (two AppImages, with ffmpeg 6.1 and 8, and the Windows .zip) and publishes it.
   New system packages go into `packaging/ubuntu-packages.txt`. The tests and the build also run with ffmpeg 8 (`packaging/build_ffmpeg.sh`):
   something new that ffrec asks of ffmpeg may need a library in its `configure` line.
 - The Windows .zip is made and tested by GitHub on every push to `windows-port` (`.github/workflows/windows.yml`).

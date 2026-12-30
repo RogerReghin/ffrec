@@ -1,6 +1,6 @@
-# Tests ffrec and builds its AppImage.
+# Tests ffrec and builds its AppImages; for a release also its .zip for Windows (see windows.yml).
 #   There are two: ffrec.vX.Y.Z.appimage with ffmpeg 6.1, and ffrec.vX.Y.Z-ffmpeg8.appimage with ffmpeg 8.
-#   A tag such as v1.66.0 also makes a DRAFT release with both: try the files, then press Publish on GitHub.
+#   A tag such as v1.66.0 also makes a DRAFT release with these and the .zip: try the files, then press Publish on GitHub.
 #   "Run workflow" on the Actions page only builds: the AppImages are under "Artifacts" of that run.
 name: AppImage
 
@@ -98,9 +98,14 @@ jobs:
           path: ${{ runner.temp }}/logs
           if-no-files-found: ignore
 
+  windows:
+    if: github.ref_type == 'tag'
+    needs: version
+    uses: ./.github/workflows/windows.yml
+
   release:
     if: github.ref_type == 'tag'
-    needs: [version, test, build]
+    needs: [version, test, build, windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -118,9 +123,13 @@ jobs:
           pattern: appimage*
           merge-multiple: true
           path: files
+      - uses: actions/download-artifact@v8
+        with:
+          name: ffrec-windows
+          path: files
       - name: Draft release
         run: |
-          (cd files && ls && test -f "ffrec.$VERSION.appimage" && test -f "ffrec.$VERSION-ffmpeg8.appimage" && sha256sum --check ./*.sha256)
+          (cd files && ls && test -f "ffrec.$VERSION.appimage" && test -f "ffrec.$VERSION-ffmpeg8.appimage" && test -f "ffrec.$VERSION.windows.zip" && sha256sum --check ./*.sha256)
           state=$(gh release view "$VERSION" --json isDraft --jq .isDraft 2>/dev/null || echo none)
           if [ "$state" = false ]; then
             echo "::error::$VERSION is published already. Its files are not replaced."; exit 1
@@ -131,4 +140,4 @@ jobs:
             python3 packaging/release_notes.py "$VERSION" "$before" > notes.md
             gh release create "$VERSION" files/* --draft --verify-tag --title "ffrec $VERSION" --notes-file notes.md
           fi
-          echo "The draft of $VERSION is ready: try both AppImages, then publish it on the Releases page." >> "$GITHUB_STEP_SUMMARY"
+          echo "The draft of $VERSION is ready: try both AppImages and the .zip, then publish it on the Releases page." >> "$GITHUB_STEP_SUMMARY"
