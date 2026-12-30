@@ -266,8 +266,22 @@ class EffectStackWidget(QWidget):
                 row = self.form.rowCount() - 1
                 for part in (QFormLayout.LabelRole, QFormLayout.FieldRole):
                     self.form.itemAt(row, part).widget().setToolTip(tips[key])
+        if "note" in spec:
+            text, address = spec["note"]
+            note = QLabel(f'{text} <a href="{address}">{address}</a>')
+            note.setObjectName("fx_note")
+            note.setWordWrap(True)
+            note.setTextInteractionFlags(Qt.TextBrowserInteraction)              # (it can also be copied)
+            note.linkActivated.connect(self.open_link)
+            self.form.addRow(note)
         even_out(self.grp)
         guard_wheel(self.grp)
+
+    def open_link(self, address):
+        try:
+            self.core.open_path(address)
+        except OSError:                          # (the address can be read and copied)
+            pass
 
     def _again(self, key):
         """The settings once more, after a choice that decides which ones there are."""

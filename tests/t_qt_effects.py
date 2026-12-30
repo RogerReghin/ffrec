@@ -543,6 +543,11 @@ child("fx_model").setCurrentText(core.RNN_LQ)
 app.processEvents()
 app.processEvents()
 seen += [child("fx_file") is None]
+opened = []
+was_open, core.open_path = core.open_path, opened.append
+child("fx_note").linkActivated.emit("https://github.com/GregorR/rnnoise-models")
+core.open_path = was_open
+check("3u where more models are, with a link that opens", "More models" in child("fx_note").text() and opened == ["https://github.com/GregorR/rnnoise-models"], str(opened))
 check("3t the model: two included ones, or a file that is asked for", all(seen), str(seen))
 w.close()
 

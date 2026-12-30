@@ -297,7 +297,8 @@ VAAPI_ENCODERS = {"H.264": "h264_vaapi", "H.265 (HEVC)": "hevc_vaapi", "AV1": "a
                   "VP9": "vp9_vaapi"}
 NVENC_ENCODERS = {"H.264": "h264_nvenc", "H.265 (HEVC)": "hevc_nvenc", "AV1": "av1_nvenc"}
 HW_ENCODERS = {"vaapi": VAAPI_ENCODERS, "nvenc": NVENC_ENCODERS,       # one for each of HW_APIS, by the name of its engine
-               **{e: {"H.264": f"h264_{e}", "H.265 (HEVC)": f"hevc_{e}"} for e in ("amf", "qsv", "mf")}}
+               "amf": {"H.264": "h264_amf", "H.265 (HEVC)": "hevc_amf"}, "qsv": {"H.264": "h264_qsv", "H.265 (HEVC)": "hevc_qsv"},
+               "mf": {"H.264": "h264_mf", "H.265 (HEVC)": "hevc_mf"}}
 HW_ENGINES = {"VAAPI": "vaapi", "NVENC": "nvenc", "AMD (AMF)": "amf", "Intel (Quick Sync)": "qsv", "NVIDIA (NVENC)": "nvenc",
               "Windows (Media Foundation)": "mf"}
 HW_AUTO = "Automatic"                            # as one of HW_APIS: the first of the others that works
@@ -1135,7 +1136,8 @@ AFX = {
             "link": "Which floor counts when the left and the right channel differ (only with \"Follow the noise\").",
             "output": "\"Only what is removed\" lets you hear what is taken away. Do not record with it."},
         "build": _afx_fft},
-    "arnndn": {"label": "Noise reduction (RNN, for voices)", "group": "Clean-up", "only": {"file": ("model", RNN_FILE)}, "before": _rnn_before, "params": [
+    "arnndn": {"label": "Noise reduction (RNN, for voices)", "group": "Clean-up", "only": {"file": ("model", RNN_FILE)}, "before": _rnn_before,
+        "note": ("More models, and newer versions of these, can be found on", "https://github.com/GregorR/rnnoise-models"), "params": [
         _C("model", "Model", [*RNN_MODELS, RNN_FILE], RNN_BD), ("file", "file", "RNNoise model (.rnnn)", "", "*.rnnn"),
         _N("mix", "Mix", -1.0, 1.0, 1.0)],
         "tips": {"mix": "1: only the cleaned sound. Lower: some of the original stays, which sounds more natural. Below 0: only a part of the removed noise."},

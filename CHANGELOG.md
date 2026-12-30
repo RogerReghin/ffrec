@@ -24,6 +24,7 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
   settings this effect does almost nothing when the noise is louder than -50 dB.
 - "Noise reduction (FFT)" has all the settings of ffmpeg now, each with an explanation under the mouse pointer. A reduction of 0 dB no longer makes the recording fail.
 - "Noise reduction (RNN)" works at once: two models for voices, "bd" and "lq", are part of ffrec, and another file can still be chosen. Its Mix goes down to -1.
+  A link under its settings shows where more models are.
 - Windows: the system sound is recorded as on Linux, without "Stereo Mix": ffrec asks Windows for what the default speakers or headphones play. It goes on when
   another device is chosen during the recording. A program that uses the sound device for itself alone cannot be heard in it.
 - Windows: "Raw to disk" also works for only a screen in its full size without sound. It failed.
