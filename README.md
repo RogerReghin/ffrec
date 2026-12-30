@@ -16,7 +16,7 @@ made on Zorin OS 18 (Ubuntu 24.04, GNOME on Wayland) with a USB webcam, and keep
   background picture or video, with its own sound or another audio file). Each camera and the background can also be saved by itself, in separate files or tracks. Per-camera zoom
   (camera's own or digital), pan/tilt, flip, crop, borders, shapes and picture frames, and a test button for each.
 - **Sound:** up to four microphones plus the system sound, per-source volume, a mixer per camera,
-  each sound in its own track as well, ducking, and sound effects, per microphone or on the final mix (high/low pass, noise reduction, gate, compressor, limiter, EQ, loudness).
+  each sound in its own track as well, ducking, and sound effects, per microphone or on the final mix (high/low pass, noise reduction that learns the noise of the room or uses a neural network, gate, compressor, limiter, EQ, loudness).
 - **Only sound:** with no camera or screen in use, it records an `.m4a`, `.opus`, `.flac` or `.mp3` file.
 - **Picture effects**, per camera or on the whole video: colour, curves, LUT, denoise, sharpen, blur,
   lens correction, vignette, text, clock, logo (also animated), green screen and more, with presets and a compare switch.
@@ -62,6 +62,11 @@ Not on Windows yet: the system sound, zoom and focus of the camera itself, singl
 only, and only what works on the PC is offered.
 
 The zip contains a separate build of ffmpeg by [gyan.dev](https://www.gyan.dev/ffmpeg/builds/), under the GPL version 3.
+
+## Noise models
+
+`models/bd.rnnn` and `models/lq.rnnn` are "beguiling-drafter" and "leavened-quisling" from
+[GregorR/rnnoise-models](https://github.com/GregorR/rnnoise-models), unchanged. Their author says there that the models are not subject to copyright.
 
 ## Tests
 

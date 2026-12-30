@@ -9,6 +9,13 @@ Last updated 2026-12-30. Update this file when something here changes.
   command (v4l2, pulse, x11grab) into the one for the system; on Linux it changes nothing. Tested on Linux with made-up DirectShow devices
   (`t_qt_windows.py`). **Not tried on a real Windows PC yet**: the calls to Windows itself (screens, default microphone, playing sound), and
   everything with real cameras and microphones.
+- **v1.xx.x, the noise reductions** (Linux too). `learn_noise` in `ffrec.py`: `afftdn` prints its noise profile (`bn=`) after the commands `sn start` and `sn stop`; that
+  goes into the preset as `nt=custom:bn=...`, so the silence is recorded once and not in every recording. The noise floor is the lowest `nf` with which that silence is
+  reduced by 18 of 20 dB, found by trying. The noise is learned behind the effects before it (`learn_input`, `on_learn` in `qt/pages_fx.py`); the final mix takes the source
+  of the sound test. Measured with made-up noise of -46 dB and a synthetic voice, the same with ffmpeg 6.1 and 8.1: in the pauses 1.4 dB less noise with the usual settings and
+  6 to 8 dB with the learned ones; during the voice 8 dB less hiss, but the low tones under the voice stay. `afftdn` delays the sound by 25 ms, `arnndn` by 10.
+  In the catalogue of effects, `only` hides a setting until another one has a certain value, `tips` are the tooltips, and `before` reads older presets. The presets "Clean voice" and
+  "Streaming" are as they were: without learning, their noise reduction does little. **To be tried with a real microphone.**
 - Before that, also v1.xx.x: step 2a of `PORTING.md`. `Link` and `links_for` in `systems/linux.py` are the pipes with ffmpeg
   (`SourceFeed`, played sound, windows of single cameras); `PROGRAM` and `TEXT` are the options of every program that is started.
 - **v1.65.14**, on `main` and published on GitHub on 2026-12-29, with both AppImages (ffmpeg 6.1 and 8): `afx_mic` is a dict per microphone, like `vfx` (`mic_stacks` also reads the
@@ -214,6 +221,7 @@ Still open: no licence is chosen for ffrec, and the .zip contains an ffmpeg unde
 
 ## To check on the real machine
 
+- v1.xx.x: "Learn the noise" (Effects tab, Sound) with a real microphone, on Linux and on Windows; how much noise is left during the voice, also with Smoothing 5 to 10.
 - v1.xx.x (Windows port), on Linux: a short try of everything that uses the pipes: listening, pausing, and the windows of single cameras.
 - v1.65.9: pause a real RTSP camera (network cameras and files were tried).
 - v1.65.8: a real camera, encoded by the graphics card, in front of a background video, also one of 4K.

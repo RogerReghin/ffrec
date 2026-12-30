@@ -1064,9 +1064,48 @@ def _afx_eq(p, c):
     return ",".join(parts) or "anull"
 
 
+RNN_BD, RNN_LQ, RNN_FILE = "Voice, noise of a recording (bd)", "Voice, noise of any kind (lq)", "Another file…"
+RNN_MODELS = {RNN_BD: "bd.rnnn", RNN_LQ: "lq.rnnn"}              # in the folder "models" of the program
+
+
 def _afx_rnn(p, c):
-    f = str(p.get("file", "")).strip()
+    name = RNN_MODELS.get(p["model"])
+    f = os.path.join(_HERE, "models", name) if name else str(p["file"]).strip()
     return f"arnndn=m={_fpath(f)}:mix={_n(p['mix'])}" if f and os.path.exists(f) else ""
+
+
+def _rnn_before(given):
+    """The effect in presets from before the included models: it had a file, or did nothing."""
+    return given if "model" in given or "file" not in given else {**given, "model": RNN_FILE}
+
+
+NOISE_OWN = "Learned, or own values"
+NOISE_TYPES = {"White (the same everywhere)": "white", "Vinyl": "vinyl", "Shellac": "shellac", NOISE_OWN: "custom"}
+NOISE_OUT = {"The cleaned sound": "output", "Only what is removed (to check)": "noise", "The original sound": "input"}
+NOISE_LINK = {"Lowest": "min", "Highest": "max", "Average": "average", "Each its own": "none"}
+
+
+def noise_bands(text):
+    """The noise of up to 15 bands in dB, as ffmpeg reads them, from what is in the field."""
+    found = re.findall(r"[-+]?\d+(?:\.\d+)?", str(text))[:15]
+    return "|".join(_n(max(-24.0, min(24.0, float(x))), 1) for x in found)
+
+
+def _afx_fft(p, c):
+    out = [f"afftdn=nr={_n(max(0.01, p['reduction']))}", f"nf={_n(p['floor'])}"]
+    kind, bands = NOISE_TYPES[p["type"]], noise_bands(p["bands"])
+    if kind == "custom" and bands:
+        out += ["nt=custom", f"bn={bands}"]
+    elif kind != "custom":
+        out += [f"nt={kind}"] if kind != "white" else []
+    for key, option, usual in (("residual", "rf", -38), ("adapt", "ad", 0.5), ("offset", "fo", 1), ("width", "bm", 1.25), ("smooth", "gs", 0)):
+        if abs(p[key] - usual) > 1e-6:
+            out.append(f"{option}={_n(p[key])}")
+    out += [f"{option}=1" for key, option in (("track", "tn"), ("track_res", "tr")) if p[key]]
+    for key, option, names, usual in (("link", "nl", NOISE_LINK, "min"), ("output", "om", NOISE_OUT, "output")):
+        if names[p[key]] != usual:
+            out.append(f"{option}={names[p[key]]}")
+    return ":".join(out)
 
 
 AFX = {
@@ -1074,11 +1113,32 @@ AFX = {
         _N("freq", "Cut below (Hz)", 20, 500, 80, 5)], "build": lambda p, c: f"highpass=f={_n(p['freq'])}"},
     "lowpass": {"label": "High cut (hiss)", "group": "Clean-up", "params": [
         _N("freq", "Cut above (Hz)", 2000, 20000, 12000, 100)], "build": lambda p, c: f"lowpass=f={_n(p['freq'])}"},
-    "afftdn": {"label": "Noise reduction (FFT)", "group": "Clean-up", "params": [
-        _N("reduction", "Reduction (dB)", 0, 40, 12, 1), _N("floor", "Noise floor (dB)", -80, -20, -50, 1)],
-        "build": lambda p, c: f"afftdn=nr={_n(p['reduction'])}:nf={_n(p['floor'])}"},
-    "arnndn": {"label": "Noise reduction (RNN, needs a model file)", "group": "Clean-up", "params": [
-        ("file", "file", "RNNoise model (.rnnn)", "", "*.rnnn"), _N("mix", "Mix", 0.0, 1.0, 1.0)],
+    "afftdn": {"label": "Noise reduction (FFT, can learn the noise)", "group": "Clean-up", "learn": True, "only": {"bands": ("type", NOISE_OWN)}, "params": [
+        _N("reduction", "Reduction (dB)", 0, 97, 12, 1), _N("floor", "Noise floor (dB)", -80, -20, -50, 1),
+        _C("type", "Kind of noise", NOISE_TYPES, "White (the same everywhere)"), ("text", "bands", "Noise of the 15 bands (dB)", ""),
+        _N("smooth", "Smoothing", 0, 50, 0, 1), _N("adapt", "Adaptivity", 0, 1, 0.5), ("bool", "track", "Follow the noise", False),
+        _N("offset", "Offset of the followed floor", -2, 2, 1, 0.05), ("bool", "track_res", "Follow the rest of the noise", False),
+        _N("residual", "Floor of the rest (dB)", -80, -20, -38, 1), _N("width", "Width of the bands", 0.2, 5, 1.25, 0.05),
+        _C("link", "Noise floor of the channels", NOISE_LINK, "Lowest"), _C("output", "Result", NOISE_OUT, "The cleaned sound")],
+        "tips": {
+            "reduction": "How much quieter the noise becomes. High values take a part of the voice too.",
+            "floor": "How loud the noise is. Sound below it counts as noise: too low, and nothing is removed. \"Learn the noise\" finds it.",
+            "type": "How the noise is divided over low and high tones.",
+            "bands": "From low to high tones, -24 to 24 dB each, with | between them. \"Learn the noise\" fills them in.",
+            "smooth": "Evens out the reduction of tones that are close to each other: fewer metallic sounds, but a less clear voice.",
+            "adapt": "How slowly the reduction follows the sound: 0 at once, 1 very slowly.",
+            "track": "Measures the noise floor again and again during the recording, for noise that changes.",
+            "offset": "Only for \"Follow the noise\": raises or lowers the floor that it finds.",
+            "track_res": "Reduces the noise down to the \"Floor of the rest\" instead of by \"Reduction\".",
+            "residual": "Only for \"Follow the rest of the noise\": how loud the noise that stays may be.",
+            "width": "How far a tone hides the noise next to it.",
+            "link": "Which floor counts when the left and the right channel differ (only with \"Follow the noise\").",
+            "output": "\"Only what is removed\" lets you hear what is taken away. Do not record with it."},
+        "build": _afx_fft},
+    "arnndn": {"label": "Noise reduction (RNN, for voices)", "group": "Clean-up", "only": {"file": ("model", RNN_FILE)}, "before": _rnn_before, "params": [
+        _C("model", "Model", [*RNN_MODELS, RNN_FILE], RNN_BD), ("file", "file", "RNNoise model (.rnnn)", "", "*.rnnn"),
+        _N("mix", "Mix", -1.0, 1.0, 1.0)],
+        "tips": {"mix": "1: only the cleaned sound. Lower: some of the original stays, which sounds more natural. Below 0: only a part of the removed noise."},
         "build": _afx_rnn},
     "gate": {"label": "Noise gate", "group": "Dynamics", "params": [
         _N("threshold", "Opens above (dB)", -70, -10, -45, 1), _N("ratio", "Ratio", 1, 20, 3, 0.5)],
@@ -1130,7 +1190,7 @@ def fx_clean(catalog, stack):
         if not isinstance(it, dict) or it.get("f") not in catalog:
             continue
         p = fx_defaults(catalog, it["f"])
-        given = it.get("p") if isinstance(it.get("p"), dict) else {}
+        given = catalog[it["f"]].get("before", dict)(it.get("p") if isinstance(it.get("p"), dict) else {})
         for prm in catalog[it["f"]]["params"]:
             kind, key = prm[0], prm[1]
             if key not in given:
@@ -3252,6 +3312,50 @@ def audio_apply(raw, filters, name="proc.wav"):
     msg = (f"Original: {a[0]} LUFS, peak {a[1]} dBFS, {a[2]} silent parts.   "
            f"With effects: {b[0]} LUFS, peak {b[1]} dBFS, {b[2]} silent parts.")
     return {"ok": True, "msg": msg, "raw": raw, "proc": proc, "before": a, "after": b, "filters": filters}
+
+
+LEARN_SECONDS = 3                # the first one is not used: the click on the button, and the microphone that starts
+
+
+def learn_noise(raw, before=""):
+    """What afftdn has to know about the noise in a recorded silence. `before`: the filters that the sound goes through first.
+    Returns a dict with ok, msg, and the settings "floor" and "bands"."""
+    def run(source, filters, *output):
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-y", "-i", source, "-af", filters, *(output or ("-f", "null", "-"))],
+                           capture_output=True, **TEXT, timeout=60)
+        if r.returncode:
+            raise ValueError("The silence could not be examined: " + (r.stderr.strip().splitlines() or ["?"])[-1])
+        return r.stderr
+
+    def level(filters, what="RMS level dB"):
+        found = re.findall(what + r": (\S+)", run(quiet, filters + "atrim=start=0.3,astats"))
+        return float(found[-1]) if found else float("-inf")            # (the last one is of all channels)
+    quiet, last = os.path.join(os.path.dirname(raw), "quiet.wav"), LEARN_SECONDS - 1
+    try:
+        run(raw, (before + "," if before else "") + "atrim=start=1,asetpts=PTS-STARTPTS", "-c:a", "pcm_f32le", quiet)
+        loud, peak = level(""), level("", "RMS peak dB")
+        if not loud > -100:
+            return {"ok": False, "msg": "There is no sound at all in the recording, so there is no noise to learn. Is the microphone muted?"}
+        text = run(quiet, f"asendcmd=c='0.0 afftdn sn start; {last - 0.2:.1f} afftdn sn stop',afftdn")
+        channels = [[float(x) for x in line.split()] for line in re.findall(r"bn=([-\d. ]+)", text)]
+        channels = [c for c in channels if len(c) == 15]               # (a silent channel has "nan")
+        if not channels:
+            return {"ok": False, "msg": "ffmpeg found no noise in the recording."}
+        bands = noise_bands("|".join(f"{sum(c) / len(channels):.1f}" for c in zip(*channels)))
+        # the lowest floor with which (almost) all of this noise is reduced: a higher one would only take more of the voice
+        low, high = -80, -20
+        while low < high:
+            mid = (low + high) // 2
+            if loud - level(f"afftdn=nr=20:nf={mid}:nt=custom:bn={bands},") >= 18:
+                high = mid
+            else:
+                low = mid + 1
+    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+        return {"ok": False, "msg": str(e)}
+    msg = f"Learned: noise of {loud:.0f} dB, noise floor {low} dB."
+    if peak - loud > 6:
+        msg += " But it was not steady: if somebody spoke or something moved, learn it again."
+    return {"ok": True, "msg": msg, "floor": float(low), "bands": bands, "steady": peak - loud <= 6}
 
 
 NO_PICTURE = "No camera or screen is in use (Video tab): only sound is recorded, so there is no picture to show."

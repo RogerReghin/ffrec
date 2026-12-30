@@ -91,8 +91,6 @@ for fid in ffrec.VFX:
 for fid in ffrec.AFX:
     st = [{"f": fid, "on": True, "p": ffrec.fx_defaults(ffrec.AFX, fid)}]
     chain = ffrec.fx_chain(ffrec.AFX, st)
-    if fid == "arnndn":
-        check("arnndn without a model gives nothing", chain == ""); continue
     r = subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","sine=frequency=300:duration=1","-af",chain,"-f","null","-"],capture_output=True,text=True)
     check(f"sound effect {fid} runs", r.returncode == 0)
 for name, st in list(ffrec.VFX_PRESETS.items()):

@@ -3,6 +3,8 @@ list of effects that can be added, ordered, switched on and off and adjusted. Th
 in code (its content comes from ffrec's catalogue of effects); the rest of the tab is in
 ui/effects_tab.ui."""
 import json
+import os
+import shutil
 import threading
 
 import qtbase as qb
@@ -18,8 +20,9 @@ class EffectStackWidget(QWidget):
     stores it; `changed` is sent after every change."""
     changed = Signal()
 
-    def __init__(self, core, catalog, presets, load, save, parent=None):
+    def __init__(self, core, catalog, presets, load, save, parent=None, learn=None):
         super().__init__(parent)
+        self.learn, self.learned = learn, None   # learn(number of the effect): records a silence for it; (effect, what to say)
         self.core, self.catalog, self.presets = core, catalog, presets
         self._load, self._save = load, save
         self.stack = []
@@ -173,8 +176,14 @@ class EffectStackWidget(QWidget):
             self.form.addRow(QLabel("Add an effect, or pick a preset."))
             return
         it = self.stack[i]
-        for prm in self.catalog[it["f"]]["params"]:
+        spec = self.catalog[it["f"]]
+        only, tips = spec.get("only", {}), spec.get("tips", {})      # settings that belong to one choice of another setting
+        if spec.get("learn") and self.learn:
+            self._learn_row(i, it)
+        for prm in spec["params"]:
             kind, key, label = prm[0], prm[1], prm[2]
+            if key in only and it["p"][only[key][0]] != only[key][1]:
+                continue
             val = it["p"][key]
             if kind == "num":
                 lo, hi, step = prm[3], prm[4], prm[6]
@@ -201,6 +210,8 @@ class EffectStackWidget(QWidget):
                 cb.addItems([str(x) for x in prm[3]])
                 cb.setCurrentText(str(val))
                 cb.currentTextChanged.connect(lambda t, k=key, ii=i: self._set(ii, k, t))
+                if any(key == other for other, _value in only.values()):
+                    cb.currentTextChanged.connect(lambda _t, k=key: QTimer.singleShot(0, self, lambda: self._again(k)))
                 self.form.addRow(label, cb)
             elif kind == "font":
                 cb = QComboBox()
@@ -242,17 +253,62 @@ class EffectStackWidget(QWidget):
                     btn.clicked.connect(lambda _c=False, k=key, e=ent, ii=i, pt=prm[4]: self._pick_file(ii, k, e, pt))
                     rl.addWidget(btn)
                     self.form.addRow(label, row)
-                    if it["f"] in ("logo", "key"):
+                    if it["f"] in ("logo", "key", "arnndn"):
                         note = QLabel()
                         note.setObjectName("fx_file_note")
                         note.setWordWrap(True)
                         self.form.addRow(note)
-                        ent.editingFinished.connect(lambda e=ent, n=note: self._file_note(e, n))
-                        self._file_note(ent, note)
+                        ent.editingFinished.connect(lambda e=ent, n=note, f=it["f"]: self._file_note(e, n, f))
+                        self._file_note(ent, note, it["f"])
                 else:
                     self.form.addRow(label, ent)
+            if key in tips:
+                row = self.form.rowCount() - 1
+                for part in (QFormLayout.LabelRole, QFormLayout.FieldRole):
+                    self.form.itemAt(row, part).widget().setToolTip(tips[key])
         even_out(self.grp)
         guard_wheel(self.grp)
+
+    def _again(self, key):
+        """The settings once more, after a choice that decides which ones there are."""
+        self.select()
+        wd = self.grp.findChild(QWidget, "fx_" + key)
+        if wd is not None:
+            wd.setFocus()
+
+    def _learn_row(self, i, it):
+        btn = QPushButton("Learn the noise")
+        btn.setObjectName("btn_fx_learn")
+        btn.setToolTip("Records 3 seconds of silence and sets the noise floor and the kind of noise from it. It is kept in the preset.")
+        btn.clicked.connect(lambda _c=False: self.learn(i))
+        lbl = QLabel()
+        lbl.setObjectName("lbl_fx_learn")
+        lbl.setWordWrap(True)
+        self.form.addRow(btn, lbl)
+        text, bad = "", False
+        if self.learned and self.learned[0] is it:
+            text, bad = self.learned[1:]
+        elif it["p"]["type"] == self.core.NOISE_OWN and self.core.noise_bands(it["p"]["bands"]):
+            text = "The noise is known. Learn it again when the room, the microphone or its volume changes."
+        self.say_learn(text or "Click, and be silent for 3 seconds: ffrec records the noise of the room and learns to remove it.", bad)
+
+    def say_learn(self, text, bad=False):
+        lbl = self.grp.findChild(QLabel, "lbl_fx_learn")
+        if lbl is not None:
+            lbl.setText(text)
+            lbl.setStyleSheet("color: #b91c1c;" if bad else "color: gray;")
+
+    def set_learned(self, item, res):
+        """The end of learning, for the effect that asked for it (when it is still there)."""
+        i = next((k for k, it in enumerate(self.stack) if it is item), None)
+        if i is None:
+            return
+        if res["ok"]:
+            item["p"].update(type=self.core.NOISE_OWN, floor=res["floor"], bands=res["bands"])
+            self._changed()
+        self.learned = (item, ("" if res["ok"] else "✖ ") + res["msg"], not res["ok"] or not res["steady"])
+        if self.index() == i:
+            self.select()
 
     def _num(self, i, key, lo, step, lbl, sc):
         if i >= len(self.stack):
@@ -274,10 +330,13 @@ class EffectStackWidget(QWidget):
             widget_set(btn, c)
             self._set(i, key, c)
 
-    def _file_note(self, ent, note):
-        """Why the picture cannot be shown, under its file."""
+    def _file_note(self, ent, note, fid):
+        """Why the file cannot be used, under its name."""
         path = ent.text().strip()
-        why = self.core.animation(path)["error"] if path else ""
+        if fid == "arnndn":
+            why = "" if path and os.path.isfile(path) else "The file was not found." if path else "Without a file this effect does nothing."
+        else:
+            why = self.core.animation(path)["error"] if path else ""
         note.setText(f"⚠ {why}" if why else "")
         note.setVisible(bool(why))
 
@@ -361,7 +420,7 @@ class EffectsPage(SettingsPage):
     def after_fill(self):
         core = self.core
         self.fx_video = EffectStackWidget(core, core.VFX, core.VFX_PRESETS, self.vfx_load, self.vfx_save)
-        self.fx_sound = EffectStackWidget(core, core.AFX, core.AFX_PRESETS, self.afx_load, self.afx_save)
+        self.fx_sound = EffectStackWidget(core, core.AFX, core.AFX_PRESETS, self.afx_load, self.afx_save, learn=self.on_learn)
         self._put("host_fx_video", self.fx_video)
         self._put("host_fx_sound", self.fx_sound)
         self.fx_video.changed.connect(self.changed.emit)
@@ -450,6 +509,9 @@ class EffectsPage(SettingsPage):
             src, shown, gain = self.core.default_monitor(), "the system sound", self.cfg.get("mon_gain", 100)
         else:
             src, shown, gain = self.mic_map().get(label, "default"), label, self.mic_gain(label)
+        return self.sound_input(shown, src, gain)
+
+    def sound_input(self, shown, src, gain):
         try:
             gain = max(0, min(200, int(gain)))
         except (TypeError, ValueError):
@@ -490,6 +552,53 @@ class EffectsPage(SettingsPage):
             wd = self.get(name)
             if wd is not None:
                 wd.setEnabled(on)
+
+    # ---- the noise of the room, for the noise reduction
+    def learn_input(self):
+        """(ffmpeg input, what it is called, filters before the final mix) for the sound that the effects are for. The final mix has no
+        microphone of its own: the source of the sound test is taken for it, with the effects of that microphone."""
+        if self.mic_target != "all":
+            name = self.mic_name(self.mic_target)
+            row = {"src": self.cfg.get("asource"), "gain": self.cfg.get("mic_gain", 100)} if self.mic_target == 0 else self.extras("mic")[self.mic_target - 1]
+            return (*self.sound_input(name, self.mic_map().get(name, "default"), row["gain"]), [])
+        label = self.get("cb_atest_src").currentText()
+        mics = [] if label == self.SYSTEM else [i for i in self.mic_ids() if self.mic_name(i) == label]
+        return (*self.test_input(), self.afx_stack(mics[0]) if mics else [])
+
+    def on_learn(self, i):
+        """Record a silence and give what is learned from it to the effect with this number."""
+        self.stop_sound()
+        core, effects = self.core, self.fx_sound
+        inputs, shown, mic = self.learn_input()
+        # the noise as the effect gets it: after the effects before it
+        before = ",".join(p for p in (core.fx_chain(core.AFX, mic), core.fx_chain(core.AFX, effects.stack[:i])) if p)
+        item, job = effects.stack[i], {}
+        record = self.record_fn or core.audio_record
+        busy = [w for w in (effects, self.get("cb_fxmic"), self.get("btn_atest")) if w is not None]
+        for wd in busy:
+            wd.setEnabled(False)
+        effects.say_learn(f"Silence please: recording {core.LEARN_SECONDS} seconds from {shown}…")
+
+        def work():
+            try:
+                raw, err = record(inputs, core.LEARN_SECONDS)
+                job["res"] = core.learn_noise(raw, before) if raw else {"ok": False, "msg": str(err)}
+                if raw:
+                    shutil.rmtree(os.path.dirname(raw), ignore_errors=True)
+            except Exception as e:               # (the button has to come back)
+                job["res"] = {"ok": False, "msg": str(e)}
+
+        def poll():
+            if "res" not in job:
+                return
+            self.learn_poll.stop()
+            for wd in busy:
+                wd.setEnabled(True)
+            effects.set_learned(item, job["res"])
+        threading.Thread(target=work, daemon=True).start()
+        self.learn_poll = QTimer(self)
+        self.learn_poll.timeout.connect(poll)
+        self.learn_poll.start(100)
 
     def on_atest(self):
         """Step 1: record a few seconds from the chosen source; it is kept for steps 2 and 3."""

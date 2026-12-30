@@ -20,6 +20,11 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
   screen while it waits for a source that is late. The screen has an ffmpeg of its own now; the log shows both commands.
 - Windows: a camera is in sync with the sound, also one that reports wrong times: the time at which its pictures arrive is used. (The picture of a
   real webcam was half a second early.) A Delay that was set by hand for that has to go back to 0.
+- "Noise reduction (FFT)" can learn the noise of the room, also on Linux: "Learn the noise" records 3 seconds of silence from the microphone that the effects
+  are for, and sets the noise floor and the kind of noise from it. They stay in the preset, so no recording has to begin with a silence. With its usual
+  settings this effect does almost nothing when the noise is louder than -50 dB.
+- "Noise reduction (FFT)" has all the settings of ffmpeg now, each with an explanation under the mouse pointer. A reduction of 0 dB no longer makes the recording fail.
+- "Noise reduction (RNN)" works at once: two models for voices, "bd" and "lq", are part of ffrec, and another file can still be chosen. Its Mix goes down to -1.
 - `packaging/windows/check_pc.cmd` tells what ffrec can use on a Windows PC: cameras, microphones, screens, graphics cards and encoders.
 
 ## v1.65.14

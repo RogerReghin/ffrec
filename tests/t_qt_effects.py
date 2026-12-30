@@ -7,13 +7,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "qt"))
 try:
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QWidget
 except ImportError:
     print("SKIP: PySide6 is not installed")
     sys.exit(0)
@@ -412,6 +413,138 @@ each, _mix = sounds(w)
 check("2p a change for one leaves the others", "highpass" in each["srcB"] and "highpass" not in each["srcC"], str(each))
 w.close()
 check("2q broken lists do no harm", all(core.mic_stacks(t) == {str(i): [] for i in range(4)} for t in ("", None, "{", "3", '"x"', "{}")))
+
+# ------------------------------------------------------------------ 3. the noise reductions
+def afx(f, **p):
+    return core.fx_chain(core.AFX, [{"f": f, "p": p}])
+
+
+def runs(chain):
+    r = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anoisesrc=a=0.01:r=48000:d=0.5", "-af", chain, "-f", "null", "-"], capture_output=True, text=True)
+    return r.returncode == 0 and not r.stderr, r.stderr[-300:]
+
+
+def level(path, chain=""):
+    e = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-af", (chain + "," if chain else "") + "atrim=start=1.3,astats", "-f", "null", "-"],
+                       capture_output=True, text=True).stderr
+    return float(re.findall(r"RMS level dB: (\S+)", e)[-1])
+
+
+check("3a presets from before: the same filter", afx("afftdn", reduction=14, floor=-45) == "afftdn=nr=14:nf=-45", afx("afftdn", reduction=14, floor=-45))
+check("3b no reduction is a filter that ffmpeg takes", runs(afx("afftdn", reduction=0))[0], afx("afftdn", reduction=0))
+own = tmp / "my model.rnnn"
+shutil.copy(ROOT / "models/lq.rnnn", own)
+models = {m: afx("arnndn", model=m, file=str(own)) for m in (core.RNN_BD, core.RNN_LQ, core.RNN_FILE)}
+check("3c both included models and another file work", len(set(models.values())) == 3 and all(runs(c)[0] for c in models.values()), str(models))
+check("3d a preset with a model file keeps it, one without a file still does nothing", "my model" in afx("arnndn", file=str(own)) and afx("arnndn", file="") == "")
+check("3e a new effect has an included model", "bd.rnnn" in afx("arnndn"), afx("arnndn"))
+bad = []
+for fid in ("afftdn", "arnndn"):
+    plain = afx(fid, type=core.NOISE_OWN, bands="3|2|1", track=True)
+    for prm in core.AFX[fid]["params"]:
+        for val in {"num": prm[3:5], "choice": prm[3] if prm[0] == "choice" else (), "bool": (True, False), "text": ("1 | -2.5|99", "nonsense", "")}.get(prm[0], ()):
+            c = afx(fid, **{"type": core.NOISE_OWN, "bands": "3|2|1", "track": True, prm[1]: val} if fid == "afftdn" else {prm[1]: val})
+            ok, why = (c == "", c) if val == core.RNN_FILE else runs(c)       # (no file was chosen)
+            if not ok:
+                bad.append((c, why))
+    if fid == "afftdn":
+        bad += [k for k, v in (("smooth", 8), ("adapt", 0.2), ("track", False), ("offset", -1), ("track_res", True), ("residual", -50), ("width", 3),
+                               ("link", "Average"), ("output", "The original sound"), ("type", "Vinyl")) if afx(fid, **{"type": core.NOISE_OWN, "bands": "3|2|1", "track": True, k: v}) == plain]
+check("3f every setting reaches ffmpeg, which takes its lowest and highest value", not bad, str(bad))
+
+# learning: a steady noise with more low tones than high ones, as of a fan
+NOISE = "anoisesrc=c=brown:a=0.02:r=48000:seed=3[a];anoisesrc=c=white:a=0.004:r=48000:seed=5[b];[a][b]amix=2:normalize=0"
+
+
+def recording(graph):
+    d = Path(tempfile.mkdtemp(dir=tmp))
+    r = subprocess.run(["ffmpeg", "-v", "error", "-filter_complex", graph, "-t", "3", "-ac", "2", "-ar", "48000", str(d / "raw.wav")], capture_output=True, text=True)
+    return str(d / "raw.wav") if not r.returncode else r.stderr
+
+
+def removed(raw, p, before=""):
+    return level(raw, before) - level(raw, (before + "," if before else "") + afx("afftdn", reduction=20, **p))
+
+
+raw = recording(NOISE)
+for name, before in (("", ""), (" 18 dB quieter", "volume=-18dB"), (" after a low cut", "highpass=f=200")):
+    got = core.learn_noise(raw, before)
+    p = {"type": core.NOISE_OWN, "floor": got.get("floor", -50), "bands": got.get("bands", "")}
+    a, b = removed(raw, {}, before), removed(raw, p, before) if got["ok"] else 0
+    check(f"3g the learned noise{name} is removed, with the lowest floor that does it", got["ok"] and got["steady"] and b > 17 and removed(raw, {**p, "floor": p["floor"] - 4}, before) < 17,
+          f"{got} usual {a:.1f} learned {b:.1f}")
+check("3h much more than without learning", removed(raw, {}) < 5, f"{removed(raw, {}):.1f}")
+got = core.learn_noise(recording("anullsrc=r=48000:cl=stereo"))
+check("3i a muted microphone: it says so", not got["ok"] and "muted" in got["msg"], str(got))
+got = core.learn_noise(recording(NOISE + ",aformat=channel_layouts=mono,pan=stereo|c0=c0"))
+check("3j a microphone on one channel only", got["ok"] and "nan" not in got["bands"], str(got))
+got = core.learn_noise(recording(NOISE + ",volume='if(between(t,2,2.4),20,1)':eval=frame"))
+check("3k somebody spoke: it is learned, with a warning", got["ok"] and not got["steady"] and "again" in got["msg"], str(got))
+check("3l no file: an error, and no crash", not core.learn_noise(str(tmp / "none.wav"))["ok"])
+
+# the same in the window
+w = make(**{**TWO, "mic_gain": 50}, afx_mic=json.dumps({"0": HP, "1": []}))
+fx = w.effects
+snd, asked = fx.fx_sound, []
+
+
+def child(name):
+    app.sendPostedEvents(None, 52)                   # (deferred deletes: the controls of before)
+    return snd.grp.findChild(QWidget, name)
+
+
+def learn(record):
+    fx.record_fn = record
+    child("btn_fx_learn").click()
+    busy = not snd.isEnabled()
+    end = time.time() + 30
+    while not snd.isEnabled() and time.time() < end:
+        app.processEvents()
+        time.sleep(0.02)
+    return busy
+
+
+def silence(inputs, seconds):
+    asked.append((inputs, seconds))
+    return recording(NOISE), ""
+
+
+snd.add("afftdn")
+check("3m the 15 bands are only shown for a noise of its own", child("btn_fx_learn") is not None and child("fx_bands") is None and "Learn the noise" in child("fx_floor").parentWidget().toolTip())
+check("3n the button records the microphone of the effects, with its volume", learn(silence) and asked == [(["-f", "pulse", "-i", "srcB", "-af", "volume=0.50"], 3)], str(asked))
+p = json.loads(fx.cfg["afx_mic"])["0"][1]["p"]
+alone = core.learn_noise(raw)
+check("3o what it learned is in the settings and shown", p["type"] == core.NOISE_OWN and p["bands"].count("|") == 14 and child("fx_bands").text() == p["bands"]
+      and "Learned" in child("lbl_fx_learn").text(), f"{p} {child('lbl_fx_learn').text()}")
+check("3p learned as the effect gets it: after the low cut before it", p["bands"] == core.learn_noise(raw, "highpass=f=80")["bands"] != alone["bands"], f"{p} {alone}")
+each, _mix = sounds(w)
+check("3q and in the command of the recording", "nt=custom:bn=" in each["srcB"] and "afftdn" not in each["srcC"], str(each))
+learn(lambda *a: (None, "the microphone is gone"))
+check("3r an error is shown, and what was known stays", "is gone" in child("lbl_fx_learn").text() and snd.stack[1]["p"] == p, child("lbl_fx_learn").text())
+
+
+fx.get("cb_fxmic").setCurrentIndex(0)
+fx.get("cb_atest_src").setCurrentText("Mic B")
+snd.add("afftdn")
+del asked[:]
+learn(silence)
+check("3s the final mix learns from the source of the sound test, after the effects of its microphone", asked and asked[0][0][3] == "srcB"
+      and json.loads(fx.cfg["afx_master"])[0]["p"]["type"] == core.NOISE_OWN, str(asked))
+snd.add("arnndn")
+seen = [child("fx_file") is None]
+child("fx_model").setCurrentText(core.RNN_FILE)
+app.processEvents()
+app.processEvents()
+seen += [child("fx_file") is not None, "does nothing" in child("fx_file_note").text()]
+child("fx_file").setText(str(own))
+child("fx_file").editingFinished.emit()
+seen += [child("fx_file_note").text() == "", "my model" in fx.cfg["afx_master"]]
+child("fx_model").setCurrentText(core.RNN_LQ)
+app.processEvents()
+app.processEvents()
+seen += [child("fx_file") is None]
+check("3t the model: two included ones, or a file that is asked for", all(seen), str(seen))
+w.close()
 
 print("\n" + ("ALL QT EFFECT CHECKS PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
 sys.exit(1 if fails else 0)
