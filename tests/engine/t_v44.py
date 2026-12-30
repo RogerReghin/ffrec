@@ -40,38 +40,10 @@ def check(name, ok):
 v = a.v; v["hw"].set(False)
 a.xcam[0]["on"].set(True); a.xcam[1]["on"].set(True); a.update()
 def inputs(c): return [c[i+1] for i,x in enumerate(c) if x=="-i"]
-for lay in (ffrec.LAYOUT_SEP, ffrec.LAYOUT_TRACKS):
-    v["layout"].set(lay); a.update()
-    for ctl in (0, 1, 2, 3):
-        ids = a._ctl_ids()
-        if ctl not in ids: continue
-        a._select_ctl(ctl); a.update()
-        pc = a.build_preview_command()
-        want = a._path_of(ctl)
-        check(f"[{lay}] preview of camera {ctl+1} opens {want}: {inputs(pc)}", inputs(pc) == [want])
-        rc = a.build_command(T_DIR + "/t42/pv.mkv", preview=True)
-        fc = rc[rc.index("-filter_complex")+1]
-        k = ids.index(ctl)
-        check(f"[{lay}] recording preview taps m{k}", f"[m{k}]split=2" in fc)
-        # really run the recording command with preview for 2 s and read a frame from stdout
-        c = fake_inputs(rc); c = [x for x in c if x != "-nostdin"]
-        c.insert(1, "-y")
-        outs = [T_DIR + "/t42/pv.mkv"] + a._out_extras
-        c2 = []
-        for x in c:
-            if x in outs: c2 += ["-t", "2", x]
-            else: c2.append(x)
-        c2 += []
-        c2 = c2[:-3] + ["-t", "2"] + c2[-3:]
-        r = subprocess.run(c2, capture_output=True, timeout=120)
-        pw, ph = a._preview_dims()
-        check(f"[{lay}] camera {ctl+1}: real run rc={r.returncode}, preview bytes {len(r.stdout)}", r.returncode == 0 and len(r.stdout) >= pw*ph*3)
 # joined layout leaves the preview as before
 v["layout"].set(ffrec.LAYOUT_PIP); a.update(); a._select_ctl(0); a.update()
 pc = a.build_preview_command()
 check("joined: preview still shows all cameras", len(inputs(pc)) == 3 and "-filter_complex" in pc)
-v["layout"].set(ffrec.LAYOUT_SEP); a.update(); a._select_ctl(2); a.update()
-rc = a.build_command(T_DIR + "/t42/pv2.mp4", preview=True)
 v["layout"].set(ffrec.LAYOUT_PIP); a.update()
 rc = a.build_command(T_DIR + "/t42/pv3.mp4", preview=True)
 check("joined recording preview taps m0", "[m0]split=2" in rc[rc.index("-filter_complex")+1])

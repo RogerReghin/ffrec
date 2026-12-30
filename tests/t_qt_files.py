@@ -5,6 +5,7 @@ import array
 import http.server
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -290,17 +291,17 @@ def recordings():
     check("4b it is as long as it took", 7 <= dur + 0.5 and abs(dur - w.took) < 1, f"{dur} {w.took}")
     check("4c with the microphone and the sound of the file", tones(out) == {300, 880}, str(tones(out)))
     close(w)
-    w = make({"layout": core.LAYOUT_SEP, "template": "sep", "sound_tracks": True, **MIC, **OWN}, **second(clip))
+    w = make({"layout": core.LAYOUT_SIDE, "save_sources": core.SAVE_FILES, "template": "sep", "sound_tracks": True, **MIC, **OWN}, **second(clip))
     out = record(w, 5)
-    two = out.with_name("sep_cam2.mp4")
+    one, two = out.with_name("sep_cam1.mp4"), out.with_name("sep_cam2.mp4")
     jumps, still = loops(video(two, "crop=iw/4:ih/4"))
     check("4d separate files: the file repeats in its own", len(jumps) >= 2 and still <= 0.3, f"{jumps} {still}")
-    check("4e each has its own sound", tones(out) == {300} and tones(two) == {880}, f"{tones(out)} {tones(two)}")
+    check("4e each has its own sound", tones(one) == {300} and tones(two) == {880}, f"{tones(one)} {tones(two)}")
     close(w)
-    w = make({"layout": core.LAYOUT_TRACKS, "template": "tracks", "container": "mkv", **MIC, **OWN}, **second(clip))
+    w = make({"layout": core.LAYOUT_SIDE, "save_sources": core.SAVE_TRACKS, "template": "tracks", "container": "mkv", **MIC, **OWN}, **second(clip))
     out = record(w, 3)
     st = [s for s in info(out)["streams"] if s["codec_type"] == "audio"]
-    check("4f video tracks: a sound track for each", len(st) == 2 and tones(out, 0) == {300} and tones(out, 1) == {880} and st[1]["tags"].get("title") == "Camera 2 sound (its own)", str([s["tags"] for s in st]))
+    check("4f video tracks: a sound track for each", len(st) == 3 and tones(out, 1) == {300} and tones(out, 2) == {880} and st[2]["tags"].get("title") == "Camera 2 sound (its own)", str([s["tags"] for s in st]))
     close(w)
     w = make({"layout": core.LAYOUT_SIDE, "template": "own", "sound_tracks": True, **MIC, **OWN}, **second(clip))
     out = record(w, 3)
@@ -329,7 +330,7 @@ def recordings():
         bar = {"": True, "top": max(video(out, "crop=iw:20:0:0")[5:] or b"\xff") < 20, "side": max(video(out, "crop=40:ih:0:0")[5:] or b"\xff") < 20}[part]
         check(f"5 {name}: the recording has the chosen size and FPS, black beside another shape", got == want and bar, f"{got} {bar} {w.log_lines[-3:]}")
         close(w)
-    w = make({"layout": core.LAYOUT_SEP, "template": "s2"}, **second(clip, res="1280x720", fps="Original"))
+    w = make({"layout": core.LAYOUT_SIDE, "save_sources": core.SAVE_FILES, "template": "s2"}, **second(clip, res="1280x720", fps="Original"))
     out = record(w, 1.5)
     s = info(out.with_name("s2_cam2.mp4"))["streams"][0]
     check("5b also for Camera 2", (s["width"], s["height"]) == (1280, 720), str(s.get("width")))
@@ -371,6 +372,134 @@ def background():
     W, H = map(int, w.cfg["bg_size"].split("x"))
     check("7f it covers everything, cut above and below", f"scale={W}:{W * 16 // 9 // 2 * 2}" in cmd.replace(f"{W}:{W * 16 // 9 // 2 * 2 + 2}", f"{W}:{W * 16 // 9 // 2 * 2}") and f"crop={W}:{H}" in cmd, cmd)
     close(w)
+
+
+def background_sound():
+    """What is heard behind the background layout: nothing, the sound of the clip, or another file."""
+    corner, BG = "crop=iw/16:ih/16:0:0", {"layout": core.LAYOUT_BG, "bg_size": "1280x720", "bg_margin": 10, "xcams": "[]"}
+    CLIP, OTHER = {"bg_image": str(beep), "bg_audio": core.BG_AUDIO[1]}, {"bg_image": str(clip), "bg_audio": core.BG_AUDIO[2]}
+    CAM2 = {"xcams": json.dumps([{"on": True, "dev": "CamB", "res": "Auto", "fps": "Auto"}])}
+    pic = tmp / "pic.png"
+    ff("-f", "lavfi", "-i", "color=blue:s=640x360", "-frames:v", 1, pic)
+
+    # the fields
+    w = make({**BG, "bg_image": str(beep)})
+    v = w.video
+    w.show_tab("video")
+    v.get("cfg_layout").window()
+    shown = lambda: [n for n in ("cfg_bg_audio_file", "btn_bg_audio_browse", "cfg_bg_gain", "val_bg_gain", "lbl_bg_audio_note") if not v.get(n).isHidden()]
+    box, note = v.get("cfg_bg_audio"), v.get("lbl_bg_audio_note")
+    check("12a no background audio by default, and nothing else to set", w.cfg["bg_audio"] == "No background audio" and shown() == [] and [box.itemText(i) for i in range(box.count())] == list(core.BG_AUDIO), str(shown()))
+    box.setCurrentText("Use movie clip's audio")
+    check("12b the clip: a volume", shown() == ["cfg_bg_gain", "val_bg_gain"], f"{shown()} {note.text()}")
+    for path, text in ((mute, "has no sound"), (pic, "is a picture"), ("", "No background video"), (tmp / "gone.mp4", "not found")):
+        v.get("cfg_bg_image").setText(str(path))
+        check(f"12c it is said that it cannot be used: {text}", text in note.text() and not note.isHidden() and "bg" not in w.engine.sounds_in_use(), note.text())
+    box.setCurrentText("Use alternative audio file")
+    check("12d another file: also a file and a button", shown()[:4] == ["cfg_bg_audio_file", "btn_bg_audio_browse", "cfg_bg_gain", "val_bg_gain"] and "No audio file" in note.text(), f"{shown()} {note.text()}")
+    asked = []
+    old, pages_video.QFileDialog = pages_video.QFileDialog, type("D", (), {"HideNameFilterDetails": 1, "getOpenFileName": staticmethod(lambda *a, **k: (asked.append(a), (str(beep), ""))[1])})
+    v.get("btn_bg_audio_browse").click()
+    pages_video.QFileDialog = old
+    check("12e the file is chosen in a window", w.cfg["bg_audio_file"] == str(beep) and note.isHidden() and all(f"*.{x} " in asked[0][3] for x in ("mp3", "MP3", "flac", "ogg", "wav", "opus", "m4a")) and "All files (*)" in asked[0][3])
+    v.get("cfg_bg_gain").setValue(60)
+    w.save_current()
+    kept = json.loads(PRES.read_text())["presets"]["P"]
+    check("12f it is saved", (kept["bg_audio"], kept["bg_audio_file"], kept["bg_gain"]) == ("Use alternative audio file", str(beep), 60) and v.get("val_bg_gain").text() == "60%")
+    v.get("cfg_layout").setCurrentText(core.LAYOUT_SIDE)
+    check("12g only with this layout", "bg" not in w.engine.sounds_in_use())
+    close(w)
+
+    # recordings
+    for name, cfg, want in (("the clip and a microphone", {**CLIP, **MIC}, {300, 880}), ("only the clip", CLIP, {880}), ("the clip, two cameras and a microphone", {**CLIP, **CAM2, **MIC}, {300, 880})):
+        w = make({**BG, "template": "clip", **cfg})
+        out = record(w, 6)
+        dur, st = float(info(out)["format"]["duration"]), info(out)["streams"]
+        check(f"12h {name}: complete, one sound track", len(st) == 2 and abs(dur - w.took) < 1.2 and any("background audio: beep.mp4, volume 100%" in x for x in w.log_lines), f"{len(st)} {dur} {w.took:.1f}")
+        if want == {880}:
+            off, text = flash_and_beep(out, corner)
+            check(f"12i {name}: it is heard when it is seen, every time", len(off) >= 3 and all(abs(x) < 0.09 for x in off), text)
+            print("     heard after it is seen:", off)
+        else:
+            check(f"12i {name}: the microphone is there too", 300 in tones(out), str(tones(out)))
+        close(w)
+
+    loud = {}
+    for kind, codec, gain in (("mp3", "libmp3lame", 100), ("ogg", "libvorbis", 100), ("flac", "flac", 100), ("wav", "pcm_s16le", 50), ("opus", "libopus", 100), ("m4a", "aac", 0)):
+        song = tmp / f"it's a song.{kind}"
+        ff("-f", "lavfi", "-i", "sine=f=880:d=1.5:r=48000", "-c:a", codec, song)
+        w = make({**BG, **OTHER, "template": "song", "bg_audio_file": str(song), "bg_gain": gain})
+        out = record(w, 4.5)
+        a = audio(out)
+        mid = a[8000:len(a) - 8000]
+        loud[kind] = max(map(abs, mid), default=0)
+        check(f"12j a file as {kind} is heard, again and again", (tones(out) == {880} and silence(out) < 0.12) if gain else loud[kind] < 40, f"{tones(out)} {silence(out)} {loud[kind]}")
+        close(w)
+    check("12k the volume", 0.42 < loud["wav"] / max(1, loud["flac"]) < 0.58, str(loud))
+    w = make({**BG, "bg_image": str(pic), "bg_audio": core.BG_AUDIO[2], "bg_audio_file": str(tmp / "it's a song.mp3"), **MIC, "sound_tracks": True, "template": "tracks"})
+    out = record(w, 3)
+    check("12l behind a picture, and each sound in its own track", tones(out, 0) == {300, 880} and tones(out, 1) == {300} and tones(out, 2) == {880}, f"{[tones(out, i) for i in range(3)]}")
+    close(w)
+    w = make({**BG, **CLIP, "bg_audio": core.BG_AUDIO[0], **MIC, "template": "without"})
+    out = record(w, 3)
+    check("12m without it: only the microphone", tones(out) == {300}, str(tones(out)))
+    close(w)
+
+
+def background_listening():
+    """The background audio is played with the preview and during a recording."""
+    BG = {"layout": core.LAYOUT_BG, "bg_size": "1280x720", "bg_margin": 10, "xcams": "[]"}
+    CLIP, OTHER = {"bg_image": str(beep), "bg_audio": core.BG_AUDIO[1]}, {"bg_image": str(clip), "bg_audio": core.BG_AUDIO[2]}
+    CAM2 = {"xcams": json.dumps([{"on": True, "dev": "CamB", "res": "Auto", "fps": "Auto"}])}
+    heard = []
+
+    class Player:
+        def __init__(self):
+            self.stdin, self.data, self.busy, self.late = self, [], 0, []      # busy: until when it plays; late: (time, seconds without sound)
+            heard.append(self)
+
+        def write(self, data):
+            self.data.append((time.time(), max(map(abs, array.array("h", data)), default=0)))
+            self.late.append((time.time(), time.time() - self.busy))
+            self.busy = max(self.busy, time.time() - 0.05) + len(data) / 192000      # (a real one has 60 ms of sound waiting, see audio_stream)
+            time.sleep(max(0, self.busy - time.time()))
+
+        poll = kill = terminate = close = flush = wait = lambda self, *a, **k: None
+
+    core.audio_stream = lambda device, rate: Player()
+    x = array.array("h", [-32768, -1000, 0, 1000, 32767]).tobytes()
+    check("12q another volume", [list(array.array("h", core.louder(x, n))) for n in (20, 200)] in (
+        [[-6554, -200, 0, 200, 6553], [-32768, -2000, 0, 2000, 32767]], [[-6554, -200, 0, 200, 6554], [-32768, -2000, 0, 2000, 32767]]))
+    for name, cfg in (("the clip", CLIP), ("another file", {**OTHER, "bg_audio_file": str(beep)}), ("another file, two cameras", {**OTHER, **CAM2, "bg_audio_file": str(beep)})):
+        for rec in (False, True):
+            del heard[:]
+            w = make({**BG, **cfg, "listen": True, "listen_rec": rec, "bg_gain": 50, "template": "listen"})
+            w.show_tab("preview")
+            pv, seen = w.preview, []
+            show = pv.show_frame
+            pv.show_frame = lambda img, show=show, seen=seen: (seen.append(time.time()), show(img))[1]
+            (w.controls.get("btn_start") if rec else pv.get("btn_preview")).click()
+            pump(6, lambda: heard and max((x for _t, x in heard[0].data), default=0) > 2000)
+            pump(3)
+            loudest = max((x for _t, x in heard[0].data), default=0) if heard else 0
+            beeps = [b[0] for a, b in zip(heard[0].data, heard[0].data[1:]) if b[1] > 1500 >= a[1]] if heard else []
+            check(f"12n {name}, {'recording' if rec else 'preview'}: it is heard, at its volume and pace", 9000 < loudest < 16000 and len(beeps) >= 2 and all(1.7 < b - a < 2.3 for a, b in zip(beeps, beeps[1:])) and w.engine._photo is not None,
+                  f"{loudest} {[round(b - a, 2) for a, b in zip(beeps, beeps[1:])]} {w.log_lines[-2:]}")
+            gap = max([b - a for a, b in zip(seen[3:], seen[4:])] or [99])
+            check(f"12o {name}, {'recording' if rec else 'preview'}: the picture stays smooth", len(seen) > 25 and gap < 0.5, f"{len(seen)} {gap:.2f}")
+            if heard:                            # ffmpeg can do nothing for a moment, as on a computer with much to do
+                p, t0 = w.engine.proc or w.engine.preview_proc, time.time()
+                os.kill(p.pid, signal.SIGSTOP)
+                time.sleep(0.3)
+                os.kill(p.pid, signal.SIGCONT)
+                pump(2.5)
+                late = max([b for t, b in heard[0].late if t > t0] or [9])
+                lost = [x.dropped for x in w.engine._players]
+                check(f"12p {name}, {'recording' if rec else 'preview'}: {'nothing is left out' if cfg is CLIP else 'the sound goes on'} while ffmpeg is held up", (late < 0.1 or cfg is CLIP) and lost == [0], f"{late:.2f} {lost}")
+            if rec:
+                w.engine.stop()
+                pump(20, lambda: w.engine.proc is None and not w.engine.fixing)
+            close(w)
 
 
 def live_camera():
@@ -761,6 +890,6 @@ while data := sys.stdin.buffer.read(1920):         # 10 ms
     close(w)
 
 
-(pausing if "pause" in sys.argv else listening if "listen" in sys.argv else network if "net" in sys.argv else background if "bg" in sys.argv else recordings if "rec" in sys.argv else lists_and_preview)()
+(pausing if "pause" in sys.argv else listening if "listen" in sys.argv else network if "net" in sys.argv else background_listening if "bglisten" in sys.argv else background_sound if "bgsound" in sys.argv else background if "bg" in sys.argv else recordings if "rec" in sys.argv else lists_and_preview)()
 print("\n" + ("ALL QT FILES PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
 sys.exit(1 if fails else 0)

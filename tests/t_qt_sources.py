@@ -341,7 +341,7 @@ close(w)
 # ------------------------------------------------------------------ 6. what the Preview tab offers
 w = make()
 v, pv, e = w.video, w.preview, w.engine
-cb, box = pv.get("cfg_preview_fps"), pv.get("cfg_preview_all")
+cb = pv.get("cfg_preview_fps")
 items = lambda: [cb.itemText(i) for i in range(cb.count())]
 check("6a Auto and every rate of the main camera", items() == ["Auto (10)", "60", "30", "15"] and w.cfg["preview_fps"] == "Auto", str(items()))
 v.get("cfg_res").setCurrentText("640x480")
@@ -350,9 +350,6 @@ cb.setCurrentIndex(cb.findData("90"))
 check("6c the choice is saved", w.cfg["preview_fps"] == "90" and (w.save_current(), stored("P")["preview_fps"])[1] == "90")
 v.get("cfg_res").setCurrentText("1920x1080")
 check("6d a rate that is not there any more becomes Auto", w.cfg["preview_fps"] == "Auto" and cb.currentIndex() == 0)
-for lay in core.LAYOUTS:
-    v.get("cfg_layout").setCurrentText(lay)
-    check(f"6e Show all cameras with {lay}", box.isEnabled() == (lay in core.SPLIT_LAYOUTS))
 v.get("chk_cam1_use").setChecked(False)
 check("6f no camera: its controls and the rate are off", not pv.get("cb_ctl").isEnabled() and not pv.get("btn_image").isEnabled() and not cb.isEnabled())
 v.get("cfg_cam2_on").setChecked(True)
@@ -371,12 +368,11 @@ check("6j a camera is opened in a mode that has it", "-video_size 1280x720 -fram
 cmd = " ".join(e.build_command(str(tmp / "o.mp4"), preview=True))
 check("6k in a recording, what is recorded", "fps=30" in cmd and "fps=60" not in cmd and "-video_size 1920x1080 -framerate 30" in cmd, cmd)
 cb.setCurrentIndex(0)
-for lay, every in ((core.LAYOUTS[0], False), (core.LAYOUT_TRACKS, True), (core.LAYOUT_TRACKS, False)):
-    v.get("cfg_cam2_on").setChecked(lay == core.LAYOUT_TRACKS)
-    v.get("cfg_layout").setCurrentText(lay)
-    box.setChecked(every)
+for two, save in ((False, core.SAVE_NO), (True, core.SAVE_NO), (True, core.SAVE_TRACKS)):
+    v.get("cfg_cam2_on").setChecked(two)
+    v.get("cfg_save_sources").setCurrentText(save)
     cmd = " ".join(e.build_command(str(tmp / "o.mp4"), preview=True))
-    check(f"6m also on Auto: {lay}, all cameras {every}", "fps=30,scale" in cmd and "fps=10" not in cmd, cmd)
+    check(f"6m also on Auto: two cameras {two}, each saved: {save}", "fps=30,scale" in cmd and "fps=10" not in cmd, cmd)
 close(w)
 w = make({"preview_fps": "60"})
 check("6l a saved rate is there after a restart", w.cfg["preview_fps"] == "60" and w.preview.get("cfg_preview_fps").currentText() == "60")

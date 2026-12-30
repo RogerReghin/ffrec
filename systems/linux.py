@@ -17,10 +17,10 @@ from . import DEFAULT_MIC
 
 __all__ = [
     "audio_play", "audio_stream", "CAM_FORMAT", "config_dir", "current_modes", "DEFAULT_CAMERA", "default_monitor",
-    "default_videos_dir", "desktop_modes", "detect_caps", "detect_modes", "feeder_cmd", "feeder_started", "find_font", "gpu_present",
+    "default_videos_dir", "desktop_modes", "detect_caps", "detect_modes", "feeder_cmd", "feeder_started", "find_font", "find_fonts", "gpu_present",
     "grab_zoom_frame", "HIDDEN_CAMS", "host_env", "HW_APIS", "HW_FLIP_CTRL_ALL", "HW_PAN_CTRL_ALL", "HW_TESTED", "INSTALL_FFMPEG",
     "kernel_modes", "KNOWN_ERRORS", "LACKS", "Link", "links_for", "list_ctrls", "list_loopbacks",
-    "list_microphones", "list_screens", "list_speakers", "_list_v4l2_cameras", "MENU_ENTRY", "native", "notify", "open_path", "probe_stream",
+    "list_microphones", "list_screens", "list_speakers", "_list_v4l2_cameras", "MENU_ENTRY", "mic_stream", "native", "notify", "open_path", "probe_stream",
     "PROGRAM", "read_camera_control", "real_size", "ScreenPortal", "session_type", "set_camera_control", "show_in_folder",
     "source_info", "source_start", "started", "STDIN", "stop_ffmpeg", "TEXT", "TRAY_CODE", "user_temp_dir", "write_tray_icon"
 ]
@@ -953,6 +953,21 @@ def audio_stream(device, rate):
         return None
 
 
+def mic_stream(device, rate):
+    """Start a program that writes the sound of a microphone (stereo, 16 bits) to its stdout, with little delay. It does not
+    disturb a recording of the same microphone. None: it cannot be started."""
+    if shutil.which("pacat"):
+        cmd = ["pacat", "--record", "--raw", "--format=s16le", f"--rate={rate}", "--channels=2", "--latency-msec=30",
+               "--client-name=ffrec", "--stream-name=ffrec preview", *([] if device in ("", "default") else [f"--device={device}"])]
+    else:
+        cmd = ["ffmpeg", "-v", "error", "-nostdin", "-f", "pulse", "-fragment_size", "3840", "-i", device or "default",
+               "-ac", "2", "-ar", str(rate), "-f", "s16le", "pipe:1"]
+    try:
+        return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+    except OSError:
+        return None
+
+
 # ------------------------------------------------------------------ small things that ffrec asks of the system
 def set_camera_control(device, name, value):
     """Change one control of a camera. Returns the finished v4l2-ctl (its return code and its messages)."""
@@ -986,6 +1001,26 @@ def find_font():
         if os.path.exists(cand):
             return cand
     return ""
+
+
+def find_fonts():
+    """{name of a font: its file} of the installed fonts, for the text effects: the bold one of each, or the nearest to it."""
+    try:
+        out = subprocess.run(["fc-list", ":scalable=true:color=false", "-f", "%{family[0]}|%{slant}|%{weight}|%{width}|%{index}|%{file}\n"],
+                             capture_output=True, **TEXT, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    best = {}
+    for line in out.splitlines():
+        name, *numbers, path = line.split("|", 5) if line.count("|") >= 5 else ("", "")
+        # ffmpeg opens the first font of a file
+        if not name or name[0] == "." or numbers[3] != "0" or not path.lower().endswith((".ttf", ".otf", ".ttc", ".otc", ".woff", ".pfb")):
+            continue
+        slant, weight, width = (float(x) if re.fullmatch(r"[\d.]+", x) else usual for x, usual in zip(numbers, (0, 80, 100)))    # (a range: the usual one)
+        rank = (slant, abs(width - 100), abs(weight - 200), path)
+        if name not in best or rank < best[name]:
+            best[name] = rank
+    return {name: rank[-1] for name, rank in best.items()}
 
 
 def user_temp_dir(name):

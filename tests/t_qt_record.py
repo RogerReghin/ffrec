@@ -149,6 +149,8 @@ check("1a the bar starts idle", c.get("btn_start").isEnabled() and not c.get("bt
 check("1b Start launches ffmpeg", record(w), str(w.log_lines[-5:]))
 check("1c the buttons follow", not c.get("btn_start").isEnabled() and c.get("btn_stop").isEnabled())
 check("1d the command is in the log", any(l.startswith("$ ffmpeg") for l in w.log_lines))
+kinds = {getattr(l, "kind", "?") for l in w.log_lines if l.startswith("$ ffmpeg")}, {getattr(l, "kind", "?") for l in w.log_lines if "Stream #" in l}
+check("1d2 it is known what the command is, and what ffmpeg says", kinds == ({"command"}, {"tool"}), str(kinds))
 check("1e the status shows REC", "REC" in c.get("lbl_state").text(), c.get("lbl_state").text())
 check("1f the video tab is locked while recording", not w.video.get("cfg_res").isEnabled())
 check("1g Start cannot be pressed twice", (c.get("btn_start").click(), True)[1] and e.proc is not None)
@@ -193,13 +195,13 @@ info = probe(f) if f.exists() else {}
 check("3b one video stream of the layout size", f.exists() and len(info.get("v", [])) == 1, str(list((tmp / "videos").glob("*"))))
 w.close()
 
-# ------------------------------------------------------------------ 4. separate files
+# ------------------------------------------------------------------ 4. separate files (a preset of an older version)
 w = make({"layout": "Separate files", "template": "sep",
           "xcams": json.dumps([{"on": True, "dev": "CamB", "res": "Auto", "fps": "Auto"}])})
 record(w, 2)
 stop_and_wait(w)
-check("4a one file per camera", (tmp / "videos" / "sep.mp4").exists() and (tmp / "videos" / "sep_cam2.mp4").exists(),
-      str(sorted(p.name for p in (tmp / "videos").glob("sep*"))))
+check("4a one file per camera", all((tmp / "videos" / "sep" / f"sep{n}.mp4").exists() for n in ("", "_cam1", "_cam2")),
+      str(sorted(p.name for p in (tmp / "videos").glob("sep/*"))))
 check("4b the log mentions the extra file", any("Also saved" in l for l in w.log_lines), str(w.log_lines[-5:]))
 w.close()
 
@@ -209,7 +211,7 @@ w = make({"layout": "Separate video tracks (mkv)", "container": "mkv", "template
 record(w, 2)
 stop_and_wait(w)
 f = tmp / "videos" / "trk.mkv"
-check("5a one file with two video tracks", f.exists() and len(probe(f).get("v", [])) == 2)
+check("5a one file with three video tracks", f.exists() and len(probe(f).get("v", [])) == 3)
 w.close()
 
 # ------------------------------------------------------------------ 6. problems are reported, not hidden

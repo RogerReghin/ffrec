@@ -1,4 +1,4 @@
-"""The Effects tab: picture effects (per camera or for the whole video) and sound effects, each as a
+"""The Effects tab: picture effects (per camera or for the whole video) and sound effects (per microphone or for the final mix), each as a
 list of effects that can be added, ordered, switched on and off and adjusted. The list itself is built
 in code (its content comes from ffrec's catalogue of effects); the rest of the tab is in
 ui/effects_tab.ui."""
@@ -202,6 +202,20 @@ class EffectStackWidget(QWidget):
                 cb.setCurrentText(str(val))
                 cb.currentTextChanged.connect(lambda t, k=key, ii=i: self._set(ii, k, t))
                 self.form.addRow(label, cb)
+            elif kind == "font":
+                cb = QComboBox()
+                cb.setObjectName("fx_" + key)
+                cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+                cb.setMinimumContentsLength(20)
+                cb.addItem("Default", "")
+                names = self.core.font_names()
+                for name in names:
+                    cb.addItem(name, name)
+                if val and val not in names:       # a preset of another computer
+                    cb.addItem(f"{val} (not installed)", val)
+                cb.setCurrentIndex(max(0, cb.findData(val)))
+                cb.currentIndexChanged.connect(lambda _x, k=key, ii=i, c=cb: self._set(ii, k, c.currentData()))
+                self.form.addRow(label, cb)
             elif kind == "bool":
                 ck = QCheckBox()
                 ck.setObjectName("fx_" + key)
@@ -228,6 +242,13 @@ class EffectStackWidget(QWidget):
                     btn.clicked.connect(lambda _c=False, k=key, e=ent, ii=i, pt=prm[4]: self._pick_file(ii, k, e, pt))
                     rl.addWidget(btn)
                     self.form.addRow(label, row)
+                    if it["f"] in ("logo", "key"):
+                        note = QLabel()
+                        note.setObjectName("fx_file_note")
+                        note.setWordWrap(True)
+                        self.form.addRow(note)
+                        ent.editingFinished.connect(lambda e=ent, n=note: self._file_note(e, n))
+                        self._file_note(ent, note)
                 else:
                     self.form.addRow(label, ent)
         even_out(self.grp)
@@ -253,23 +274,31 @@ class EffectStackWidget(QWidget):
             widget_set(btn, c)
             self._set(i, key, c)
 
+    def _file_note(self, ent, note):
+        """Why the picture cannot be shown, under its file."""
+        path = ent.text().strip()
+        why = self.core.animation(path)["error"] if path else ""
+        note.setText(f"⚠ {why}" if why else "")
+        note.setVisible(bool(why))
+
     def _pick_file(self, i, key, ent, patterns):
         f, _flt = QFileDialog.getOpenFileName(self, "Choose a file", ent.text(), f"Files ({patterns});;All files (*)")
         if f:
             ent.setText(f)
-            self._set(i, key, f)
+            ent.editingFinished.emit()             # (keeps it, and checks it)
 
 
 class EffectsPage(SettingsPage):
-    """Picture effects (Apply to: a camera or the whole video), sound effects (each microphone, or the
-    final mix), ducking and the sound test."""
+    """Picture effects (Apply to: a camera or the whole video), sound effects (Apply to: a microphone
+    or the final mix), ducking and the sound test."""
     WHOLE = "Whole video (the complete layout)"
+    MIX = "Everything recorded (final mix)"
     SYSTEM = "System sound (what the computer is playing)"
 
     def __init__(self, core, cfg, preset, ui_path=EFFECTS_UI, host=None, parent=None):
         self.host = host
         self.fx_target = 0               # a camera number (0..3) or "all"
-        self.which = "mic"               # the sound list on screen: "mic" or "master"
+        self.mic_target = 0              # a microphone number (0..3) or "all": the final mix
         self.job = {}
         self.player = self.playing = None        # the sound that plays, and the button that started it
         self.record_fn, self.apply_fn, self.play_fn = None, None, None   # replaced by the tests
@@ -295,15 +324,23 @@ class EffectsPage(SettingsPage):
         d[self.fx_key()] = stack
         self.cfg["vfx"] = json.dumps(d)
 
-    def afx_load(self):
+    def afx_stack(self, target):
+        if target != "all":
+            return self.core.mic_stacks(self.cfg.get("afx_mic"))[str(target)]
         try:
-            d = json.loads(self.cfg.get("afx_" + self.which) or "[]")
+            d = json.loads(self.cfg.get("afx_master") or "[]")
             return d if isinstance(d, list) else []
         except ValueError:
             return []
 
+    def afx_load(self):
+        return self.afx_stack(self.mic_target)
+
     def afx_save(self, stack):
-        self.cfg["afx_" + self.which] = json.dumps(stack)
+        if self.mic_target == "all":
+            self.cfg["afx_master"] = json.dumps(stack)
+        else:
+            self.cfg["afx_mic"] = json.dumps({**self.core.mic_stacks(self.cfg.get("afx_mic")), str(self.mic_target): stack})
 
     def changes(self):
         out = super().changes()
@@ -329,13 +366,11 @@ class EffectsPage(SettingsPage):
         self._put("host_fx_sound", self.fx_sound)
         self.fx_video.changed.connect(self.changed.emit)
         self.fx_sound.changed.connect(self.changed.emit)
-        cb = self.get("cb_fxcam")
-        if isinstance(cb, QComboBox):
-            self.refresh_targets()
-            cb.currentIndexChanged.connect(lambda _i: self.pick_target())
-        rad = self.get("chk_afx_" + self.which)
-        if rad is not None:
-            rad.setChecked(True)
+        self.refresh_targets()
+        for name, pick in (("cb_fxcam", self.pick_target), ("cb_fxmic", self.pick_mic)):
+            cb = self.get(name)
+            if isinstance(cb, QComboBox):
+                cb.currentIndexChanged.connect(lambda _i, fn=pick: fn())
         src = self.get("cb_atest_src")
         if isinstance(src, QComboBox):
             self.fill_test_sources()
@@ -345,16 +380,22 @@ class EffectsPage(SettingsPage):
     def targets(self):
         return [("all", self.WHOLE)] + [(i, self.camera_label(i)) for i in self.camera_ids()]
 
+    def mic_targets(self):
+        return [("all", self.MIX)] + [(i, self.mic_label(i)) for i in self.mic_ids()]
+
     def refresh_targets(self):
-        cb = self.get("cb_fxcam")
+        """The two "Apply to" lists: they follow what is ticked on the Video and the Audio tab."""
+        self._fill_targets("cb_fxcam", self.targets(), "fx_target", self.fx_video)
+        self._fill_targets("cb_fxmic", self.mic_targets(), "mic_target", self.fx_sound)
+
+    def _fill_targets(self, name, tg, attr, effects):
+        cb = self.get(name)
         if not isinstance(cb, QComboBox):
             return
-        tg = self.targets()
         keys = [t for t, _l in tg]
-        if self.fx_target not in keys:
-            self.fx_target = next((k for k in keys if k != "all"), "all")
-            if hasattr(self, "fx_video"):
-                self.fx_video.reload()
+        if getattr(self, attr) not in keys:
+            setattr(self, attr, next((k for k in keys if k != "all"), "all"))
+            effects.reload()
         labels = [l for _t, l in tg]
         cur = [cb.itemText(i) for i in range(cb.count())]
         if cur != labels:
@@ -364,7 +405,7 @@ class EffectsPage(SettingsPage):
                 cb.addItem(l, t)
             cb.blockSignals(False)
         cb.blockSignals(True)
-        cb.setCurrentIndex(max(0, cb.findData(self.fx_target)))
+        cb.setCurrentIndex(max(0, cb.findData(getattr(self, attr))))
         cb.blockSignals(False)
 
     def pick_target(self):
@@ -376,16 +417,15 @@ class EffectsPage(SettingsPage):
         self.fx_video.reload()
         self.changed.emit()
 
-    # ---- the sound list: microphones or final mix
-    def on_afx_mic(self, checked=True):
-        if checked:
-            self.which = "mic"
-            self.fx_sound.reload()
-
-    def on_afx_master(self, checked=True):
-        if checked:
-            self.which = "master"
-            self.fx_sound.reload()
+    def pick_mic(self):
+        t = self.get("cb_fxmic").currentData()
+        if t is None:
+            return
+        self.mic_target = t
+        self.fx_sound.reload()
+        src = self.get("cb_atest_src")
+        if t != "all" and isinstance(src, QComboBox) and src.findText(self.mic_name(t)) >= 0:
+            src.setCurrentText(self.mic_name(t))     # the sound test follows
 
     # ---- the sound test: record once, listen to the original and to the processed sound
     def mic_map(self):
@@ -424,14 +464,19 @@ class EffectsPage(SettingsPage):
         rows = [r for r in rows + self.extras("mic") if r["src"] == label]
         return next((r["gain"] for r in rows if r["on"]), rows[0]["gain"] if rows else 100)
 
+    def test_stacks(self):
+        """[(whose effects, the list)] for the recording of the sound test, as in a real recording: those of its microphone,
+        then those of the final mix. The system sound has only the last ones."""
+        label, out = self.job.get("label", ""), []
+        if not label.startswith("System sound"):
+            same = [i for i in self.mic_ids() if self.mic_name(i) == label]
+            if self.mic_target in same or not same:  # (the same microphone twice, or one that is not in use: the chosen one)
+                same = [self.mic_target] if self.mic_target != "all" else []
+            out = [(f"Microphone {i + 1}", self.afx_stack(i)) for i in same[:1]]
+        return out + [("Final mix", self.afx_stack("all"))]
+
     def audio_filters(self):
-        parts = []
-        for k in ("afx_mic", "afx_master"):
-            try:
-                parts.append(self.core.fx_chain(self.core.AFX, json.loads(self.cfg.get(k) or "[]")))
-            except ValueError:
-                pass
-        return ",".join(p for p in parts if p)
+        return ",".join(p for p in (self.core.fx_chain(self.core.AFX, s) for _who, s in self.test_stacks()) if p)
 
     def say_test(self, text, bad=False):
         lab = self.get("lbl_atest")
@@ -452,7 +497,7 @@ class EffectsPage(SettingsPage):
         inputs, shown = self.test_input()
         self.set_test_buttons(False, False)
         self.say_test(f"Recording 5 seconds from {shown}: speak or play something now…")
-        job = self.job = {"done": False}
+        job = self.job = {"done": False, "label": self.get("cb_atest_src").currentText()}
         record = self.record_fn or self.core.audio_record
 
         def work():
@@ -491,9 +536,9 @@ class EffectsPage(SettingsPage):
                 self.say_test("✖ " + res["msg"], bad=True)
                 return
             path = res["proc"]
-            names = [self.core.AFX[x["f"]]["label"] for k in ("afx_mic", "afx_master")
-                     for x in json.loads(self.cfg.get(k) or "[]") if x.get("on") and x.get("f") in self.core.AFX]
-            self.say_test("Applied: " + (", ".join(names) or "nothing") + ".   " + res["msg"])
+            used = [(who, [self.core.AFX[x["f"]]["label"] for x in self.core.fx_clean(self.core.AFX, s) if x["on"]])
+                    for who, s in self.test_stacks()]
+            self.say_test("Applied: " + ("; ".join(f"{who}: {', '.join(names)}" for who, names in used if names) or "nothing") + ".   " + res["msg"])
         self.player = (self.play_fn or self.core.audio_play)(path)
         if not self.player:
             self.say_test("Nothing to play the sound with (ffplay or paplay is needed).", bad=True)
@@ -540,5 +585,5 @@ class EffectsPage(SettingsPage):
 
     def refresh(self):
         super().refresh()
-        if hasattr(self, "fx_video"):
+        if hasattr(self, "fx_sound"):
             self.refresh_targets()

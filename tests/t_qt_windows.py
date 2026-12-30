@@ -136,6 +136,18 @@ if PART == "":
     time.sleep(2)
     windows.stop_ffmpeg(p)
     check("3d the key q ends a recording", p.wait(10) == 0)
+    got = windows.read_fonts([("Arial (TrueType)", "arial.ttf"), ("Arial Bold (TrueType)", "arialbd.ttf"), ("Arial Bold Italic (TrueType)", "arialbi.ttf"), ("Arial Black (TrueType)", "ariblk.ttf"),
+                              ("Cambria & Cambria Math (TrueType)", "cambria.ttc"), ("Modern (All res)", "modern.fon"), ("Mine (OpenType)", str(tmp / "mine.otf")), ("Only Italic (TrueType)", "i.ttf")], "F")
+    check("3e the fonts: the bold file of each", got == {"Arial": os.path.join("F", "arialbd.ttf"), "Arial Black": os.path.join("F", "ariblk.ttf"), "Cambria": os.path.join("F", "cambria.ttc"),
+                                                         "Mine": str(tmp / "mine.otf")}, str(got))
+    was_native, windows.native = windows.native, lambda cmd, keys=False: ["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "sine=duration=1"] + was_native(cmd)[was_native(cmd).index("-ac"):]
+    mic = windows.mic_stream("x", 48000)
+    windows.native = was_native
+    got = mic.stdout.read(4000)
+    check("3f a microphone is heard through the output of its own program", len(got) > 0 and any(got), str(len(got)))
+    mic.kill()
+    mic.wait()
+    mic.stdout.close()
     windows.stop_ffmpeg(p)                           # (once more: nothing happens)
 
 # ------------------------------------------------------------------ 4. the window
@@ -268,7 +280,7 @@ if PART == "files":
     w = window(device=name, res="Original", fps="Original", aud1=core.AUD_OWN, listen=False, vfx=json.dumps({"0": fx}))
     w.engine._start_preview()
     pump(12, lambda: w.engine._photo is not None)
-    check("4m a video file with text in the preview", w.engine._photo is not None, str(w.engine.preview_err[-3:]))
+    check("4m a video file with text in the preview", w.engine._photo is not None, str(w.engine.preview_err[:4] + w.engine.preview_err[-2:]))
 
 
     def pause():
@@ -319,6 +331,8 @@ if PART == "real":
     print("     screens:", real.monitors(), "reached by ddagrab:", real._outputs())
     check("6b the folders of the user", os.path.isabs(real.default_videos_dir()) and os.path.isabs(real.config_dir()), real.default_videos_dir())
     check("6c a font", os.path.exists(real.find_font()))
+    fonts = real.find_fonts()
+    check("6c2 the list of fonts", len(fonts) > 10 and "Arial" in fonts and all(os.path.exists(p) for p in fonts.values()), str(list(fonts.items())[:20]))
     print("     microphone:", repr(real._default_microphone()), " speakers:", real.list_speakers(), " cameras:", real._list_v4l2_cameras())
     check("6d the clock of DirectShow", abs(real.clock_shift(new=True) - (time.time() - time.monotonic())) < 5, f"{real.clock_shift()} {time.time() - time.monotonic()}")
     with wave.open(str(tmp / "s.wav"), "wb") as f:

@@ -1,17 +1,51 @@
 # Where things stand
 
-Last updated 2026-12-28. Update this file when something here changes.
+Last updated 2026-12-30. Update this file when something here changes.
 
 ## Versions
 
-- **The Windows port is paused** (2026-12-28): see the next section. It has no version yet, `v1.xx.x`, until the user chooses one.
+- **The Windows port goes on** since 2026-12-30: see the next section. It has no version yet, `v1.xx.x`, until the user chooses one.
 - **v1.xx.x**, step 2b of `PORTING.md`, the first version for Windows. `native()` in `systems/` turns a finished
   command (v4l2, pulse, x11grab) into the one for the system; on Linux it changes nothing. Tested on Linux with made-up DirectShow devices
   (`t_qt_windows.py`). **Not tried on a real Windows PC yet**: the calls to Windows itself (screens, default microphone, playing sound), and
   everything with real cameras and microphones.
 - Before that, also v1.xx.x: step 2a of `PORTING.md`. `Link` and `links_for` in `systems/linux.py` are the pipes with ffmpeg
   (`SourceFeed`, played sound, windows of single cameras); `PROGRAM` and `TEXT` are the options of every program that is started.
-- v1.65.9, on `main`: network cameras and video files can be paused (`SourceFeed` in `ffrec.py`). ffmpeg cannot pause one input, so each of them has an
+- **v1.65.14**, on `main` and published on GitHub on 2026-12-29, with both AppImages (ffmpeg 6.1 and 8): `afx_mic` is a dict per microphone, like `vfx` (`mic_stacks` also reads the
+  one list of older presets, for every microphone); `cb_fxmic` replaces the two radio buttons. `find_fonts` in `systems/` lists the fonts, and the preset
+  keeps the name, not the file. ffmpeg takes `boxborderw` only as a number of pixels (a formula silently counts as 0), so `_drawtext` needs the
+  height of the picture at that place of the graph: `real_h` in `_fx_ctx`. A new place that builds a picture must pass the size it opens.
+  The 20 pixels to the edge of the picture are those of the recording: `scale` (`_edge`) makes them smaller in a preview that opens a smaller picture.
+  In `scale2ref`, `iw` and `a` are those of the video, `main_w` and `main_a` those of the logo: every logo had wrong proportions up to v1.65.13.
+  An animated logo (`animation` in `ffrec.py`) repeats with `movie=...:loop=0`, and needs `shortest=1` in its `overlay`: without it the output never ends when
+  the video does. The `movie` filter cannot choose a decoder, and only the one of libvpx reads the transparency of a WebM: `_with_transparency` makes a copy (FFV1).
+  The shape "Picture frame" (`FRAME`, `frame1`..`frame4`): `frame_look` finds the opening (transparent parts that do not reach the edge of the picture) and writes
+  a mask, `frame_chains` builds the filters. A frame that cannot be used counts as the shape None. `alphamerge` also needs `shortest=1` with an endless mask.
+- **v1.65.13**, on `main`, without a tag or a release of its own (decided on 2026-12-29): the release v1.65.14 has the notes of both: background audio from another file is played by an ffmpeg of its own
+  (`play_file`), read as fast as it is played (`SoundPlayer` with `steady`): the ffmpeg of a preview or recording gives such a sound only in step with
+  the pictures, so nothing was waiting and it had gaps. In a recording it skips what it is late (`since`). The sound of the background video still comes
+  with the pictures; `HEAD_START` lets the player keep all of it, and `catch_up` makes ffmpeg 8 hurry after a pause. Microphones with "Allow preview" (`mic_hear`, and `hear` in
+  `xmics`) are played by `_follow_mics`, called by the tick of the preview: it compares what should be heard with what runs. Each has its own
+  `pacat --record` (`mic_stream` in `systems/`), so the ffmpeg command does not change. The rest of it is the workflow: see below.
+  `tray_hide` hides all windows before any recording: `_hide_first` waits for the tray icon, `Host.withdraw` hides every top-level window (`minimize` without a tray), and
+  `_start_go` starts 0.4 s later (`HIDE_TIME`, for the animation of the desktop), without preview pictures while `tray_hidden`.
+  The bar at the bottom (`ControlsPage`) is a `SettingsPage` too, for `cfg_stop_delay`; it is not rebuilt when a preset is loaded, only filled.
+  `FFREC_USE_SYSTEM_TOOLS=1` (`AppRun`, in `packaging/build_appdir.py`) puts links to the ffmpeg and ffprobe of the computer in `~/.cache/ffrec/system-ffmpeg`,
+  the first folder of `PATH`; `ffmpeg_in_use` writes the version in the log. To check with a real AppImage on the real machine.
+  Messages of the log are `LogLine` (text with a `kind`); `ffmpeg_line` reads the kind from the colors that ffmpeg writes (`FFMPEG_COLORS`) and removes them.
+  To check on the real machine: that no window is in the first pictures of a desktop recording, and where the detached windows come back.
+  To check on the real machine: a microphone with headphones and with speakers.
+- v1.65.12, on `main`: "Also save each source" (`save_sources`, `save_bg`). `_saving` tells whether and how; in `_build_multi`
+  every input is split after its own zoom, flip and effects: one copy goes to the joined picture, the other to the list `alone`, which gives the
+  extra files or tracks. `_camera_sound` picks the sound of a camera; the mix "chosen" is all sounds without own sounds of files and background audio.
+  The files go in a folder of their own (`_own_folder`). `old_layout` translates presets with the two old layouts. A still background is now laid
+  on a black source: the `loop` filter never ended with ffmpeg 8.
+- v1.65.11: shapes, boxes and background audio. `new_look` in `ffrec.py` translates the look of older presets
+  (they have no setting `look`). The background audio is the sound `bg` in `sounds_in_use`, always the last one; its input is the clip or one more
+  file. With it one camera is on one clock too. `first_run` writes the first list of other sources (`FIRST_SOURCES`), only when `presets.json` does not exist.
+  To check on the real machine: a recording with a real microphone and background audio, and Listen with it.
+- v1.65.10: names of files and folders are escaped twice (`_escape` in `ffrec.py`), as ffmpeg reads them.
+- v1.65.9: network cameras and video files can be paused (`SourceFeed` in `ffrec.py`). ffmpeg cannot pause one input, so each of them has an
   ffmpeg of its own that decodes it, and ffrec passes its pictures and sound on to the main ffmpeg as a Matroska stream in a pipe. In a
   command it is `@feed:SIZE:RATE:ADDRESS` until `_spawn` starts it. Only the camera test and a background video are still read directly.
 - v1.65.8, on `main`: a video as the background (`_bg_video` and `_bg_input` in `ffrec.py`), and `audio_delay` for own sounds (`_sound_graph`).
@@ -44,7 +78,7 @@ Last updated 2026-12-28. Update this file when something here changes.
 - v1.63.0 was the last version with both windows. Both of its test suites passed on Zorin OS 18.
 - v62, the last release with only the Tk window, is under the tag `v62`. The branch `qt-poc` was merged into `main`.
 
-## The Windows port: where it stopped, 2026-12-28
+## The Windows port: where it stands, 2026-12-30
 
 Everything is on the branch `windows-port`; `main` has nothing of it. `PORTING.md` has the plan (this is step 2b) and what was found out.
 The titles of its first two commits say v1.66.0, which was never released: that number is free.
@@ -60,15 +94,16 @@ What there is:
 What is known:
 
 - Works on GitHub's Windows: the build, and `ffrec.exe` starts and draws its six tabs.
-- The first run there (commit `ec7810b`) failed in the step Tests after one second: the test loaded `systems/linux.py`, which needs `fcntl`. Corrected
-  in `5452e60`. So the tests have **not really run on Windows yet**: new errors there are to be expected.
+- The run of commit `b11ab9c` there: everything passed but two checks (4m and 4n), both with the text "It's: 100 %". ffmpeg does not take a lone `%`: 6.1 and 8.1
+  leave out the whole text, and the version on Windows most likely stops. `_vfx_text` protects `%` and `\` now. To be confirmed by the next run.
+- New since then, and not run on Windows yet: `find_fonts` (from the registry), `mic_stream` (ffmpeg with DirectShow), and what came with v1.65.13 and v1.65.14.
 - **Nobody has reported trying ffrec on a real Windows PC yet.** Only `check_pc.cmd` was run, on a Windows 11 and a Windows 10 PC. On the first one the fast screen
   capture (`ddagrab`) and the AMD encoder work. On the second one only `gdigrab` and the processor do, and Media Foundation crashes ffmpeg.
   Used directly, not from another computer. Its encoder manages about 19 pictures per second in 1080p: use 720p there.
 
 To go on, in this order:
 
-1. Bring `main` into `windows-port` (the folder name fix is in both; keep the version with `_slashes`, which `C:\...` needs).
+1. Done on 2026-12-30: `main` with v1.65.14 is in `windows-port`.
 2. Look at the newest run of the workflow Windows. What failed is in its notes, which can be read without signing in:
    `https://api.github.com/repos/RogerReghin/ffrec/check-runs/JOB/annotations` (JOB from `.../actions/runs/RUN/jobs`). Correct, push, repeat.
 3. The user tries the .zip on both PCs:
@@ -119,6 +154,21 @@ Still open: no licence is chosen for ffrec, and the .zip contains an ffmpeg unde
 - v1.65.7: `t_qt_sources.py`, with a made-up video file as the camera: at 30 FPS, 27 pictures per second reach the window (14 at most before).
 - On Zorin OS 18, v1.65.6: all 32 tests passed, with the six screen cases, and the sound test was tried with a real microphone.
 - On Zorin OS 18, v1.65.4: all 31 tests passed, with the six screen cases.
+- v1.65.12, with simulated devices, ffmpeg 6.1 and 8.1: 38 tests and four of the six screen cases passed. `t_qt_save.py` checks what is seen and heard in every
+  file and track, and that a flash is in all files at the same time (2 frames). VAAPI could not be tried.
+- v1.65.13, with simulated devices, ffmpeg 6.1 and 8.1 (compiled by `build_ffmpeg.sh`, but not on Ubuntu 24.04): the 40 tests that run without xvfb.
+  `t_qt_hide.py` is about hiding the windows, with a made-up tray; `t_qt_mics.py` is about "Allow preview"; `t_qt_files.py bglisten` checks that played sound comes evenly.
+  On 2026-12-29 the workflow passed on GitHub with both, and both AppImages of that run worked on the real machine.
+- v1.65.14, with simulated devices, ffmpeg 6.1 and 8.1: the 42 tests that run without xvfb. `t_qt_frames.py` is about the picture frames. (With 5 tests at a time on 6 CPUs `savetracks` fails: too much load for its recording of four videos. The normal number, 3, is fine.) `t_qt_effects.py` measures the box of a text in recordings and
+  previews, and checks which effects each microphone gets; it also plays animated logos of every kind that is offered. `filesrec` failed once with 8.1 in the full run: under load ffrec took the encoder for late and went on
+  recording after Stop for longer than the 20 s that the test waits. It passed when repeated, and so did 50 more such recordings under load. To check on the real machine: the list of fonts, also in the AppImage, and two real microphones.
+- v1.65.14 on Zorin OS 18: all 48 tests passed, with the six screen cases, and both AppImages of the release were tried there.
+- v1.65.13 on Zorin OS 18: all 46 tests passed, with the six screen cases, and listening to a real HDMI capture card works.
+  The gaps in the background audio are gone there too (see v1.65.13 above). More use of the CPU was seen before that repair, and no longer after it;
+  with simulated cameras v1.65.12 and v1.65.13 always used the same.
+- On Zorin OS 18, v1.65.12: all 44 tests passed, with the six screen cases, and recordings with real devices were fine (which encoder was not noted).
+- On Zorin OS 18, v1.65.11: all 41 tests passed, with the six screen cases.
+- On Zorin OS 18, v1.65.10: all 39 tests passed, with the six screen cases.
 - On Zorin OS 18, v1.65.3: all 30 tests passed, with the six screen cases, and a recording with real devices was checked.
 - On Zorin OS 18, v1.65.2: all 29 tests passed, with the six screen cases. Real devices: screen, camera, microphone and system sound in sync.
 - On Zorin OS 18, v1.65.1: all 28 tests passed, with the six screen cases.
@@ -134,9 +184,13 @@ Still open: no licence is chosen for ffrec, and the .zip contains an ffmpeg unde
 
 - `.github/workflows/appimage.yml` runs the tests (`tests/run_ci.sh`: a failed one is repeated once, nothing may be skipped), builds the AppImage
   from scratch and checks it (`packaging/check_appimage.sh`). The first run, on 2026-12-26, built it; `engine_v49` failed there,
-  because it records an X11 screen and GitHub has none (now it gets one from xvfb). The second run passed, and its AppImage worked on Zorin OS 18. Since
-  v1.65.9 the release is made there too. What fails is said on the page of the run. Up to v1.65.8 every AppImage was made
+  because it records an X11 screen and GitHub has none (now it gets one from xvfb). The second run passed, and its AppImage worked on Zorin OS 18.
+  What fails is said on the page of the run. Up to v1.65.8 every AppImage was made
   from the one before it, so the first ones built from scratch need a careful look on the real machine.
+- The tests and the build run twice, with the ffmpeg 6.1 of Ubuntu 24.04 and with ffmpeg 8 (`packaging/build_ffmpeg.sh` compiles
+  a fixed version with only what ffrec uses, linked with the libraries of Ubuntu; GitHub keeps the result until the script changes).
+  A release gets both AppImages, `ffrec.vX.Y.Z.appimage` and `ffrec.vX.Y.Z-ffmpeg8.appimage`, and only when everything passed with both.
+  Decided on 2026-12-29. The job that makes the draft ran for the first time with the tag v1.65.14, and worked.
 - Qt (`.github/actions/setup/action.yml`) and the tools (`packaging/get_tools.sh`) have fixed versions.
 - For Windows and macOS: a `build` job for each, whose files the `release` job also takes.
 
@@ -167,6 +221,11 @@ Still open: no licence is chosen for ffrec, and the .zip contains an ffmpeg unde
 
 ## Open
 
+- v1.65.14 on `main` leaves out a text with a `%`. Corrected on `windows-port` only; it goes into the next release (decided on 2026-12-30: no release just for it).
+- To do: a YouTube link as a network camera. ffrec would ask `yt-dlp`, when it is installed, for the address of the stream (`yt-dlp -g`). The address expires
+  after some hours, YouTube changes often, and videos of others need permission. Not tried yet.
+- To do: Mac mini 2011 (Linux, X11, Intel graphics with only H.264): compare two screen recordings of 30 s, with hardware encoding off and on.
+  Ideas that depend on it, not decided: a short test of the hardware encoder, and one button with the settings for a slow computer.
 - Run `tests/run_qt.sh` on Zorin from a normal terminal, not from VSCodium: the VSCodium Flatpak has its own Python 3.14 and no
   xvfb, so the screen cases cannot run there.
 - `engine_v54` fails 3 checks (text and clock) in the VSCodium terminal: its ffmpeg 8.1 has no `drawtext`.

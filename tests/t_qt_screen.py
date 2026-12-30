@@ -99,7 +99,7 @@ watcher = None
 if case == "tray":
     watcher = real_popen([sys.executable, str(HERE / "fake_watcher.py")])
     time.sleep(1.2)
-    core.TRAY_CODE = core.TRAY_CODE.replace("Gtk.main()", "GLib.timeout_add(3500, lambda: stop.emit('activate') or False)\nGtk.main()")
+    core.TRAY_CODE = core.TRAY_CODE.replace("Gtk.main()", "GLib.timeout_add(4500, lambda: stop.emit('activate') or False)\nGtk.main()")
 
 
 def pump(t=0.3):

@@ -1,5 +1,9 @@
 name: Set up ffrec
 description: Install what the tests and the AppImage need, and make the .venv with Qt
+inputs:
+  ffmpeg:
+    description: '"6.1", the one of Ubuntu 24.04, or "8", compiled by packaging/build_ffmpeg.sh and first in PATH'
+    default: "6.1"
 runs:
   using: composite
   steps:
@@ -8,6 +12,27 @@ runs:
       run: |
         sudo apt-get update
         sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $(grep -v '^#' packaging/ubuntu-packages.txt)
+    - name: Packages to compile ffmpeg 8
+      if: inputs.ffmpeg == '8'
+      shell: bash
+      run: sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $(grep -v '^#' packaging/ffmpeg8-packages.txt)
+    - uses: actions/cache/restore@v6
+      id: ffmpeg8
+      if: inputs.ffmpeg == '8'
+      with:
+        path: packaging/tools/ffmpeg8
+        key: ffmpeg8-ubuntu-24.04-${{ hashFiles('packaging/build_ffmpeg.sh', 'packaging/ffmpeg8-packages.txt') }}
+    - name: ffmpeg 8
+      if: inputs.ffmpeg == '8'
+      shell: bash
+      run: |
+        packaging/build_ffmpeg.sh
+        echo "$PWD/packaging/tools/ffmpeg8" >> "$GITHUB_PATH"
+    - uses: actions/cache/save@v6              # now, and not at the end: also when a test fails
+      if: inputs.ffmpeg == '8' && steps.ffmpeg8.outputs.cache-hit != 'true'
+      with:
+        path: packaging/tools/ffmpeg8
+        key: ffmpeg8-ubuntu-24.04-${{ hashFiles('packaging/build_ffmpeg.sh', 'packaging/ffmpeg8-packages.txt') }}
     - name: Qt
       shell: bash
       # a fixed version, so that the same source gives the same AppImage; try a new one with the tests before changing it

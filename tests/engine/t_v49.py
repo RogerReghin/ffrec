@@ -56,10 +56,7 @@ def pixel(png, x, y):
     return tuple(r.stdout[:3])
 def near(c, ref, tol=45): return all(abs(c[i] - ref[i]) <= tol for i in range(3))
 
-# ---------- (1) "Show all cameras" only for separate files / tracks
-a.xcam[0]["on"].set(True); pump()
-a.xcam[0]["on"].set(False); v["layout"].set(ffrec.LAYOUT_SEP); pump()
-v["layout"].set(ffrec.LAYOUT_SIDE); pump()
+a.xcam[0]["on"].set(False); v["layout"].set(ffrec.LAYOUT_SIDE); pump()
 
 # ---------- (2) Auto resolution for a screen / window share
 def use_screen(name, path):

@@ -14,7 +14,7 @@ Designer without touching this code. A few naming rules connect the file to ffre
   lst_presets     the list of presets (Presets tab; a QListWidget the code cannot work without).
   lst_sources     the network cameras and video files (Video tab, Other Sources; a QTreeWidget, see sources.py).
 
-  cfg_mic<N>_on|src|gain|delay   (N = 2..4) fields of the extra microphones (kept by ffrec in "xmics").
+  cfg_mic<N>_on|src|gain|delay|hear   (N = 2..4) fields of the extra microphones (kept by ffrec in "xmics").
   val_<setting>   label that shows a slider's value (as a percentage).
   txt_log         the log (a QPlainTextEdit; Log tab, required).
 
@@ -32,12 +32,13 @@ import traceback
 import sys
 
 from qtbase import *            # noqa: F401,F403  (the helpers and Qt classes, also used by the tests)
-from qtbase import SettingsPage, UiPage
+from qtbase import SettingsPage, UiPage, guard_wheel
 from pages_video import PreviewPage, VideoPage
 from pages_fx import EffectsPage, EffectStackWidget
 from host import Host, normalise
 from navbar import MARGIN, MenuButton, NavBar
 from PySide6.QtCore import Signal
+from PySide6.QtGui import QTextCharFormat, QTextCursor
 import desktop
 import style
 
@@ -111,7 +112,7 @@ class OutputPage(SettingsPage):
                  if (want_one and op["why"] and not op["share"]) else "")
         has_whip, has_dash, has_vcam = (core.have_muxer(m) for m in ("whip", "dash", "v4l2"))
         self.say("lbl_whip", "" if has_whip else
-                 "This ffmpeg has no WHIP output (needs ffmpeg 7.1 or newer), so WebRTC is not "
+                 "This ffmpeg has no WHIP output (needs ffmpeg 8.0 or newer), so WebRTC is not "
                  "available here.")
         for name, ok in (("cfg_whip_url", has_whip), ("cfg_whip_token", has_whip),
                          ("cfg_dash_dir", has_dash), ("cfg_vcam_on", has_vcam)):
@@ -177,7 +178,7 @@ class OutputPage(SettingsPage):
 
 # ---------------------------------------------------------------- the Audio tab
 class AudioPage(SettingsPage):
-    """The Audio tab: system sound volume, sound codec, delay, sync, and the microphones 1 to 4."""
+    """The Audio tab: sound codec, delay and sync, then a group for the system sound and one for each of the microphones 1 to 4."""
     MIC_COMBOS = ("asource", "mic2_src", "mic3_src", "mic4_src")
 
     def __init__(self, core, cfg, preset, ui_path=AUDIO_UI, host=None, parent=None):
@@ -201,6 +202,17 @@ class AudioPage(SettingsPage):
                 f = OpenFilter(self.refresh_mics, cb)
                 cb.installEventFilter(f)
                 self._filters.append(f)
+        self.line_up()
+
+    def line_up(self):
+        """The sliders of all groups begin and end at the same place, whatever their volume is."""
+        first = [self.get(n) for n in ("label_mon_gain", "cfg_audio", "cfg_mic2_on", "cfg_mic3_on", "cfg_mic4_on", *(f"label_vol_{n}" for n in range(1, 5)))]
+        shown = [self.get(f"val_{n}_gain") for n in ("mon", "mic", "mic2", "mic3", "mic4")]
+        for group, width in ((first, max((w.sizeHint().width() for w in first if w), default=0)),
+                             (shown, max((w.fontMetrics().horizontalAdvance("200%") for w in shown if w), default=0) + 2)):
+            for w in group:
+                if w:
+                    w.setMinimumWidth(width)
 
     # ---- microphones
     def load_mics(self):
@@ -249,11 +261,11 @@ class AudioPage(SettingsPage):
         super().refresh()
         mic, sound, picture = bool(self.cfg.get("audio")), self.any_sound(), bool(self.camera_ids())
         for name, on in (("cfg_asource", mic), ("cfg_abitrate", sound), ("cfg_sound_tracks", sound), ("cfg_audio_sys", not picture),
-                         ("cfg_mic_gain", mic), ("val_mic_gain", mic), ("cfg_mic_delay", mic),
+                         ("cfg_mic_gain", mic), ("val_mic_gain", mic), ("cfg_mic_delay", mic), ("cfg_mic_hear", mic),
                          ("cfg_audio_delay", sound and picture), ("cfg_auto_sync", picture and (sound or len(self.camera_ids()) > 1))):
             self.enable(name, on)
         for n, row in zip((2, 3, 4), self._xmics()):
-            for f in ("src", "gain", "delay"):
+            for f in ("src", "gain", "delay", "hear"):
                 self.enable(f"cfg_mic{n}_{f}", row["on"])
             self.enable(f"val_mic{n}_gain", row["on"])
 
@@ -270,8 +282,27 @@ class LogPage(UiPage):
         self.bind_actions()
         if self.txt is not None:
             self.txt.setReadOnly(True)
-            self.txt.setPlainText("\n".join(host.log_lines))
-            self.scroll_to_end()
+            self.fill()
+            QApplication.styleHints().colorSchemeChanged.connect(self.fill)      # (after style.apply)
+
+    def fill(self, *_a):
+        """All the lines again, in the colors of the light or dark look."""
+        self.txt.clear()
+        cur = QTextCursor(self.txt.document())
+        cur.beginEditBlock()
+        for line in self.host.log_lines:
+            self._write(cur, line)
+        cur.endEditBlock()
+        self.scroll_to_end()
+
+    def _write(self, cur, line):
+        kind, look = getattr(line, "kind", ""), QTextCharFormat()
+        if kind:
+            look.setForeground(QColor(style.colours()["log_" + kind]))
+        cur.movePosition(QTextCursor.End)
+        if not self.txt.document().isEmpty():
+            cur.insertBlock()
+        cur.insertText(line, look)
 
     def scroll_to_end(self):
         if self.txt is not None:
@@ -280,7 +311,7 @@ class LogPage(UiPage):
 
     def append(self, line):
         if self.txt is not None:
-            self.txt.appendPlainText(line)
+            self._write(QTextCursor(self.txt.document()), line)
             self.scroll_to_end()
 
     def clear(self):
@@ -489,14 +520,14 @@ class PresetsPage(UiPage):
             self.host.load_preset(name)
 
 
-class ControlsPage(UiPage):
-    """The bar at the bottom: Start, Stop, Open video and Open folder. They call the recording code
-    (host.py); the status line and the name of the last file are shown here."""
+class ControlsPage(SettingsPage):
+    """The bar at the bottom: Start, Stop, Open video and Open folder, and the seconds after Stop. The buttons call the
+    recording code (host.py); the status line and the name of the last file are shown here."""
 
     def __init__(self, core, host, ui_path=CONTROLS_UI, parent=None):
-        super().__init__(core, ui_path, parent)
         self.host = host
-        self.bind_actions()
+        super().__init__(core, host.cfg, host.preset, ui_path, parent)
+        guard_wheel(self.widget)
 
     def on_start(self):
         self.host.engine.start()
@@ -599,12 +630,15 @@ class Window(QMainWindow):
                 self.watcher.addPath(str(self.ui_dir / fn))
             self.watcher.fileChanged.connect(self._file_changed)
         self.reload_ui()
+        self.log(core.ffmpeg_in_use())
         self.engine.start_loops()
 
     # ---- the preset in use
     def _cfg_of(self, store, preset):
         cfg = dict(self.core.DEFAULTS)
         cfg.update(store["presets"][preset])
+        cfg.update(self.core.new_look(store["presets"][preset]))
+        cfg.update(self.core.old_layout(store["presets"][preset]))
         if not cfg.get("folder"):
             cfg["folder"] = self.core.default_videos_dir()
         return normalise(self.core, cfg)
@@ -635,7 +669,8 @@ class Window(QMainWindow):
         return self.pages.get("effects")
 
     def settings_pages(self):
-        return [self.pages[k] for k in self.SETTINGS_TABS if k in self.pages]
+        """The tabs that show settings, and the bar at the bottom."""
+        return [self.pages[k] for k in self.SETTINGS_TABS if k in self.pages] + ([self.controls] if self.controls else [])
 
     def show_tab(self, which):
         keys = [k for k, _t, _f in self.TABS]
@@ -656,7 +691,7 @@ class Window(QMainWindow):
         try:
             self.core.open_path(self.REPOSITORY)
         except OSError as e:
-            self.log(f"Could not open {self.REPOSITORY}: {e}")
+            self.log(self.core.LogLine(f"Could not open {self.REPOSITORY}: {e}", "error"))
 
     def _look_file(self):
         """The look of the window is kept next to the presets (presets.window.json), not in them: it is not a
@@ -681,7 +716,7 @@ class Window(QMainWindow):
             self._look_file().parent.mkdir(parents=True, exist_ok=True)
             self._look_file().write_text(json.dumps({**self._look(), **new}), encoding="utf-8")
         except OSError as e:
-            self.log(f"Could not save the look of the window: {e}")
+            self.log(self.core.LogLine(f"Could not save the look of the window: {e}", "error"))
 
     # ---- the log
     def secrets(self):
@@ -693,9 +728,10 @@ class Window(QMainWindow):
         return out
 
     def log(self, text):
+        kind = self.core.log_line(text).kind
         for key in self.secrets():
             text = text.replace(key, "****")       # never write a stream key or token in the log
-        line = text.rstrip()
+        line = self.core.LogLine(text.rstrip(), kind)
         self.log_lines.append(line)
         del self.log_lines[:-5000]
         if self.pages.get("log"):
@@ -706,7 +742,7 @@ class Window(QMainWindow):
         text = "".join(traceback.format_exception(kind, value, trace))
         sys.stderr.write(text)
         if not issubclass(kind, KeyboardInterrupt):
-            self.log("Internal error (please report):\n" + text)
+            self.log(self.core.LogLine("Internal error (please report):\n" + text, "error"))
 
     def clear_log(self):
         self.log_lines.clear()
@@ -723,7 +759,7 @@ class Window(QMainWindow):
         """Something the recording code changed: every tab shows it, and what cannot be used while
         something runs is switched off."""
         e = self.engine
-        busy = bool(e.proc or e.test_proc)
+        busy = bool(e.proc or e.test_proc or e._hide_then)
         if busy != self.busy:
             self.set_busy(busy)
         for pg in self.settings_pages():
@@ -755,7 +791,7 @@ class Window(QMainWindow):
             if pg is None:
                 continue
             for name, wd in pg.bound.items():
-                if prefixes is None or name.startswith(prefixes):
+                if (prefixes is None or name.startswith(prefixes)) and not name.endswith("_hear"):      # (what is heard is not recorded)
                     wd.setEnabled(False)
 
     def closeEvent(self, ev):
@@ -787,7 +823,7 @@ class Window(QMainWindow):
 
     def load_preset(self, name):
         e = self.engine
-        if (e.proc and e.proc.poll() is None) or (e.test_proc and e.test_proc.poll() is None):
+        if e._hide_then or (e.proc and e.proc.poll() is None) or (e.test_proc and e.test_proc.poll() is None):
             e.messagebox.showinfo("Load preset", "Stop the recording or test first, then load the preset.")
             return
         previewing = bool(e.preview_proc)
@@ -803,6 +839,8 @@ class Window(QMainWindow):
         self._show_title()
         self.cfg.clear()
         self.cfg.update(self._cfg_of(store, name))
+        self.controls.preset = name
+        self.controls.reload_from_cfg()
         self.reload_ui(list(self.SETTINGS_TABS), collect=False)   # the new preset's values, not the old tabs'
         self.pages["presets"].refresh()
         self.set_status(f"Loaded preset '{name}'.")
@@ -877,6 +915,7 @@ class Window(QMainWindow):
                 self.controls_slot.addWidget(bar.widget)
                 even_out(bar.widget)
                 self.controls = bar
+                bar.changed.connect(lambda: self.cross_refresh(bar))
                 self.reloads += 1
         if errors:
             self.set_status("  ".join(errors), error=True)
@@ -921,7 +960,7 @@ class Window(QMainWindow):
         self.status.setStyleSheet("color: #b45309;" if error else "color: gray;")
         self.status.setText(text)
         if error and self.dev_bar.isHidden():
-            self.log(text)                       # the line is not on screen: say it in the log
+            self.log(self.core.LogLine(text, "error"))      # the line is not on screen: say it in the log
 
 
 def main(argv=None):
@@ -943,6 +982,8 @@ def main(argv=None):
         core.test_encoders()                     # (they are ready when the Video tab asks)
     if args.presets:
         use_presets_file(core, args.presets)
+    else:
+        core.first_run()
     app = QApplication(["ffrec"])                # (the name X11 desktops see)
     # The window is hidden while a screen is recorded. Closing a preview window or a message then must not end
     # the program and leave ffmpeg running: only closing the main window ends it.

@@ -12,7 +12,9 @@ import functools
 import array
 import base64
 import collections
+import copy
 import glob
+import io
 import json
 import math
 import os
@@ -27,17 +29,25 @@ import threading
 import queue
 import time
 import urllib.parse
+import warnings
 from datetime import datetime
 from fractions import Fraction
+
+try:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")          # Python 3.12 says that it will be removed
+        import audioop
+except ImportError:                              # Python 3.13 and newer
+    audioop = None
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:                        # qt/ and the tests load this file from other folders
     sys.path.append(_HERE)
 from systems import (  # noqa: E402,F401         (the tests replace some of these with made-up devices)
     DEFAULT_MIC, audio_play, audio_stream, CAM_FORMAT, config_dir, current_modes, DEFAULT_CAMERA, default_monitor, default_videos_dir,
-    desktop_modes, detect_caps, detect_modes, feeder_cmd, feeder_started, find_font, gpu_present, grab_zoom_frame, HIDDEN_CAMS, host_env,
+    desktop_modes, detect_caps, detect_modes, feeder_cmd, feeder_started, find_font, find_fonts, gpu_present, grab_zoom_frame, HIDDEN_CAMS, host_env,
     HW_APIS, HW_FLIP_CTRL_ALL, HW_PAN_CTRL_ALL, HW_TESTED, INSTALL_FFMPEG, kernel_modes, KNOWN_ERRORS, LACKS, Link, links_for, list_ctrls, list_loopbacks, list_microphones, list_screens, list_speakers,
-    _list_v4l2_cameras, MENU_ENTRY, native, notify, open_path, probe_stream, PROGRAM, read_camera_control, real_size, ScreenPortal, session_type,
+    _list_v4l2_cameras, MENU_ENTRY, mic_stream, native, notify, open_path, probe_stream, PROGRAM, read_camera_control, real_size, ScreenPortal, session_type,
     set_camera_control, show_in_folder, source_info, source_start, started, STDIN, stop_ffmpeg, TEXT, TRAY_CODE, user_temp_dir, write_tray_icon)
 
 CONFIG_FILE = config_dir() + ".json"   # the single settings file of v31 and older
@@ -138,7 +148,7 @@ DEFAULTS = {
     "serve_on": False, "serve_port": 8080,
     "capture": "Encode while recording",   # see CAPTURE_MODES
     "vfx": "{}",               # JSON: picture effects per camera {"0": [...], "1": [...]}
-    "afx_mic": "[]",           # JSON: sound effects of every microphone
+    "afx_mic": "{}",           # JSON: sound effects per microphone {"0": [...], "1": [...]}; a list is for all of them (before v1.65.14)
     "afx_master": "[]",        # JSON: sound effects of everything that is recorded
     "fx_bypass": False,        # compare: switch all picture effects off for a moment
     "duck_on": False,          # lower the system sound while a microphone is speaking
@@ -150,13 +160,12 @@ DEFAULTS = {
     "template": "rec_{res}_{fps}fps_{timestamp}",
     "container": "mp4",
     "stop_delay": 5,
-    "rec_preview": True,
+    "rec_preview": True,       # (not used while tray_hide hides the windows)
     "preview_fps": "Auto",     # pictures per second of the preview; Auto: PREVIEW_FPS
-    "listen": False,           # play the own sound of video files and network cameras with the preview
+    "listen": False,           # play the own sound of video files and network cameras, and the microphones with mic_hear, with the preview
     "listen_rec": False,       # ...and during a recording
     "listen_vol": 100,         # percent, only of what is played
     "listen_dev": "default",   # the device that plays it
-    "preview_all": False,      # separate files / tracks: show every camera in the preview
     "stream_on": False,        # also stream live while recording
     "stream_url": "",          # rtmp://, rtmps://, srt:// or rtsp:// address
     "stream_key": "",          # stream key, added to the end of the address
@@ -165,7 +174,7 @@ DEFAULTS = {
     "zoom_mode": ZOOM_CAMERA,   # falls back to digital when the camera has no zoom control
     "zoom_digital": 1.0,
     "zoom_hw": -1,
-    "tray_hide": True,   # hide the window to the system tray while recording the desktop
+    "tray_hide": False,  # hide all windows in the system tray (or minimize them) before a recording starts; then it has no preview
     "area": "",         # only this part of the screen (or shared window): "x,y,w,h" in its pixels
     "area_res": "",     # the resolution that was chosen before there was an area
     "portal_token": "",  # lets the Wayland screen-sharing permission be remembered
@@ -183,15 +192,20 @@ DEFAULTS = {
     "mic_gain": 100,    # percent
     "mon_gain": 100,    # percent
     "mic_delay": 0,     # ms: delay of microphone 1
+    "mic_hear": False,  # "Allow preview": "listen" plays microphone 1 too. (Near speakers it hears itself: it echoes or howls.)
     "mon_delay": 0,     # ms: delay of the system sound
     "audio_delay": 0,   # ms: positive delays the audio, negative delays the video
     "sound_tracks": False,  # after the mix, also a track for each of its sounds
     "auto_sync": True,  # put all sources on one clock (one camera: fix the sound after recording)
-    "layout": "Side by side",  # how several cameras share the picture (or separate files)
-    "box_s1": "Solid", "box_s2": "Solid", "box_s3": "Solid", "box_s4": "Solid",
+    "layout": "Side by side",  # how several cameras share the picture
+    "save_sources": "No",      # see SAVE_SOURCES
+    "save_bg": True,           # the background is one of these sources
+    "look": 2,          # how the shapes and boxes are saved; presets up to v1.65.10 do not have it, see new_look
+    "box_s1": "Transparent 40%", "box_s2": "Transparent 40%", "box_s3": "Transparent 40%", "box_s4": "Transparent 40%",
     "box_c1": "#ffffff", "box_c2": "#ffffff", "box_c3": "#ffffff", "box_c4": "#ffffff",
     "pos1": "full", "pos2": "br", "pos3": "bl", "pos4": "tr",   # picture-in-picture places
-    "shape1": "Rectangle", "shape2": "Rectangle", "shape3": "Rectangle", "shape4": "Rectangle",
+    "shape1": "None", "shape2": "None", "shape3": "None", "shape4": "None",    # None: the whole picture, without a box
+    "frame1": "", "frame2": "", "frame3": "", "frame4": "",     # the files of the picture frames
     "round1": 18.0, "round2": 18.0, "round3": 18.0, "round4": 18.0,  # rounded rectangle: corner radius, % of the short side
     "bsize1": "Auto", "bsize2": "Auto", "bsize3": "Auto", "bsize4": "Auto",  # border thickness, px
     "mx1": 0, "mx2": 0, "mx3": 0, "mx4": 0,  # inset moved inside its place, % of its room there
@@ -199,23 +213,25 @@ DEFAULTS = {
     "aud1": "Mix of selected microphones", "aud2": "None", "aud3": "None", "aud4": "None",  # sound per camera
     "vdelay1": 0, "vdelay2": 0, "vdelay3": 0, "vdelay4": 0,  # ms a video source is held back
     "sdelay1": 0, "sdelay2": 0, "sdelay3": 0, "sdelay4": 0,  # ms its own sound is moved against its picture (-: earlier)
-    "box_touched": "",  # boxes (1-4) whose style or colour the user chose by hand
     "pip_grid": "3x3",  # the places grid: 2x2, 3x3, 4x4 or 5x5
     "bg_image": "",     # background layout: the picture behind the cameras ('' = black)
     "bg_arr": "Camera 1 big, others on the right (1x3)",
     "bg_size": "1920x1080",  # background layout: the size of the recorded video
     "bg_margin": 4,     # % of the width: space between the table and the edge of the picture
     "bg_gap": 1,        # % of the width: space between the cells of the table
+    "bg_audio": "No background audio",  # see BG_AUDIO
+    "bg_audio_file": "",
+    "bg_gain": 100,     # percent
     "camcfg": "{}",     # JSON: zoom, pan, flip, focus, image settings of cameras 2-4
     "xcams": "[]",      # JSON: the additional cameras [{"on": bool, "dev": label}]
-    "xmics": "[]",      # JSON: the additional microphones [{"on": bool, "src": label, "gain": %}]
+    "xmics": "[]",      # JSON: the additional microphones [{"on": bool, "src": label, "gain": %, "delay": ms, "hear": bool}]
 }
 
-LAYOUT_SIDE, LAYOUT_STACK, LAYOUT_GRID, LAYOUT_PIP, LAYOUT_SEP, LAYOUT_TRACKS = (
-    "Side by side", "Stacked", "Grid", "Picture-in-picture", "Separate files",
-    "Separate video tracks (mkv)")
-LAYOUT_BG = "Background image"
-LAYOUTS = [LAYOUT_SIDE, LAYOUT_STACK, LAYOUT_GRID, LAYOUT_PIP, LAYOUT_BG, LAYOUT_SEP, LAYOUT_TRACKS]
+LAYOUTS = LAYOUT_SIDE, LAYOUT_STACK, LAYOUT_GRID, LAYOUT_PIP, LAYOUT_BG = (
+    "Side by side", "Stacked", "Grid", "Picture-in-picture", "Background image")
+# what is recorded besides the joined picture: every camera and the background, each by itself
+SAVE_SOURCES = SAVE_NO, SAVE_FILES, SAVE_TRACKS = "No", "In separate files", "In separate tracks (mkv)"
+OLD_LAYOUTS = {"Separate files": SAVE_FILES, "Separate video tracks (mkv)": SAVE_TRACKS}   # layouts up to v1.65.11, see old_layout
 # the five tables of the background layout: camera 1 big, the others in three small cells
 BG_ARRANGEMENTS = ("Camera 1 in the centre (1x1)", "Camera 1 big, others on the right (1x3)",
                    "Camera 1 big, others on the left (1x3)", "Camera 1 big, others on top (3x1)",
@@ -226,6 +242,10 @@ BG_SIZES = ("3840x2160", "3440x1440", "2560x1600", "2560x1440", "2560x1080", "20
             "1280x720", "1152x864", "1024x768", "1024x600", "960x540", "854x480", "800x600",
             "800x480", "720x576", "640x480")  # 4K down to VGA, every common screen size between
 BG_SIZES = tuple(sorted(BG_SIZES, key=lambda z: -int(z.split("x")[0]) * int(z.split("x")[1])))
+BG_AUDIO = ("No background audio", "Use movie clip's audio", "Use alternative audio file")
+# what the file dialog shows; everything else that ffmpeg can read is under "All files"
+SOUND_FILES = ("aac ac3 aif aifc aiff alac amr ape au caf dff dsf dts eac3 flac gsm m4a m4b mka mlp mp1 mp2 mp3 mpc oga ogg oma opus qcp ra rf64 "
+               "shn snd spx tak thd tta voc w64 wav weba wma wv 3gp asf avi f4v flv m2ts m4v mkv mov mp4 mpeg mpg mts ogv rm ts vob webm wmv").split()
 BG_KEYS = ("bg_image", "bg_arr", "bg_margin", "bg_gap", "bg_size")
 
 
@@ -257,7 +277,6 @@ def image_size(path):
             return im.size
     except Exception:
         return None
-SPLIT_LAYOUTS = (LAYOUT_SEP, LAYOUT_TRACKS)  # the cameras are not joined into one picture
 BOX_KEYS = ("box_c1", "box_c2", "box_c3", "box_c4")
 STOP_EXTRA_MAX = 60   # most seconds added after Stop because the encoder is behind
 STREAM_RES = ("Same as recording", "1080p", "720p", "480p")
@@ -577,9 +596,17 @@ def silence_level(path, seconds=900):
     return -999.0 if m.group(1) == "-inf" else float(m.group(1))
 
 
-def post_encode(job, raw, final, v):
+def post_encode(job, raw, final, v, more=()):
     """Convert a raw recording into the final file with the chosen encoders; the raw file goes
-    away when that worked. `job` gets pct while running and ok/msg/done at the end."""
+    away when that worked. `more`: other pairs of raw and final file, done after it. `job` gets pct while running and
+    ok/msg/done at the end (ok is about the first file)."""
+    pairs = [(raw, final), *more]
+    results = [_encode_raw(job, *pair, v, k, len(pairs)) for k, pair in enumerate(pairs)]
+    job.update(ok=results[0][0], msg="\n".join(msg for _ok, msg in results), done=True)
+
+
+def _encode_raw(job, raw, final, v, k, n):
+    """File k of the n files of post_encode. Returns (ok, message)."""
     try:
         dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of",
                                     "csv=p=0", raw], capture_output=True, **TEXT, timeout=60).stdout.strip() or 0)
@@ -599,20 +626,18 @@ def post_encode(job, raw, final, v):
         for line in p.stdout:
             if line.startswith("out_time_ms=") and dur > 0:
                 try:
-                    job["pct"] = min(99, int(int(line.split("=")[1]) / 10000 / dur))
+                    job["pct"] = min(99, int((k * 100 + min(100, int(line.split("=")[1]) / 10000 / dur)) / n))
                 except ValueError:
                     pass
         err = p.stderr.read()
         p.wait()
-        if p.returncode or not os.path.exists(final):
-            job["ok"], job["msg"] = False, ("Encoding after recording failed (the raw file was kept: %s): %s" %
-                                           (raw, (err.strip().splitlines() or ["?"])[-1]))
-        else:
-            os.remove(raw)
-            job["ok"], job["msg"] = True, f"Encoded after recording: {final}"
     except OSError as e:
-        job["ok"], job["msg"] = False, f"Encoding after recording failed: {e}"
-    job["done"] = True
+        return False, f"Encoding after recording failed: {e}"
+    if p.returncode or not os.path.exists(final):
+        return False, ("Encoding after recording failed (the raw file was kept: %s): %s" %
+                       (raw, (err.strip().splitlines() or ["?"])[-1]))
+    os.remove(raw)
+    return True, f"Encoded after recording: {final}"
 
 
 def two_pass_encode(path, v):
@@ -624,7 +649,7 @@ def two_pass_encode(path, v):
     enc = video_encoder_args(cv, "rec", engine="sw")
     logbase = base + ".2pass"
     try:
-        r1 = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i", path, "-an"]
+        r1 = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i", path, "-map", "0:v"]
                             + enc + ["-pass", "1", "-passlogfile", logbase, "-f", "null", os.devnull],
                             capture_output=True, **TEXT, timeout=7200)
         if r1.returncode:
@@ -708,7 +733,21 @@ def _slashes(path):
     return str(path).replace(os.sep, "/")
 
 
-def _font_file():
+def _fonts():
+    if "fonts" not in _CAPS:
+        _CAPS["fonts"] = find_fonts()
+    return _CAPS["fonts"]
+
+
+def font_names():
+    """The fonts that can be chosen for the text effects."""
+    return sorted(_fonts(), key=str.casefold)
+
+
+def _font_file(name=""):
+    """The file of a font; without a name, or when it is not installed, of the bold font of the system."""
+    if name and name in _fonts():
+        return _fonts()[name]
     if "font" in _CAPS:
         return _CAPS["font"]
     found = find_font()
@@ -742,45 +781,143 @@ CORNERS = {"Top left": ("20", "20"), "Top right": ("W-w-20", "20"), "Bottom left
            "Bottom right": ("W-w-20", "H-h-20"), "Centre": ("(W-w)/2", "(H-h)/2")}
 
 
-def _drawtext(text, pos, size, colour, box, boxcol, c):
-    x, y = TEXT_POS.get(pos, TEXT_POS["Bottom left"])
+def _edge(c):
+    """The 20 pixels between a text or logo and the edge of the picture, in one that is opened smaller for a preview (c["scale"])."""
+    return max(1, round(20 * c.get("scale", 1)))
+
+
+def _moved(p, w, h):
+    """What the two "Move" settings add to a place (x, y); w and h are the names of the size of the video."""
+    return tuple(f"+{side}*{_n(p[k] / 100.0, 4)}" if abs(p[k]) > 0.01 else "" for side, k in ((w, "mx"), (h, "my")))
+
+
+def _drawtext(text, p, boxcol, c):
+    """The words over the picture. The border of the box can only be a number of pixels, so it needs the height of the
+    picture (c["real_h"]); near an edge it is the box that keeps its distance from it."""
+    border = round(int(c.get("real_h") or c.get("h", 1080)) * p["border"] / 100.0) if p["box"] else 0
+    x, y = (e.replace("20", str(_edge(c) + border)) + more for e, more in zip(TEXT_POS.get(p["pos"], TEXT_POS["Bottom left"]), _moved(p, "w", "h")))
     o = [f"textfile={_fpath(_text_file(text))}", "expansion=normal", f"x={x}", f"y={y}",
-         f"fontsize=h*{_n(size / 100.0, 4)}", f"fontcolor=0x{_hex(colour)}"]
-    ff = _font_file()
+         f"fontsize=h*{_n(p['size'] / 100.0, 4)}", f"fontcolor=0x{_hex(p['colour'])}"]
+    ff = _font_file(p["font"])
     if ff:
         o.insert(0, f"fontfile={_fpath(ff)}")
-    if box:
-        o += ["box=1", f"boxcolor=0x{_hex(boxcol, '000000')}@0.55", "boxborderw=h*0.012"]
+    if p["box"]:
+        o += ["box=1", f"boxcolor=0x{_hex(boxcol, '000000')}@{_n(p['opacity'] / 100.0)}", f"boxborderw={border}"]
     return "drawtext=" + ":".join(o)
 
 
 def _vfx_text(p, c):
     t = str(p.get("text", "")).strip()
-    return _drawtext(t, p["pos"], p["size"], p["colour"], p["box"], p["boxcolour"], c) if t else ""
+    if "%{" not in t:                            # (with it, the text asks ffmpeg for something, such as the time)
+        t = t.replace("\\", "\\\\").replace("%", "\\%")
+    return _drawtext(t, p, p["boxcolour"], c) if t else ""
 
 
 def _vfx_clock(p, c):
     fmt = {"Time (24 h)": r"%H\:%M\:%S", "Date and time": r"%Y-%m-%d  %H\:%M\:%S",
            "Date": "%Y-%m-%d", "Time (hh:mm)": r"%H\:%M"}[p["format"]]
-    return _drawtext("%{localtime:" + fmt + "}", p["pos"], p["size"], p["colour"], p["box"], "#000000", c)
+    return _drawtext("%{localtime:" + fmt + "}", p, p["boxcolour"], c)
+
+
+NO_WEBP = "An animated WebP cannot be used: ffmpeg cannot read it. Convert it to an animated PNG, a GIF, a MOV or a WebM."
+_ANIMATIONS = {}          # path -> (stamp, what animation found)
+_ANIMATION_LOCK = threading.Lock()
+
+
+def _file_kind(path):
+    """What a picture file is, from its first bytes: "still", "webp" (an animated one) or "" (ffprobe must look)."""
+    with open(path, "rb") as fh:
+        head = fh.read(65536)
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "webp" if head[12:16] == b"VP8X" and head[20] & 2 else "still"
+    if head[:8] == b"\x89PNG\r\n\x1a\n":
+        return "" if b"acTL" in head.split(b"IDAT")[0] else "still"
+    return "still" if head[:2] == b"\xff\xd8" else ""
+
+
+def animation(path):
+    """{"file", "seconds", "error"} of a logo: the file to give to ffmpeg, how long an animation lasts (0: a still picture), and
+    why it cannot be used. Kept until the file changes."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return {"file": path, "seconds": 0, "error": "The file was not found."}
+    stamp = (st.st_mtime_ns, st.st_size)
+    with _ANIMATION_LOCK:
+        known, found = _ANIMATIONS.get(path, (None, None))
+        if known != stamp or not os.path.exists(found["file"]):
+            found = _read_animation(path, stamp)
+            _ANIMATIONS[path] = stamp, found
+        return found
+
+
+def _read_animation(path, stamp):
+    out = {"file": path, "seconds": 0, "error": ""}
+    try:
+        kind = _file_kind(path)
+        if kind:
+            return {**out, "error": NO_WEBP if kind == "webp" else ""}
+        run = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,duration_time:stream=codec_name:stream_tags=alpha_mode",
+                              "-of", "json", "-i", path], capture_output=True, **TEXT, timeout=30)
+        info = json.loads(run.stdout or "{}")
+        stream, pics = (info.get("streams") or [None])[0], info.get("packets") or []
+        if not stream or not pics:
+            return {**out, "error": "ffmpeg finds no picture in this file."}
+        if len(pics) > 1:
+            times = [float(k.get("pts_time", 0)) for k in pics]
+            out["seconds"] = max(t + float(k.get("duration_time", 0)) for t, k in zip(times, pics)) - min(times)
+        tags = {k.lower(): v for k, v in (stream.get("tags") or {}).items()}
+        if tags.get("alpha_mode") == "1" and stream.get("codec_name") in ("vp8", "vp9"):
+            out["file"] = _with_transparency(path, stamp, stream["codec_name"])
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        return {**out, "seconds": 0, "error": f"This file cannot be read ({e.__class__.__name__})."}
+    return out
+
+
+def _with_transparency(path, stamp, codec):
+    """A copy of a WebM that keeps its transparency: only the decoder of libvpx reads it, and a filter cannot choose the decoder."""
+    import hashlib
+    d = user_temp_dir("logo")
+    os.makedirs(d, exist_ok=True)
+    out = os.path.join(d, hashlib.sha1(f"{os.path.abspath(path)} {stamp}".encode("utf-8", "surrogateescape")).hexdigest()[:16] + ".mkv")
+    if not os.path.exists(out):
+        part = f"{out}.{os.getpid()}.part"
+        try:
+            subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-c:v", "libvpx-vp9" if codec == "vp9" else "libvpx", "-i", path, "-map", "0:v:0",
+                            "-vf", "scale='min(1920,iw)':-2", "-pix_fmt", "yuva420p", "-c:v", "ffv1", "-g", "1", "-f", "matroska", part],
+                           check=True, capture_output=True, timeout=120, **PROGRAM)
+            os.replace(part, out)
+        finally:
+            if os.path.exists(part):
+                os.remove(part)
+    return out
 
 
 def _vfx_logo(p, c):
     f = str(p.get("file", "")).strip()
     if not f or not os.path.exists(f):
         return ""
+    found = animation(f)
+    if found["error"]:
+        return ""                                # (with it, ffmpeg would not start)
+    f, again, end = found["file"], "", ""
+    if found["seconds"] and p["repeat"]:
+        # Every repeat starts at 0 again: add the length of the ones before. An endless logo must not keep the video going after its end.
+        again = f":loop=0,setpts='st(0,ld(0)+if(lt(PTS,PREV_INPTS),{_n(found['seconds'], 6)}/TB,0));PTS-STARTPTS+ld(0)'"
+        end = ":shortest=1"
     a, lg, lg2, a2 = _fx_label("a"), _fx_label("l"), _fx_label("m"), _fx_label("b")
-    x, y = CORNERS[p["pos"]]
-    return (f"null[{a}];movie={_fpath(f)},format=rgba,colorchannelmixer=aa={_n(p['opacity'] / 100.0)}[{lg}];"
-            f"[{lg}][{a}]scale2ref=w=main_w*{_n(p['size'] / 100.0, 4)}:h=ow/a[{lg2}][{a2}];"
-            f"[{a2}][{lg2}]overlay=x={x.replace('W', 'main_w').replace('H', 'main_h')}:"
-            f"y={y.replace('W', 'main_w').replace('H', 'main_h')}:format=auto")
+    x, y = (e.replace("20", str(_edge(c))).replace("W", "main_w").replace("H", "main_h") + more for e, more in zip(CORNERS[p["pos"]], _moved(p, "main_w", "main_h")))
+    # in scale2ref, iw is the width of the video, and main_a the proportions of the logo
+    return (f"null[{a}];movie={_fpath(f)}{again},format=rgba,colorchannelmixer=aa={_n(p['opacity'] / 100.0)}[{lg}];"
+            f"[{lg}][{a}]scale2ref=w=iw*{_n(p['size'] / 100.0, 4)}:h=ow/main_a[{lg2}][{a2}];"
+            f"[{a2}][{lg2}]overlay=x={x}:"
+            f"y={y}:format=auto{end}")
 
 
 def _vfx_key(p, c):
     col = {"Green": "0x00ff00", "Blue": "0x0000ff", "Custom": "0x" + _hex(p["custom"], "00ff00")}[p["key"]]
     a, bg, bg2, a2, k = (_fx_label(t) for t in "abcdk")
-    if p["bg"] == "Picture" and p.get("file") and os.path.exists(str(p["file"])):
+    if p["bg"] == "Picture" and p.get("file") and not animation(str(p["file"]))["error"]:
         src = (f"movie={_fpath(p['file'])},loop=loop=-1:size=1,setpts=N/{max(1, int(c.get('fps', 30)))}/TB,"
                "format=yuv420p")
     else:
@@ -794,6 +931,7 @@ def _vfx_zoom(p, c):
     fps = max(1, int(c.get("fps", 30)))
     dur = max(2.0, float(p["seconds"]))
     mz = max(1.01, float(p["max"]))
+    c["real_h"], c["scale"] = c.get("h", 1080), 1                   # (it gives pictures of this size, whatever it gets)
     return (f"zoompan=z='1+({_n(mz - 1)})*(0.5-0.5*cos(2*PI*on/({fps}*{_n(dur)})))':d=1:"
             f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={int(c.get('w', 1920))}x{int(c.get('h', 1080))}:fps={fps}")
 
@@ -819,6 +957,9 @@ def _C(key, label, choices, default):
     return ("choice", key, label, list(choices), default)
 
 
+_FONT = ("font", "font", "Font", "")
+_MOVE = (_N("mx", "Move left / right (% of width)", -100, 100, 0, 0.1), _N("my", "Move up / down (% of height)", -100, 100, 0, 0.1))
+_BOX_LOOK = (_N("border", "Border around the text (% of height)", 0.0, 10.0, 1.2, 0.1), _N("opacity", "Box opacity (%)", 0, 100, 55, 5))
 VFX = {
     "eq": {"label": "Brightness / contrast / saturation", "group": "Colour", "params": [
         _N("brightness", "Brightness", -1.0, 1.0, 0.0), _N("contrast", "Contrast", 0.0, 2.0, 1.0),
@@ -872,17 +1013,18 @@ VFX = {
         "build": _vfx_zoom, "heavy": True},
     "text": {"label": "Text", "group": "Text and graphics", "params": [
         ("text", "text", "Text", "Your name"), _C("pos", "Place", list(TEXT_POS), "Lower third"),
-        _N("size", "Size (% of height)", 2.0, 20.0, 5.0, 0.5), ("colour", "colour", "Colour", "#ffffff"),
-        ("bool", "box", "Box behind the text", True), ("colour", "boxcolour", "Box colour", "#000000")],
+        *_MOVE, _FONT, _N("size", "Size (% of height)", 2.0, 20.0, 5.0, 0.5), ("colour", "colour", "Colour", "#ffffff"),
+        ("bool", "box", "Box behind the text", True), ("colour", "boxcolour", "Box colour", "#000000"), *_BOX_LOOK],
         "build": _vfx_text},
     "clock": {"label": "Clock / date", "group": "Text and graphics", "params": [
         _C("format", "Show", ["Time (24 h)", "Time (hh:mm)", "Date and time", "Date"], "Time (24 h)"),
-        _C("pos", "Place", list(TEXT_POS), "Top right"), _N("size", "Size (% of height)", 2.0, 20.0, 4.0, 0.5),
-        ("colour", "colour", "Colour", "#ffffff"), ("bool", "box", "Box behind the text", True)],
+        _C("pos", "Place", list(TEXT_POS), "Top right"), *_MOVE, _FONT, _N("size", "Size (% of height)", 2.0, 20.0, 4.0, 0.5),
+        ("colour", "colour", "Colour", "#ffffff"), ("bool", "box", "Box behind the text", True), ("colour", "boxcolour", "Box colour", "#000000"), *_BOX_LOOK],
         "build": _vfx_clock},
     "logo": {"label": "Logo / watermark", "group": "Text and graphics", "params": [
-        ("file", "file", "Picture (PNG with transparency is best)", "", "*.png *.jpg *.jpeg *.webp"),
-        _C("pos", "Place", list(CORNERS), "Bottom right"), _N("size", "Width (% of picture)", 3, 60, 15, 1),
+        ("file", "file", "Picture or animation", "", "*.png *.apng *.jpg *.jpeg *.webp *.gif *.mov *.webm"),
+        ("bool", "repeat", "Repeat the animation", True),
+        _C("pos", "Place", list(CORNERS), "Bottom right"), *_MOVE, _N("size", "Width (% of picture)", 3, 100, 15, 1),
         _N("opacity", "Opacity (%)", 5, 100, 90, 1)],
         "build": _vfx_logo},
     "key": {"label": "Green screen (replace the background)", "group": "Text and graphics", "params": [
@@ -1011,9 +1153,20 @@ def fx_clean(catalog, stack):
     return out
 
 
+def mic_stacks(text):
+    """The sound effects of the microphones 1 to 4: {"0": stack, ... "3": stack}. Presets from before v1.65.14 have one list for all."""
+    try:
+        d = json.loads(text or "{}")
+    except ValueError:
+        d = {}
+    if isinstance(d, list):
+        return {str(i): copy.deepcopy(d) for i in range(4)}
+    return {str(i): d.get(str(i), []) if isinstance(d, dict) else [] for i in range(4)}
+
+
 def fx_chain(catalog, stack, ctx=None):
     """The filter text of the enabled entries of a stack ('' when there is nothing to do)."""
-    ctx = ctx or {}
+    ctx = {} if ctx is None else ctx
     parts = []
     for it in fx_clean(catalog, stack):
         if not it["on"]:
@@ -1074,7 +1227,8 @@ AUDIO_KEYMAP = {"None": None, "Mix of all sources": "mix", AUD_MICS: "mics", AUD
 
 
 def is_mic(key):
-    """Is this sound a microphone? The others are the system sound ('sys') and the own sound of camera 1 to 4 ('c0'...)."""
+    """Is this sound a microphone? The others are the system sound ('sys'), the own sound of camera 1 to 4 ('c0'...) and
+    the background audio ('bg')."""
     return key == "mic" or key[:1] == "x"
 
 
@@ -1085,8 +1239,10 @@ def is_own(key):
 AUDIO_OLD_NAMES = {"Microphone": "Microphone 1", "Extra microphone 1": "Microphone 2",
                    "Extra microphone 2": "Microphone 3", "Extra microphone 3": "Microphone 4"}
 AUD_KEYS = ("aud1", "aud2", "aud3", "aud4")
-SHAPES = ("Rectangle", "Rounded rectangle", "Ellipse", "Circle")
+FRAME = "Picture frame"         # a picture with a transparent opening, where the camera is seen
+SHAPES = ("None", "Rectangle", "Rounded rectangle", "Ellipse", "Circle", FRAME)
 SHAPE_KEYS = ("shape1", "shape2", "shape3", "shape4")
+FRAME_KEYS = ("frame1", "frame2", "frame3", "frame4")
 BSIZE_KEYS = ("bsize1", "bsize2", "bsize3", "bsize4")
 ROUND_KEYS = ("round1", "round2", "round3", "round4")
 ROUND_MIN, ROUND_MAX = 0.01, 50.0   # corner radius in % of the shorter side (50 = fully round ends), 2 decimals
@@ -1096,7 +1252,48 @@ BSIZES = ("Auto",) + tuple(str(x) for x in range(1, 41))
 VDELAY_KEYS = ("vdelay1", "vdelay2", "vdelay3", "vdelay4")
 SDELAY_KEYS = ("sdelay1", "sdelay2", "sdelay3", "sdelay4")
 BOXS_KEYS = ("box_s1", "box_s2", "box_s3", "box_s4")
-BOX_STYLES = ("Solid", "Transparent", "None")
+BOX_STYLES = ("None",) + tuple(f"Transparent {x}%" for x in range(20, 90, 10)) + ("Solid",)      # the number is the opacity
+
+
+def box_opacity(style):
+    """1.0 for a solid box, 0.4 for "Transparent 40%", 0 for "None"."""
+    if style == "None":
+        return 0
+    m = re.fullmatch(r"Transparent (\d+)%", str(style))
+    return int(m.group(1)) / 100 if m else 1.0
+
+
+def new_look(preset):
+    """The shape and box settings of a preset as they are since v1.65.11, when it is older: {setting: value}. Until then there was no
+    shape "None", and the box of a camera alone in its picture was only drawn after it was changed by hand ("box_touched").
+    What was seen stays: a camera without a visible box gets the shape None."""
+    if preset.get("look") == DEFAULTS["look"]:
+        return {}
+    try:
+        rows = json.loads(preset.get("xcams") or "[]")
+        used = [bool(preset.get("cam1_on", True))] + [bool(r.get("on")) for r in rows]
+    except (TypeError, ValueError, AttributeError):
+        used = [bool(preset.get("cam1_on", True))]
+    layout = preset.get("layout")
+    joined = layout == LAYOUT_BG or (sum(used) > 1 and layout not in OLD_LAYOUTS)
+    touched, out = str(preset.get("box_touched", "")).split(","), {"look": DEFAULTS["look"]}
+    for i in range(4):
+        shape, style = preset.get(SHAPE_KEYS[i], "Rectangle"), preset.get(BOXS_KEYS[i], "Solid")
+        seen = style != "None" and (str(i) in touched or (joined and i < len(used) and used[i]))
+        if shape not in SHAPES[2:]:
+            shape = "Rectangle" if seen else "None"
+        out[SHAPE_KEYS[i]] = shape
+        out[BOXS_KEYS[i]] = DEFAULTS["box_s1"] if shape == "None" or style == "Transparent" else "None" if style == "None" else "Solid"
+    return out
+
+
+def old_layout(preset):
+    """Up to v1.65.11 "Separate files" and "Separate video tracks (mkv)" were layouts, without a joined picture. Now that
+    is a setting of its own: {setting: value} for a preset that has one of them."""
+    save = OLD_LAYOUTS.get(preset.get("layout"))
+    return {"layout": LAYOUT_SIDE, "save_sources": save} if save else {}
+
+
 POS_KEYS = ("pos1", "pos2", "pos3", "pos4")
 PIP_GRIDS = ("2x2", "3x3", "4x4", "5x5")  # how many places an inset can take
 PIP_LEGACY = {"tl": (0, 0), "tc": (0, 1), "tr": (0, 2), "ml": (1, 0), "mc": (1, 1),
@@ -1156,6 +1353,28 @@ def save_custom_inputs(items):
     os.makedirs(os.path.dirname(INPUTS_FILE), exist_ok=True)
     with open(INPUTS_FILE, "w", encoding="utf-8") as f:
         json.dump(items, f, indent=1)
+
+
+FIRST_SOURCES = [      # what the list of other sources has when ffrec is used for the first time
+    ("Network: Real live camera (University of Minnesota campus)", "https://csea-me-webcam.cse.umn.edu/mjpg/video.mjpg"),
+    ("Network: Real live camera (Iowa highway I-80)", "https://video.iowadot.gov/hls/councilbluffs/80tv040lb/playlist.m3u8"),
+    ("Network: Live TV (Deutsche Welle)", "https://dwamdstream102.akamaized.net/hls/live/2015525/dwstream102/index.m3u8"),
+    ("Network: Test pattern with beeps (Apple's sample)", "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_4x3/gear4/prog_index.m3u8"),
+    ("Network: Test video (Mux)", "https://test-streams.mux.dev/x36xhzz/url_0/193039199_mp4_h264_aac_hd_7.m3u8")]
+
+
+def first_run():
+    """Before the window opens. Without a file of presets this is the first time: the list of other sources gets some network
+    cameras. The file is written at once, so a camera that is deleted from the list does not come back."""
+    if os.path.exists(PRESETS_FILE):
+        return
+    try:
+        items = load_custom_inputs()
+        names, urls = {x["label"] for x in items}, {x["url"] for x in items}
+        save_custom_inputs(items + [{"label": label, "url": url} for label, url in FIRST_SOURCES if label not in names and url not in urls])
+        save_store(load_store())
+    except OSError:                              # (the window says it when something cannot be saved)
+        pass
 
 
 def clean_source(text):
@@ -1343,6 +1562,39 @@ def media_info(path, wait=True, ask=True):
     if wait or not net:
         p["thread"].join(12)
     return p["info"]
+
+
+_SOUNDS = {}              # path -> (stamp, what sound_info found)
+
+
+def sound_info(path):
+    """{"start": second} of a file with sound, or None. Kept until the file changes."""
+    try:
+        st = os.stat(path)
+        stamp = (st.st_mtime_ns, st.st_size)
+        if _SOUNDS.get(path, (None,))[0] != stamp:
+            run = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type:format=start_time", "-of", "json", "-i", path],
+                                 stdin=subprocess.DEVNULL, capture_output=True, **TEXT, timeout=10)
+            got = json.loads(run.stdout or "{}")
+            _SOUNDS[path] = (stamp, {"start": float(got.get("format", {}).get("start_time") or 0)} if got.get("streams") else None)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return _SOUNDS[path][1]
+
+
+def bg_sound(choice, clip, file):
+    """(the file whose sound is behind the recording, why there is none) for the settings bg_audio, bg_image and bg_audio_file."""
+    if choice not in BG_AUDIO[1:]:
+        return None, ""
+    path = os.path.expanduser(str(clip if choice == BG_AUDIO[1] else file).strip())
+    what = "background video" if choice == BG_AUDIO[1] else "audio file"
+    if not path:
+        return None, f"No {what} is chosen."
+    if not os.path.isfile(path):
+        return None, f"The {what} was not found."
+    if choice == BG_AUDIO[1] and (media_info("url:" + path) or {"still": True})["still"]:
+        return None, "The background is a picture: it has no sound."
+    return (path, "") if sound_info(path) else (None, f"The {what} has no sound.")
 
 
 def source_waiting(path):
@@ -1812,15 +2064,29 @@ class SourceFeed:
         self._send(pic)
 
 
+def louder(data, percent):
+    """Sound (16 bits) with another volume. This runs all the time while something is played: audioop needs far less of the CPU, but
+    Python 3.13 and newer do not have it."""
+    if audioop:
+        return audioop.mul(data, 2, percent / 100)
+    x = array.array("h", data)
+    return array.array("h", [y * percent // 100 for y in x] if percent <= 100 else [max(-32768, min(32767, y * percent // 100)) for y in x]).tobytes()
+
+
 class SoundPlayer:
     """Plays sound from a link with ffmpeg (`source`, not buffered). It is always read at once, so a device that stalls or disappears never
     holds up ffmpeg (a recording); what cannot be played in time is left out, so that the sound stays with the picture."""
     RATE, SECOND = 48000, 48000 * 4
     WAIT = 0.25                                  # seconds of sound that may wait here
+    KEEP = 1.0                                   # and of a file with its own ffmpeg, see play_file
 
-    def __init__(self, source, device="default", volume=100, delay=0.0, log=None):
+    def __init__(self, source, device="default", volume=100, delay=0.0, log=None, room=0, steady=False, since=None):
+        """`room`: seconds that can come at once, for a file that ffmpeg reads ahead. `steady`: it gives sound as fast as it is
+        read, so it is read as fast as it is played, and nothing is left out. `since`: the time of day when it should have begun."""
+        self.steady, self.since = steady, since
         self.device, self.volume, self.on, self.log = device, volume, True, log or (lambda text: None)
-        self.delay = max(0.0, delay)
+        self.delay, self.room = max(0.0, delay), room
+        self.gain = 1.0                                          # the volume of a microphone, which can be over 100%
         self.source, self.proc, self.ended, self.dropped = source, None, False, 0
         self.parts, self.size, self.ready = [], 0, threading.Condition()
         for work in (self._read, self._write):
@@ -1828,17 +2094,28 @@ class SoundPlayer:
 
     def _read(self):
         self._add(bytes(int(self.delay * self.RATE) * 4))        # a sound that is held back
-        most, left = int((self.WAIT + self.delay) * self.SECOND), b""
+        most, left = int((self.WAIT + self.delay + self.room) * self.SECOND), b""
+        late = None                                              # bytes to skip
         while True:
+            if self.steady:
+                with self.ready:
+                    while self.size > (self.KEEP + self.delay) * self.SECOND and not self.ended:
+                        self.ready.wait(0.1)
             try:
-                data = self.source.read(7680)
+                data = b"" if self.ended else self.source.read(7680)
             except OSError:
                 data = b""
             if not data:
                 break
             data = left + data
             left, data = data[len(data) - len(data) % 4:], data[:len(data) - len(data) % 4]
-            self._add(data, most)
+            if self.since is not None:
+                if late is None:
+                    late = max(0, int((time.time() - self.since) * self.RATE) * 4)
+                late, data = max(0, late - len(data)), data[late:]
+                if not data:
+                    continue
+            self._add(data, None if self.steady else most)
         self.source.close()
         self.ended = True
         with self.ready:
@@ -1866,6 +2143,12 @@ class SoundPlayer:
         if p and p.poll() is None:
             p.kill()
 
+    def end(self):
+        self.ended = True
+        with self.ready:
+            self.ready.notify_all()
+        self._end_player()
+
     def _write(self):
         told = False
         while not self.ended:
@@ -1881,9 +2164,9 @@ class SoundPlayer:
                         self.ready.wait(1)
                     data = self.parts.pop(0) if self.parts else b""
                     self.size -= len(data)
-                part = 100 if not data else max(0, min(100, int(self.volume))) if self.on else 0
-                if part < 100:
-                    data = array.array("h", [x * part // 100 for x in array.array("h", data)]).tobytes()
+                part = 100 if not data else int(max(0, min(100, int(self.volume))) * self.gain) if self.on else 0
+                if part != 100:
+                    data = louder(data, part)
                 try:
                     p.stdin.write(data)
                 except (OSError, ValueError):
@@ -1897,13 +2180,35 @@ class SoundPlayer:
                     pass
             if not self.ended and device == self.device:
                 if not told:
-                    self.log("The sound cannot be played on the chosen device. Trying again" + (
-                        "." if device == "default" else " on the default one."))
+                    self.log(LogLine("The sound cannot be played on the chosen device. Trying again" + (
+                        "." if device == "default" else " on the default one."), "warning"))
                     told = True
                 if time.time() - began < 1:
                     time.sleep(1)
                 if device == self.device:
                     self.device = "default"
+
+
+def play_file(path, gain, owner, since=None, **kw):
+    """Play a sound file again and again until the process `owner` ends. It has an ffmpeg of its own: that of a preview or recording gives
+    such a sound only together with the pictures, and it had gaps whenever they were a little late. None: it could not be started."""
+    try:
+        p = subprocess.Popen(["ffmpeg", "-v", "error", "-nostdin", "-threads", "1", "-stream_loop", "-1", "-i", path, "-map", "0:a:0", "-af",
+                              f"volume={gain:.2f},aresample=async=1:min_hard_comp=0.005", "-ac", "2", "-ar", str(SoundPlayer.RATE), "-f", "s16le", "pipe:1"],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0, **PROGRAM)
+    except OSError:
+        return None
+    player = SoundPlayer(p.stdout, steady=True, since=since, **kw)
+
+    def watch():
+        while owner.poll() is None and not player.ended:
+            time.sleep(0.1)
+        player.end()
+        p.kill()
+        p.wait()
+
+    threading.Thread(target=watch, daemon=True).start()
+    return player
 
 
 # ffmpeg works first on the output that is behind the others. The played sound must never be that one, or the pictures wait for it:
@@ -1962,7 +2267,7 @@ def one_clock(cmd, delays=()):
         if "-stream_loop" in seg:
             # A file keeps its own times, from second 0. (With the time of day, ffmpeg adds the length of the file to it at
             # every repeat: the clock jumped ahead and the other sources waited for it, up to that long.)
-            more -= (media_info("url:" + src) or {"start": 0})["start"]
+            more -= (media_info("url:" + src) or sound_info(src) or {"start": 0})["start"]
             if "-itsoffset" in seg:
                 k = seg.index("-itsoffset")
                 more += float(seg[k + 1])
@@ -1985,14 +2290,71 @@ def one_clock(cmd, delays=()):
     return cmd[:head] + ["-copyts"] + out + seg + cmd[i:], timed
 
 
+HEAD_START = 0.5  # seconds that ffmpeg is ahead when it reads a file with -re
 READ_AHEAD = 6    # seconds. (With more, all that a live camera has is read, and at the end ffmpeg waits for its next part.)
 
 
+class LogLine(str):
+    """A message for the log that knows what it is: "error", "warning", "command", "tool" (what ffmpeg or GStreamer says) or ""."""
+
+    def __new__(cls, text, kind=""):
+        self = super().__new__(cls, text)
+        self.kind = kind
+        return self
+
+
+def log_line(text):
+    """The message as a LogLine. One that does not say what it is, is known by its sign."""
+    if isinstance(text, LogLine):
+        return text
+    text = str(text)
+    first = text.lstrip()[:2]
+    return LogLine(text, "command" if first == "$ " else "warning" if "⚠" in text else "error" if "✖" in text else "")
+
+
+# With this, ffmpeg colors its messages as in a terminal of 16 colors: warnings yellow (33), errors red (31).
+FFMPEG_COLORS = {"AV_LOG_FORCE_COLOR": "1", "TERM": "xterm"}
+COLOR_CODE = re.compile(r"\x1b\[[\d;]*m")
+FFMPEG_NAME = re.compile(r"\x1b\[[\d;]*m(\[[^\]]*\] )\x1b\[0m")      # [the part of ffmpeg that speaks], in a color of its own
+
+
+def ffmpeg_env():
+    env = dict(os.environ, **FFMPEG_COLORS)
+    env.pop("NO_COLOR", None)
+    env.pop("AV_LOG_FORCE_NOCOLOR", None)
+    return env
+
+
+def ffmpeg_line(raw):
+    """What ffmpeg wrote (bytes) as a LogLine without the colors, or None for nothing."""
+    text = FFMPEG_NAME.sub(r"\1", raw.decode("utf-8", "replace"))
+    colors = re.findall(r"\x1b\[\d;(\d+)m", text)
+    text = COLOR_CODE.sub("", text)
+    return LogLine(text, "error" if "31" in colors else "warning" if "33" in colors else "tool") if text.strip() else None
+
+
 @functools.lru_cache(None)
-def can_read_ahead():
-    """ffmpeg 6.1 and newer can."""
+def ffmpeg_in_use():
+    """For the log: the version of ffmpeg and where it comes from."""
+    path, bundle = shutil.which("ffmpeg"), os.environ.get("FFREC_BUNDLE")
+    if not path:
+        return "ffmpeg was not found."
     try:
-        return "readrate_initial_burst" in subprocess.run(["ffmpeg", "-hide_banner", "-h", "long"], capture_output=True, **TEXT, timeout=10).stdout
+        out = subprocess.run([path, "-version"], capture_output=True, **TEXT, timeout=10).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        out = []
+    version = out[2] if out[:2] == ["ffmpeg", "version"] and len(out) > 2 else "of an unknown version"
+    if bundle and path.startswith(bundle.rstrip("/") + "/"):
+        asked = os.environ.get("FFREC_USE_SYSTEM_TOOLS", "0") not in ("", "0")
+        return f"ffmpeg {version}, of the AppImage" + (". (FFREC_USE_SYSTEM_TOOLS is set, but this computer does not have both ffmpeg and ffprobe.)" if asked else "")
+    return f"ffmpeg {version}, of this computer ({os.readlink(path) if bundle and os.path.islink(path) else path})"
+
+
+@functools.lru_cache(None)
+def can_read_ahead(option="readrate_initial_burst"):
+    """ffmpeg 6.1 and newer can. (readrate_catchup: ffmpeg 8.)"""
+    try:
+        return option in subprocess.run(["ffmpeg", "-hide_banner", "-h", "long"], capture_output=True, **TEXT, timeout=10).stdout
     except (OSError, subprocess.SubprocessError):
         return False
 
@@ -2007,6 +2369,14 @@ def read_ahead(cmd):
     for a in cmd:
         out += ["-readrate", "1", "-readrate_initial_burst", str(READ_AHEAD)] if a == "-re" else [a]
     return out
+
+
+def catch_up(cmd):
+    """For sound that is played: when ffmpeg was busy for a moment, it reads the files faster until it is in time again. ffmpeg 8 does
+    that with only 5% more speed if it is not told otherwise (older versions as fast as they can): the player had nothing for seconds."""
+    if not can_read_ahead("readrate_catchup"):
+        return cmd
+    return [b for a in cmd for b in ([a, "-readrate_catchup", "4"] if a == "-re" else [a])]
 
 
 def set_clock(cmd, t0):
@@ -2328,7 +2698,7 @@ def shape_sdf(shape, w, h, corner=18):
     return f"((hypot((X+0.5-{cx})/{w / 2},(Y+0.5-{cy})/{h / 2})-1)*{min(w, h) / 2})"  # ellipse, circle
 
 
-def shape_masks(label, shape, w, h, t, fps, colour, alpha=1.0, outline=True, corner=18):
+def shape_masks(label, shape, w, h, t, fps, colour, alpha=1.0, corner=18):
     """Filter chains making the pictures [p] shaped: the cut-out and the outline are drawn once and
     repeated (a mask is the same in every frame). Returns (chains, name of the shaped picture)."""
     sdf = shape_sdf(shape, w, h, corner)
@@ -2336,7 +2706,7 @@ def shape_masks(label, shape, w, h, t, fps, colour, alpha=1.0, outline=True, cor
     rep = f"loop=-1:1,setpts=N/{fps}/TB"
     ch = [f"{src},geq=lum='255*clip(0.5-{sdf},0,1)',{rep}[m{label}]",
           f"[p{label}][m{label}]alphamerge[q{label}]"]
-    if not outline or t <= 0:
+    if t <= 0 or alpha <= 0:                     # no box: only the cut-out
         return ch, f"q{label}"
     ring = f"255*{alpha}*clip(0.5-{sdf},0,1)*(1-clip(0.5-({sdf}+{t}),0,1))"
     ch += [f"{src},geq=lum='{ring}',{rep}[r{label}]",
@@ -2344,6 +2714,131 @@ def shape_masks(label, shape, w, h, t, fps, colour, alpha=1.0, outline=True, cor
            f"[k{label}][r{label}]alphamerge[g{label}]",
            f"[q{label}][g{label}]overlay=format=auto[s{label}]"]
     return ch, f"s{label}"
+
+
+_FRAMES = {}              # path -> (stamp, what frame_look found)
+FRAME_MOST = 1920         # pixels: a larger frame is looked at in this size
+
+
+def frame_look(path):
+    """A picture frame: {"size": (w, h), "box": the opening as parts of it (left, top, right, bottom), "mask": the file that says
+    where the camera is seen, "error": why it cannot be used}. Kept until the file changes."""
+    out = {"size": (0, 0), "box": (0, 0, 1, 1), "mask": "", "error": ""}
+    path = os.path.expanduser(str(path).strip())
+    if not path:
+        return {**out, "error": "Choose the picture of a frame."}
+    try:
+        st = os.stat(path)
+    except OSError:
+        return {**out, "error": "The file was not found."}
+    stamp = (st.st_mtime_ns, st.st_size)
+    with _ANIMATION_LOCK:
+        known, found = _FRAMES.get(path, (None, None))
+        if known != stamp or (found["mask"] and not os.path.exists(found["mask"])):
+            try:
+                found = {**out, **_read_frame(path, stamp)}
+            except (OSError, ValueError, subprocess.SubprocessError) as e:
+                found = {**out, "error": f"This file cannot be read ({e.__class__.__name__})."}
+            _FRAMES[path] = stamp, found
+        return found
+
+
+def _read_frame(path, stamp):
+    import hashlib
+    if _file_kind(path) == "webp":
+        return {"error": NO_WEBP}
+    size = image_size(path)
+    if not size or not min(size):
+        return {"error": "ffmpeg finds no picture in this file."}
+    k = min(1.0, FRAME_MOST / max(size))
+    w, h = max(2, round(size[0] * k)), max(2, round(size[1] * k))
+    alpha = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", path, "-frames:v", "1", "-vf", f"scale={w}:{h},format=rgba,alphaextract",
+                            "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"], capture_output=True, timeout=30, **PROGRAM).stdout
+    if len(alpha) < w * h:
+        return {"error": "ffmpeg finds no picture in this file."}
+    # The opening is what is transparent and does not reach the edge of the picture. Its soft edge belongs to it, so everything that
+    # is not solid is looked at first; a frame that is nowhere solid needs a lower limit, or the opening and the outside are one.
+    for limit in (255, 192, 128, 64):
+        outside, inside = _openings(alpha, w, h, limit)
+        if inside:
+            break
+    else:
+        return {"error": "This picture has no transparent opening with the frame all around it. Use a PNG with one."
+                if min(alpha) < 128 else "This picture has no transparent part for the camera. Use a PNG with a transparent opening."}
+    # a little under the frame too, so that nothing shows between the two when they are made smaller
+    more, mask = max(2, round(max(w, h) / 300)), bytearray(w * h)
+    for y, a, b in inside:
+        a, b = max(0, a - more), min(w, b + more)
+        for row in range(max(0, y - more), min(h, y + more + 1)):
+            mask[row * w + a:row * w + b] = b"\xff" * (b - a)
+    for y, a, b in outside:
+        mask[y * w + a:y * w + b] = bytes(b - a)
+    d = user_temp_dir("frames")
+    os.makedirs(d, exist_ok=True)
+    out = os.path.join(d, hashlib.sha1(f"{os.path.abspath(path)} {stamp}".encode("utf-8", "surrogateescape")).hexdigest()[:16] + ".pgm")
+    with open(f"{out}.{os.getpid()}", "wb") as fh:
+        fh.write(b"P5 %d %d 255\n" % (w, h) + mask)
+    os.replace(f"{out}.{os.getpid()}", out)
+    return {"size": size, "mask": out, "box": (max(0, min(a for _y, a, _b in inside) - more) / w, max(0, min(y for y, _a, _b in inside) - more) / h,
+                                               min(w, max(b for _y, _a, b in inside) + more) / w, min(h, max(y for y, _a, _b in inside) + 1 + more) / h)}
+
+
+def _openings(alpha, w, h, limit):
+    """The parts of a picture with less than `limit` of opacity, as rows (y, from, to): (those that reach its edge, the openings)."""
+    low = alpha.translate(bytes(a < limit for a in range(256)))
+    clear = alpha.translate(bytes(a < 128 for a in range(256)))
+    runs, boss, above = [], [], []
+
+    def leader(i):
+        while boss[i] != i:
+            boss[i] = boss[boss[i]]
+            i = boss[i]
+        return i
+    for y in range(h):
+        row, k = [], 0
+        for m in re.finditer(b"\x01+", low[y * w:(y + 1) * w]):
+            a, b = m.span()
+            n = len(runs)
+            runs.append((y, a, b))
+            boss.append(n)
+            row.append(n)
+            while k < len(above) and runs[above[k]][2] <= a:
+                k += 1
+            j = k
+            while j < len(above) and runs[above[j]][1] < b:
+                boss[leader(above[j])] = leader(n)
+                j += 1
+        above = row
+    area, edge = {}, set()
+    for i, (y, a, b) in enumerate(runs):
+        t = leader(i)
+        area[t] = area.get(t, 0) + clear.count(1, y * w + a, y * w + b)
+        if y in (0, h - 1) or a == 0 or b == w:
+            edge.add(t)
+    most = max((n for t, n in area.items() if t not in edge), default=0)
+    if most < w * h / 100:
+        most = 0
+    good = {t for t, n in area.items() if t not in edge and most and n >= most / 50}      # (not the small holes of an ornament)
+    return [r for i, r in enumerate(runs) if leader(i) in edge], [r for i, r in enumerate(runs) if leader(i) in good]
+
+
+def frame_chains(label, source, parts, path, cw, ch, fps):
+    """Filter chains that put the picture [source] (first `parts`, a list of filters) into the opening of a picture frame, as large as fits
+    into cw x ch: its edges are cut when the opening has other proportions. Returns (chains, name of the result, (w, h)); outside the frame it is transparent."""
+    look = frame_look(path)
+    fw, fh = look["size"]
+    k = min(cw / fw, ch / fh)
+    w, h = max(2, min(_even(fw * k), _even(cw))), max(2, min(_even(fh * k), _even(ch)))
+    x0, y0, x1, y1 = look["box"]
+    x, y = int(x0 * w) // 2 * 2, int(y0 * h) // 2 * 2
+    bw, bh = max(2, min(w - x, math.ceil((x1 * w - x) / 2) * 2)), max(2, min(h - y, math.ceil((y1 * h - y) / 2) * 2))
+    rep = f"trim=end_frame=1,loop=-1:1,setpts=N/{fps}/TB"
+    parts = parts + [f"scale={bw}:{bh}:force_original_aspect_ratio=increase", f"crop={bw}:{bh}", f"pad={w}:{h}:{x}:{y}:black", "format=yuv420p", "setsar=1"]
+    return [f"[{source}]" + ",".join(parts) + f"[p{label}]",
+            f"movie={_fpath(look['mask'])},scale={w}:{h},format=gray,setsar=1,{rep}[m{label}]",
+            f"[p{label}][m{label}]alphamerge=shortest=1[q{label}]",
+            f"movie={_fpath(os.path.expanduser(str(path).strip()))},scale={w}:{h},format=rgba,setsar=1,{rep}[g{label}]",
+            f"[q{label}][g{label}]overlay=format=auto:shortest=1[s{label}]"], f"s{label}", (w, h)
 
 
 def layout_stack(layout, n, cells, W, H, positions=None, fps=30, grid=3, offsets=None, bg=None):
@@ -2360,11 +2855,12 @@ def layout_stack(layout, n, cells, W, H, positions=None, fps=30, grid=3, offsets
             k = max(_even(W) / vw, _even(H) / vh)
             out.append(f"[{idx}:v]fps={fps},scale={max(_even(W), _even(math.ceil(vw * k)))}:{max(_even(H), _even(math.ceil(vh * k)))},"
                        f"crop={_even(W)}:{_even(H)},format=yuv420p,setsar=1[bg]")
-        else:  # a still picture: one frame, repeated. ffmpeg calls every picture a video of 25 fps, and the
-            # joined video takes the rate of its background: fps= gives it the right one
+        else:  # a still picture: one frame, on black, which gives it the FPS and repeats it. (With the loop filter the
+            # recording did not end at Stop with ffmpeg 8.)
             out.append(f"[{idx}:v]scale={_even(W)}:{_even(H)}:force_original_aspect_ratio=increase,"
-                       f"crop={_even(W)}:{_even(H)},format=yuv420p,loop=loop=-1:size=1,"
-                       f"setpts=N/{fps}/TB,fps={fps},setsar=1[bg]")
+                       f"crop={_even(W)}:{_even(H)},format=yuv420p,setsar=1[pic]")
+            out.append(f"color=c=black:s={_even(W)}x{_even(H)}:r={fps}[base]")
+            out.append("[base][pic]overlay[bg]")
         slots = bg_slots(arr, W, H, mg, gp)
         cur = "bg"
         used = [i for i in range(n) if i < len(slots)]
@@ -2412,11 +2908,11 @@ def layout_stack(layout, n, cells, W, H, positions=None, fps=30, grid=3, offsets
     return f"{ins}hstack=inputs={n}[m0]"
 
 
-def pick_mode_for(modes, cell, wanted=None, wanted_fps=None, fps=30, split=False):
+def pick_mode_for(modes, cell, wanted=None, wanted_fps=None, fps=30, whole=False):
     """(size, fps) of a camera mode. `wanted` / `wanted_fps` are the user's own choice (anything
-    else, or 'Auto', lets the program choose): for a joined picture the smallest mode that is not
-    enlarged to fill its cell; for a separate recording a modest one (about 1280 wide), because several
-    cameras on one USB controller share its bandwidth."""
+    else, or 'Auto', lets the program choose): the smallest mode that is not enlarged to fill its cell in the joined
+    picture. `whole`: the camera is also saved by itself, so at least 1280 wide (not the biggest one, because
+    several cameras on one USB controller share its bandwidth)."""
     if not modes:
         modes = DEFAULT_MODES
     size = wanted if wanted in modes else None
@@ -2424,7 +2920,7 @@ def pick_mode_for(modes, cell, wanted=None, wanted_fps=None, fps=30, split=False
         best = None
         for sz in modes:
             mw, mh = (int(x) for x in sz.split("x"))
-            ok = (mw >= 1280) if split else (mw >= cell[0] or mh >= cell[1])  # no upscaling
+            ok = (mw >= cell[0] or mh >= cell[1]) and (mw >= 1280 or not whole)  # no upscaling
             if ok and (best is None or mw * mh < best[0]):
                 best = (mw * mh, sz)
         size = best[1] if best else next(iter(modes))
@@ -2691,7 +3187,20 @@ class Recorder:
             return keys
         want = {AUDIO_KEYMAP.get(self.v[AUD_KEYS[min(i, 3)]].get()) for i in ids}
         return [k for k in keys if k in want or "mix" in want or ("mics" in want and k != "sys")] + [
-            f"c{i}" for i in ids if self._own_sound(i)]
+            f"c{i}" for i in ids if self._own_sound(i)] + (["bg"] if self._bg_sound() else [])
+
+    def _bg_sound(self):
+        """The file whose sound is behind a recording with the background layout, or None."""
+        if self._solo is not None or self.v["layout"].get() != LAYOUT_BG:
+            return None
+        return bg_sound(*(self.v[k].get() for k in ("bg_audio", "bg_image", "bg_audio_file")))[0]
+
+    def _bg_gain(self):
+        return max(0, min(200, int(self.v["bg_gain"].get()))) / 100
+
+    @staticmethod
+    def _bg_sound_input(path):
+        return ["-thread_queue_size", "1024", "-stream_loop", "-1", "-re", "-i", path]
 
     def _own_sound(self, i):
         """Is the sound of camera i that of the video file or network camera itself?"""
@@ -2806,7 +3315,7 @@ class Recorder:
         """Before starting ffmpeg: one link for each camera that has its own window."""
         self._close_cam_taps()
         ids = self._ctl_ids()
-        if len(ids) < 2:
+        if len(ids) < 2 or self.tray_hidden:
             return
         for i in ids:
             if i in self.cam_win:
@@ -2891,70 +3400,52 @@ class Recorder:
             out.append((self.mic_map.get(label, label), gain))
         return out
 
-    def audio_plan(self, v, ids, n, separate, tracks, test, any_audio, akeys):
-        """Which sound goes where: a list of source keys ('mix', 'mics', 'mic', 'sys', 'x0'..) for every
-        output file ([[...]] for one file). A joined picture gets the mix of the sounds that its cameras
-        ask for (akeys has only those, see sounds_in_use); with separate files
-        every file gets what its camera's Audio choice says, and with video tracks every camera
-        whose choice is not None adds a sound track."""
-        self._plan_cams = []
-        if not any_audio:
-            return [[] for _ in range(n if separate else 1)]
+    def _saving(self):
+        """How each source is saved besides the joined picture: SAVE_FILES, SAVE_TRACKS, or "" when it is not (or when there
+        is no joined picture)."""
+        if self._solo is not None or (len(self._ctl_ids()) < 2 and self.v["layout"].get() != LAYOUT_BG) or self.main_cam() is None:
+            return ""
+        how = self.v["save_sources"].get()
+        return how if how in (SAVE_FILES, SAVE_TRACKS) else ""
 
-        def choice(k):
-            if f"c{ids[k]}" in akeys:              # its own sound, which only this camera has
-                return f"c{ids[k]}"
-            if not any(not is_own(a) for a in akeys):
-                return None
-            key = AUDIO_KEYMAP.get(self.v[AUD_KEYS[min(ids[k], 3)]].get())
-            if key == "mics":                      # every microphone, without the system sound
-                mics = [a for a in akeys if is_mic(a)]
-                if "sys" in akeys:
-                    return "mics" if len(mics) > 1 else mics[0] if mics else None
-                key = "mix"
-            return key if (key == "mix" or key in akeys) else None
+    @staticmethod
+    def _sound_group(kind, akeys):
+        """The sounds in a mix: "mix" has all of them, "mics" the microphones, and "chosen" what can be chosen for a camera (not
+        the own sound of a file, which belongs to its camera, and not the background audio)."""
+        return [a for a in akeys if kind == "mix" or is_mic(a) or (kind == "chosen" and a == "sys")]
 
-        if tracks:
-            if test:
-                self._plan_cams = [0]
-                return [["mix"]]
-            picks = [(k, choice(k)) for k in range(n)]
-            picks = [(k, key) for k, key in picks if key]
-            self._plan_cams = [ids[k] for k, _key in picks]
-            return [[key for _k, key in picks]]
-        if separate:
-            plan = [[] for _ in range(n)]
-            for k in range(n):
-                key = "mix" if (test and k == 0) else (None if test else choice(k))
-                plan[k] = [key] if key else []
-            return plan
-        return [["mix"]]
+    def _camera_sound(self, i, akeys):
+        """What the Sound box of camera i asks for, as the sound of a file or track of its own: a key of akeys, a mix, or None."""
+        if f"c{i}" in akeys:
+            return f"c{i}"
+        key = AUDIO_KEYMAP.get(self.v[AUD_KEYS[min(i, 3)]].get())
+        if key not in ("mix", "mics"):
+            return key if key in akeys else None
+        group = self._sound_group("chosen" if key == "mix" else "mics", akeys)
+        if len(group) < 2:
+            return group[0] if group else None
+        return next(kind for kind in ("mix", "mics", "chosen") if self._sound_group(kind, akeys) == group)
 
     def _audio_title(self, cam, key):
-        what = {"mix": "mix of all sources", "mics": "mix of the microphones", "mic": "microphone 1", "sys": "system sound",
-                "x0": "microphone 2", "x1": "microphone 3", "x2": "microphone 4"}
+        what = {"mix": "mix of all sources", "chosen": "mix of all sources", "mics": "mix of the microphones", "mic": "microphone 1",
+                "sys": "system sound", "x0": "microphone 2", "x1": "microphone 3", "x2": "microphone 4"}
         return f"Camera {cam + 1} sound ({'its own' if is_own(key) else what.get(key, key)})"
 
-    @staticmethod
-    def _in_mix(akeys, split):
-        """The sounds of "mix". The own sound of a file belongs to its camera: it is mixed in a joined picture, but not
-        into the files or tracks of the other cameras."""
-        return [a for a in akeys if not is_own(a)] or akeys if split else akeys
-
-    @staticmethod
-    def _with_own_tracks(outs, akeys):
+    def _with_own_tracks(self, outs, akeys):
         """What one file gets when each sound is also wanted in its own track: the same, then every sound of its mixes
         that has no track yet ('own:mic'...). A mix of one sound is that sound already."""
-        parts = [a for a in akeys if "mix" in outs or ("mics" in outs and is_mic(a))]
+        parts = [a for a in akeys if any(a in self._sound_group(kind, akeys) for kind in outs if kind in ("mix", "mics", "chosen"))]
         return outs + [f"own:{a}" for a in parts if a not in outs and len(parts) > 1]
 
     def _sound_name(self, key):
         """The name of a sound track in the file."""
         key = key.removeprefix("own:")
-        if key in ("mix", "mics"):
+        if key in ("mix", "mics", "chosen"):
             return "Mix of the microphones" if key == "mics" else "Mix"
         if key == "sys":
             return "System sound"
+        if key == "bg":
+            return "Background audio"
         if is_own(key):
             i = int(key[1:])
             return f"Camera {i + 1}: {(self.v['device'] if i == 0 else self.xcam[i - 1]['dev']).get()}"
@@ -2962,10 +3453,11 @@ class Recorder:
         label = (self.v["asource"] if key == "mic" else self.xmic[n - 2]["src"]).get()
         return f"Microphone {n}: {label}"
 
-    def _name_tracks(self, outs, first=0):
-        """ffmpeg options that name the sound tracks of a file: Matroska keeps the title, mp4 the handler name."""
-        return [x for t, key in enumerate(outs) if t >= first for tag in ("title", "handler_name")
-                for x in (f"-metadata:s:a:{t}", f"{tag}={self._sound_name(key)}")]
+    def _name_tracks(self, outs, titles=()):
+        """ffmpeg options that name the sound tracks of a file: Matroska keeps the title, mp4 the handler name. `titles` are
+        names for the first tracks; the others have the name of their sound."""
+        names = [*titles, *(self._sound_name(key) for key in outs[len(titles):])]
+        return [x for t, name in enumerate(names) for tag in ("title", "handler_name") for x in (f"-metadata:s:a:{t}", f"{tag}={name}")]
 
     @staticmethod
     def _mic_delay_s(v, key="mic_delay"):
@@ -3010,37 +3502,40 @@ class Recorder:
             return 0.0
 
     def _shape_of(self, idx):
-        return self.v[SHAPE_KEYS[min(idx, 3)]].get()
+        """(A frame that cannot be used is like no shape.)"""
+        shape = self.v[SHAPE_KEYS[min(idx, 3)]].get()
+        return "None" if shape == FRAME and frame_look(self._frame_of(idx))["error"] else shape
+
+    def _frame_of(self, idx):
+        return self.v[FRAME_KEYS[min(idx, 3)]].get()
 
     def _deco_on(self, idx):
-        """Is the look (shape, box) of a picture that is not part of a joined picture wanted? Not
-        until the user chose one: a shape, or a box style/colour/size by hand."""
-        if self._shape_of(idx) != "Rectangle":
-            return True
-        return (str(min(idx, 3)) in self.v["box_touched"].get().split(",")
-                and self.v[BOXS_KEYS[min(idx, 3)]].get() != "None")
+        """Has the picture of this camera a shape or a box? (A rectangle without a box is the whole picture.)"""
+        shape = self._shape_of(idx)
+        return shape != "None" and (shape != "Rectangle" or self.v[BOXS_KEYS[min(idx, 3)]].get() != "None")
 
     def _deco(self, src, dst, idx, w, h, fps, k=1.0):
         """Filter chains giving the picture [src] (exactly w x h) the shape and box of camera idx, as
-        [dst]. Returns (chains, (w, h) of the result: a circle is cut to its middle square)."""
+        [dst]. Returns (chains, (w, h) of the result: a circle is cut to its middle square, a frame has its own proportions)."""
         shape = self._shape_of(idx)
         tag = f"d{dst}"
-        if shape == "Rectangle":
+        if shape in ("None", "Rectangle"):
             box = self.box_filter(idx, w, h, k)
             return [f"[{src}]{box or 'null'}[{dst}]"], (w, h)
+        if shape == FRAME:
+            fc, last, (w, h) = frame_chains(tag, src, [], self._frame_of(idx), w, h, fps)
+            return fc + [f"color=c=black:s={w}x{h}:r={fps}[bk{tag}]", f"[bk{tag}][{last}]overlay=0:0:shortest=1,format=yuv420p[{dst}]"], (w, h)
         parts = []
         if shape == "Circle":
             w = h = _even(min(w, h))
             parts.append(f"crop={w}:{h}")
         parts += ["format=yuv420p", "setsar=1"]
-        style = self.v[BOXS_KEYS[min(idx, 3)]].get()
         colour = self.v[BOX_KEYS[min(idx, 3)]].get()
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", colour):
             colour = "#ffffff"
         fc = [f"[{src}]" + ",".join(parts) + f"[p{tag}]"]
         chain, last = shape_masks(tag, shape, w, h, self._border_px(idx, w, h, k), fps, colour[1:],
-                                  alpha=0.4 if style == "Transparent" else 1.0,
-                                  outline=style != "None", corner=self._corner_of(idx))
+                                  alpha=box_opacity(self.v[BOXS_KEYS[min(idx, 3)]].get()), corner=self._corner_of(idx))
         fc += chain
         fc.append(f"color=c=black:s={w}x{h}:r={fps}[bk{tag}]")
         fc.append(f"[bk{tag}][{last}]overlay=0:0:shortest=1,format=yuv420p[{dst}]")
@@ -3101,14 +3596,14 @@ class Recorder:
         return fx, fy
 
     def box_filter(self, idx, cw, ch, k=1.0):
-        """drawbox for the picture of camera number idx (0 = main); '' for 'None'."""
-        style = self.v[BOXS_KEYS[min(idx, 3)]].get()
-        if style == "None":
+        """drawbox for the picture of camera number idx (0 = main); '' without a shape or a box."""
+        if not self._deco_on(idx):
             return ""
         c = self.v[BOX_KEYS[min(idx, 3)]].get()
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", c):
             c = "#ffffff"
-        alpha = "@0.4" if style == "Transparent" else ""
+        opacity = box_opacity(self.v[BOXS_KEYS[min(idx, 3)]].get())
+        alpha = f"@{opacity:g}" if opacity < 1 else ""
         t = self._border_px(idx, cw, ch, k)
         return f"drawbox=x=0:y=0:w=iw:h=ih:color=0x{c[1:]}{alpha}:t={t}"
 
@@ -3144,7 +3639,30 @@ class Recorder:
             wh = None
         return wh or (1920, 1080)
 
-    def _cam_fx(self, i):
+    def _fx_ctx(self, i, size=None):
+        """What the picture effects of camera i need to know. `size` is the size of its picture where they act, when it is not
+        the recorded one: a preview often asks the camera for a smaller one."""
+        w, h = self._cam_size(i)
+        try:
+            fps = int(float(self.main_mode()[1]))
+        except ValueError:
+            fps = 30
+        return {"w": w, "h": h, "fps": fps, "real_h": (size or (w, h))[1], "scale": (size or (w, h))[1] / h}
+
+    def _bad_pictures(self):
+        """What the log says about the frames, and the files of picture effects that are on, that cannot be used: they are left out."""
+        out = [f"⚠ Camera {i + 1}: its picture frame is not used. {frame_look(self._frame_of(i))['error']}" for i in self._ctl_ids()
+               if self.v[SHAPE_KEYS[i]].get() == FRAME and frame_look(self._frame_of(i))["error"]]
+        if self.v["fx_bypass"].get():
+            return out
+        for stack in self._vfx_dict().values():
+            for it in fx_clean(VFX, stack):
+                f = str(it["p"].get("file", "")).strip()
+                if it["on"] and f and (it["f"] == "logo" or it["f"] == "key" and it["p"]["bg"] == "Picture") and animation(f)["error"]:
+                    out.append(f"⚠ {VFX[it['f']]['label']}: {os.path.basename(f)} is not used. {animation(f)['error']}")
+        return list(dict.fromkeys(out))
+
+    def _cam_fx(self, i, ctx=None):
         """Filters of the picture effects of camera i ('' when none or when comparing)."""
         try:
             if self.v["fx_bypass"].get():
@@ -3152,16 +3670,9 @@ class Recorder:
             stack = self._vfx_dict().get(str(min(i, 3)))
         except ValueError:
             return ""
-        if not stack:
-            return ""
-        w, h = self._cam_size(i)
-        try:
-            fps = int(float(self.main_mode()[1]))
-        except ValueError:
-            fps = 30
-        return fx_chain(VFX, stack, {"w": w, "h": h, "fps": fps})
+        return fx_chain(VFX, stack, ctx or self._fx_ctx(i)) if stack else ""
 
-    def _whole_fx(self, w, h, fps=None):
+    def _whole_fx(self, w, h, fps=None, real_h=None, scale=1):
         """Filters of the effects that act on the finished picture (the complete layout)."""
         try:
             if self.v["fx_bypass"].get():
@@ -3170,30 +3681,23 @@ class Recorder:
             fps = fps or int(float(self.main_mode()[1]))
         except ValueError:
             return ""
-        return fx_chain(VFX, stack, {"w": int(w), "h": int(h), "fps": fps}) if stack else ""
+        return fx_chain(VFX, stack, {"w": int(w), "h": int(h), "fps": fps, "real_h": real_h or int(h), "scale": scale}) if stack else ""
 
-    def _view_final(self, i):
+    def _view_final(self, i, size=None):
         """The camera's own view plus the whole-video effects: for pictures that are the final
-        picture all by themselves (one camera, or separate files)."""
-        w, h = self._cam_size(i)
-        return ",".join(p for p in (self._cam_view(i), self._whole_fx(w, h)) if p)
+        picture all by themselves (one camera)."""
+        ctx = self._fx_ctx(i, size)
+        view = self._cam_view(i, ctx=ctx)
+        return ",".join(p for p in (view, self._whole_fx(ctx["w"], ctx["h"], real_h=ctx["real_h"], scale=ctx["scale"])) if p)
 
-    def _wrap_whole(self, fc, ks, w, h, fps=None):
-        """Put the whole-video effects after the finished picture(s) [m<k>] of the graph."""
-        fx = self._whole_fx(w, h, fps)
-        if not fx:
-            return fc
-        for k in ks:
-            pat = re.compile(r"\[m%d\]" % k)
-            fc = [pat.sub(f"[m{k}pre]", x) for x in fc]
-            fc.append(f"[m{k}pre]{fx}[m{k}]")
-        return fc
+    def _wrap_whole(self, fc, w, h, fps=None, scale=1):
+        """Put the whole-video effects after the finished picture [m0] of the graph."""
+        fx = self._whole_fx(w, h, fps, scale=scale)
+        return [x.replace("[m0]", "[m0pre]") for x in fc] + [f"[m0pre]{fx}[m0]"] if fx else fc
 
-    def _mic_fx(self):
-        try:
-            return fx_chain(AFX, json.loads(self.v["afx_mic"].get() or "[]"))
-        except ValueError:
-            return ""
+    def _mic_fx(self, key="mic"):
+        """Filters of the sound effects of a microphone: 'mic' is number 1, 'x0' is number 2..."""
+        return fx_chain(AFX, mic_stacks(self.v["afx_mic"].get())["0" if key == "mic" else str(int(key[1:]) + 1)])
 
     def _master_fx(self):
         try:
@@ -3209,11 +3713,12 @@ class Recorder:
         v = self._values()
         pv = dict(v, **v["post"], raw=False)
         raw, final = self.out_path, self.post_final
+        more = [(x, x.removesuffix(".raw.mkv") + os.path.splitext(final)[1]) for x in self._out_extras if os.path.exists(x)]
         self.post_final = None
         self.postjob = {"done": False, "pct": 0, "final": final}
         self.lbl_status.config(text="Encoding the recording… 0%")
         self.btn_start.config(state="disabled")
-        threading.Thread(target=post_encode, args=(self.postjob, raw, final, pv), daemon=True).start()
+        threading.Thread(target=post_encode, args=(self.postjob, raw, final, pv, more), daemon=True).start()
 
     def _name_tokens(self):
         """{preset}, {cam1}..{cam4} and {mic1}..{mic4} for the file name; a camera or microphone
@@ -3360,9 +3865,13 @@ class Recorder:
             parts.append("vflip")
         return ",".join(parts)
 
-    def _cam_view(self, i):
-        """Flip first, then the digital zoom crop, so the pan sliders match what is shown."""
-        return ",".join(p for p in (self._cam_flip(i), self._cam_crop(i), self._cam_fx(i)) if p)
+    def _cam_view(self, i, size=None, ctx=None):
+        """Flip first, then the digital zoom crop, so the pan sliders match what is shown. `size`: see _fx_ctx."""
+        ctx, crop = ctx or self._fx_ctx(i, size), self._cam_crop(i)
+        if crop:
+            ctx["real_h"] /= self._cam_dzoom(i)
+            ctx["scale"] /= self._cam_dzoom(i)
+        return ",".join(p for p in (self._cam_flip(i), crop, self._cam_fx(i, ctx)) if p)
 
     # the same, for the camera selected under "Controls for"
     def digital_zoom(self):
@@ -3782,14 +4291,14 @@ class Recorder:
                     r = set_camera_control(dev, name, val)
                     err = (r.stderr or "").strip()
                     if r.returncode != 0 or err:
-                        self.lines.put(f"Camera {name} on {dev}: v4l2-ctl said: {err or 'exit code %s' % r.returncode}")
+                        self.lines.put(LogLine(f"Camera {name} on {dev}: v4l2-ctl said: {err or 'exit code %s' % r.returncode}", "warning"))
                     else:  # read it back: some cameras accept the command and ignore it
                         now = read_camera_control(dev, name)
                         if now is not None and now != int(val):
-                            self.lines.put(f"Camera {name} on {dev}: sent {val} but the camera reports "
-                                           f"{now} (it did not accept the value).")
+                            self.lines.put(LogLine(f"Camera {name} on {dev}: sent {val} but the camera reports "
+                                                   f"{now} (it did not accept the value).", "warning"))
                 except Exception as e:
-                    self.lines.put(f"Camera {name}: could not run v4l2-ctl ({e})")
+                    self.lines.put(LogLine(f"Camera {name}: could not run v4l2-ctl ({e})", "error"))
         threading.Thread(target=run, daemon=True).start()
 
     def _prepare_camera(self):
@@ -3906,11 +4415,13 @@ class Recorder:
                 parts = re.split(rb"[\r\n]", buf)
                 buf = parts.pop()
                 for part in parts:
-                    if part.strip():
-                        sink.append(part.decode("utf-8", "replace"))
+                    line = ffmpeg_line(part)
+                    if line:
+                        sink.append(line)
                 del sink[:-400]
-            if buf.strip():
-                sink.append(buf.decode("utf-8", "replace"))
+            line = ffmpeg_line(buf)
+            if line:
+                sink.append(line)
         t = threading.Thread(target=run, daemon=True)
         t.start()
         return t
@@ -3965,7 +4476,7 @@ class Recorder:
     def grab_screen(self, done):
         """Get one picture of the whole screen (or shared window), the way a recording gets it, to select an area on.
         done(w, h, rgb) is called when it is there, or done(0, 0, message) when it failed. False: not possible now."""
-        if self.proc or self.test_proc or self._feed_job or self._whole or self.src_kind() == "camera":
+        if self.proc or self.test_proc or self._feed_job or self._hide_then or self._whole or self.src_kind() == "camera":
             return False
         self._whole, self._whole_done, was_on = True, done, bool(self.preview_proc)
         self._stop_preview()
@@ -4007,7 +4518,7 @@ class Recorder:
                 if len(rgb) == pw * ph * 3:
                     done(pw, ph, rgb)
                 else:
-                    done(0, 0, "No picture of the screen arrived. " + err.decode("utf-8", "replace").strip()[-200:])
+                    done(0, 0, "No picture of the screen arrived. " + COLOR_CODE.sub("", err.decode("utf-8", "replace")).strip()[-200:])
             wait()
         self._with_feed(go)
         return True
@@ -4053,7 +4564,7 @@ class Recorder:
             self._whole, done, self._whole_done = False, self._whole_done, None
             if done:                             # the picture to select an area on
                 done(0, 0, job["error"])
-            self._log("Screen capture: " + job["error"])
+            self._log(LogLine("Screen capture: " + job["error"], "error"))
             self._set_result("error", "✖ " + job["error"])
             self.lbl_status.config(text="Idle")
             self._show_placeholder("Preview off")
@@ -4128,7 +4639,7 @@ class Recorder:
             if clocked:
                 self._clock_t0 = time.time()
                 cmd = set_clock(cmd, self._clock_t0)
-            return subprocess.Popen(native(cmd, keys=True), stdin=STDIN, **kw)
+            return subprocess.Popen(native(cmd, keys=True), stdin=STDIN, env=ffmpeg_env(), **kw)
         self._screen_t0 = None
         if self._feed_size:  # the size the command was built for (see _video_input)
             feed["w"], feed["h"] = self._feed_size
@@ -4152,7 +4663,7 @@ class Recorder:
                 self._clock_t0 = self._screen_t0 or time.time()
             cmd = set_clock(cmd, self._clock_t0)
         try:
-            p = subprocess.Popen(cmd, stdin=frames, **kw)
+            p = subprocess.Popen(cmd, stdin=frames, env=ffmpeg_env(), **kw)
         except OSError:
             g.kill()
             feed["portal"].close()
@@ -4178,7 +4689,7 @@ class Recorder:
         for raw in g.stderr:
             line = raw.decode("utf-8", "replace").strip()
             if line:
-                self.lines.put("gst: " + line)
+                self.lines.put(LogLine("gst: " + line, "error" if "ERROR" in line else "warning" if "WARN" in line else "tool"))
 
     def _release(self, p):
         """After ffmpeg has ended: stop the GStreamer feeder and close the sharing session."""
@@ -4202,6 +4713,7 @@ class Recorder:
     def _add_players(self, cmd, multi, recording=False):
         """The command with one more output for each video file or network camera that is used with its own sound; see
         _start_players. `multi`: the command holds the sources back by their Delay."""
+        self._player_room, self._player_file = {}, None
         self._player_links, n, ids, more = [], -1, self._ctl_ids(), []
         held = max(0, -int(self._values()["audio_delay"])) / 1000.0 if recording else 0      # the pictures are later: see _build_multi
         for k in [k for k, a in enumerate(cmd) if a == "-i"]:
@@ -4224,28 +4736,105 @@ class Recorder:
                 self._player_links.append((link, (self._vdelay(i) if multi else 0) + self._sdelay(i) + wait + held))
                 ids = [x for x in ids if x != i]            # (the same file can also be the background)
                 cmd = cmd + ["-map", f"{n}:a:0", "-af", f"{fill},{AHEAD}", "-ac", "2", "-ar", str(SoundPlayer.RATE), "-f", "s16le", link.address]
+        path = self._bg_sound()
+        if path:
+            n = max((n for n, k in enumerate(k for k, a in enumerate(cmd) if a == "-i") if cmd[k + 1] == path), default=None)
+            if n is None or self.v["bg_audio"].get() != BG_AUDIO[1]:         # it belongs to no picture: see play_file
+                self._player_file, path = (path, held, recording), None
+        if path:
+            link = Link()
+            self._player_links.append((link, held))
+            # What comes ahead must wait in the player: it is what is played while ffmpeg is busy with something else for a moment.
+            self._player_room[link] = READ_AHEAD + 1 if "-readrate_initial_burst" in cmd else HEAD_START
+            cmd = cmd + ["-map", f"{n}:a:0", "-af", f"volume={self._bg_gain():.2f},aresample=async=1:min_hard_comp=0.005,{AHEAD}", "-ac", "2", "-ar", str(SoundPlayer.RATE),
+                         "-f", "s16le", link.address]
         for k in reversed(more):
             cmd = cmd[:k] + ["-thread_type", "slice"] + cmd[k:]
-        return cmd
+        return catch_up(cmd) if self._player_links else cmd
 
-    def _start_players(self, started=True):
-        """After ffmpeg was started (or could not be): the sound is played."""
+    def _start_players(self, started):
+        """After ffmpeg was started (or could not be: None): the sound is played."""
         self._players = []
         for link, delay in self._player_links:
             if started:
-                self._players.append(SoundPlayer(link.open(0), self.v["listen_dev"].get(), self.v["listen_vol"].get(), delay, self.lines.put))
+                self._players.append(SoundPlayer(link.open(0), self.v["listen_dev"].get(), self.v["listen_vol"].get(), delay, self.lines.put,
+                                                 self._player_room.get(link, 0)))
             else:
                 link.close()
-        self._player_links = []
+        self._player_links, more, self._player_file = [], self._player_file, None
+        if started and more:
+            path, delay, recording = more
+            p = play_file(path, self._bg_gain(), started, self._clock_t0 if recording else None, device=self.v["listen_dev"].get(),
+                          volume=self.v["listen_vol"].get(), delay=delay, log=self.lines.put)
+            self._players += [p] if p else []
+
+    def mics_to_hear(self):
+        """{key: (source, gain 0..2, seconds of delay)} of the microphones that "listen" plays: allowed on the Audio tab, and used."""
+        v = {k: self.v[k].get() for k in ("mic_hear", "mic_gain", "mic_delay")}
+        rows = [("mic", v["mic_hear"], self.v["asource"].get(), v["mic_gain"], v["mic_delay"])]
+        rows += [(f"x{i}", *(r[f].get() for f in ("hear", "src", "gain", "delay"))) for i, r in enumerate(self.xmic)]
+        if not any(r[1] for r in rows):
+            return {}
+        used = self.sounds_in_use()
+        return {k: (self.mic_map.get(src, src), max(0, min(200, int(gain))) / 100, max(0, min(5000, int(delay))) / 1000)
+                for k, hear, src, gain, delay in rows if hear and k in used}
+
+    def mic_rows(self):
+        """[{"on", "hear"}] of the microphones 1 to 4, as they are ticked."""
+        return [{"on": self.v["audio"].get(), "hear": self.v["mic_hear"].get()}] + [{f: r[f].get() for f in ("on", "hear")} for r in self.xmic]
+
+    def _follow_mics(self):
+        """Start and stop the players of the microphones, so that they are what the settings say now. Each has its own small program that
+        reads the microphone: the ffmpeg of the preview or recording has nothing to do with it."""
+        on = self.v["listen"].get() and (self.v["listen_rec"].get() if self.proc else self.preview_proc and not self.test_proc)
+        want = self.mics_to_hear() if on else {}
+        for key, m in list(self._mics.items()):
+            if key not in want or (m["src"], m["delay"]) != (want[key][0], want[key][2]):
+                self._end_mic(key)
+            elif m["proc"] is not None and m["proc"].poll() is not None and time.time() - m["since"] > 2:      # unplugged: until it is back
+                told = m["told"]
+                self._end_mic(key)
+                self._mics[key] = {**self._hear_mic(*want[key]), "told": True}
+                if not told:
+                    self._log(LogLine(f"Listen: {self._mic_name(key)} gives no sound. Trying again.", "warning"))
+        for key, (src, gain, delay) in want.items():
+            if key not in self._mics:
+                self._mics[key] = self._hear_mic(src, gain, delay)
+                self._log(f"Listen: playing {self._mic_name(key)}.")
+            p = self._mics[key]["player"]
+            p.gain, p.volume = gain, self.v["listen_vol"].get()
+            p.set_device(self.v["listen_dev"].get())
+
+    def _mic_name(self, key):
+        n = 1 if key == "mic" else int(key[1:]) + 2
+        return f"Microphone {n} ({(self.v['asource'] if n == 1 else self.xmic[n - 2]['src']).get()})"
+
+    def _hear_mic(self, src, gain, delay):
+        p = mic_stream(src, SoundPlayer.RATE)
+        player = SoundPlayer(p.stdout if p else io.BytesIO(), self.v["listen_dev"].get(), self.v["listen_vol"].get(), delay, self.lines.put)
+        player.gain = gain
+        return {"src": src, "delay": delay, "proc": p, "player": player, "since": time.time(), "told": False}
+
+    def _end_mic(self, key):
+        m = self._mics.pop(key)
+        m["player"].ended = True
+        m["player"]._end_player()
+        if m["proc"] is not None:
+            m["proc"].kill()
+            m["proc"].wait()
+
+    def _end_mics(self):
+        for key in list(self._mics):
+            self._end_mic(key)
 
     def heard_twice(self):
         """Is the played sound also recorded as part of the system sound?"""
         dev = self.v["listen_dev"].get()
-        return "sys" in self.sounds_in_use() and any(self._own_sound(i) for i in self._ctl_ids()) and (
+        return "sys" in self.sounds_in_use() and (any(is_own(k) or k == "bg" for k in self.sounds_in_use()) or self.mics_to_hear()) and (
             dev == "default" or dev + ".monitor" == default_monitor())
 
     def _start_preview(self):
-        if self.proc or self.test_proc or self.preview_proc or self._feed_job:
+        if self.proc or self.test_proc or self.preview_proc or self._feed_job or self._hide_then:
             return
         if not shutil.which("ffmpeg"):
             messagebox.showerror("ffmpeg not found", INSTALL_FFMPEG)
@@ -4268,11 +4857,11 @@ class Recorder:
             p = self._spawn(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             links=self._spawn_taps() + [x for x, _delay in self._player_links])
         except OSError as e:
-            self._start_players(False)
+            self._start_players(None)
             self._close_cam_taps()
             messagebox.showerror("Failed to start ffmpeg", str(e))
             return
-        self._start_players()
+        self._start_players(p)
         self._attach_cam_readers()
         pw, ph = self._preview_dims()
         self.preview_proc = p
@@ -4306,7 +4895,7 @@ class Recorder:
 
     def test_camera(self):
         """Run the real recording pipeline for a few seconds and report what happened."""
-        if self.proc or self.test_proc or self._feed_job:
+        if self.proc or self.test_proc or self._feed_job or self._hide_then:
             return
         if not shutil.which("ffmpeg"):
             messagebox.showerror("ffmpeg not found", INSTALL_FFMPEG)
@@ -4351,7 +4940,7 @@ class Recorder:
         cmd += ["-thread_queue_size", "1024", "-f", "v4l2", "-input_format", "mjpeg",
                 "-video_size", size, "-framerate", str(rate), "-i", dev]
         chain = []
-        view = self._cam_view(i)
+        view = self._cam_view(i, (sw, sh))
         if view:
             chain.append(view)
             if self._cam_crop(i):
@@ -4428,7 +5017,7 @@ class Recorder:
         if len(self._ctl_ids()) > 1:
             msg = f"Camera {self._test_idx + 1}: " + msg
         self._set_result(level, msg)
-        self._log("Camera test: " + msg.replace("\n", " | "))
+        self._log(LogLine("Camera test: " + msg.replace("\n", " | "), {"error": "error", "warn": "warning"}.get(level, "")))
         if level == "error":
             for line in self.test_err[-6:]:
                 self._log(line)
@@ -4453,7 +5042,7 @@ class Recorder:
         if z and z.get("done"):
             self.zcheck = None
             self._set_result(z["level"], z["msg"])
-            self._log("Zoom check: " + z["msg"])
+            self._log(LogLine("Zoom check: " + z["msg"], {"error": "error", "warn": "warning"}.get(z["level"], "")))
             self._show_placeholder("Preview off")
             for b in (self.btn_start, self.btn_preview, self.btn_test):
                 b.config(state="normal")
@@ -4462,18 +5051,18 @@ class Recorder:
         if pj:
             if pj.get("done"):
                 self.postjob = None
-                self._log(pj["msg"])
+                self._log(LogLine(pj["msg"], "" if pj["ok"] else "error"))
                 self.lbl_status.config(text="Idle")
                 self.btn_start.config(state="normal")
                 if pj["ok"]:
-                    self.out_path = pj["final"]
+                    self.out_path = self.last_saved = pj["final"]
                     self.lbl_saved.config(text="Saved: " + shorten(os.path.basename(pj["final"]), 55))
             else:
                 self.lbl_status.config(text=f"Encoding the recording… {pj['pct']}%")
         tp = getattr(self, "twopass", None)
         if tp and tp.get("done"):
             self.twopass = None
-            self._log(tp["msg"])
+            self._log(LogLine(tp["msg"], "" if tp["ok"] else "error"))
             self.lbl_status.config(text="Idle")
             self.btn_start.config(state="normal")
             if tp["ok"]:
@@ -4481,7 +5070,7 @@ class Recorder:
         f = self.fixing
         if f and f.get("done"):
             self.fixing = None
-            self._log(f["msg"])
+            self._log(LogLine(f["msg"], "" if f["ok"] else "error"))
             self.btn_start.config(state="normal")
             self.lbl_status.config(text="Idle")
             if self.post_final:
@@ -4640,14 +5229,14 @@ class Recorder:
             if have_muxer("whip"):
                 plan["whip"] = (url, str(v.get("whip_token", "")).strip())
             else:
-                plan["why"] = "this ffmpeg has no WHIP output (it needs ffmpeg 7.1 or newer)"
+                plan["why"] = "this ffmpeg has no WHIP output (it needs ffmpeg 8.0 or newer)"
         dev = str(v.get("vcam_dev", "")).strip()
         if v.get("vcam_on") and dev.startswith("/dev/video"):
             plan["vcam"] = dev
         if plan["nets"] and v.get("one_encode"):
             codec = v.get("codec")
             if tracks:
-                plan["why"] = "one encode is not used with video tracks"
+                plan["why"] = "one encode is not used with a separate track for each source"
             elif v.get("container") == "webm":
                 plan["why"] = "one encode needs an mp4 or mkv file"
             elif codec not in ("H.264", "H.265 (HEVC)"):
@@ -4703,8 +5292,8 @@ class Recorder:
         return (["-thread_queue_size", "1024", "-stream_loop", "-1", "-re"] if self._bg_video() else []) + ["-i", self._bg_file()]
 
     def _compose_graph(self, pres, cells, layout, W, H, fps, ids, positions, all_fps=False,
-                       srcs=None, ref_w=None, bg_idx=None):
-        """Filter chains [0:v]..[n-1:v] -> [m0]: every picture gets its own flip/zoom (`pres`),
+                       srcs=None, ref_w=None, bg_idx=None, ready=None):
+        """Filter chains [0:v]..[n-1:v] (or the pictures `ready`, which have their flip/zoom already) -> [m0]: every picture gets its own flip/zoom (`pres`),
         is scaled (keeping its shape) into its cell, cut to its shape and boxed, then the cells
         are joined. srcs: the (width, height) each input comes in (only its proportions count);
         ref_w: the width of the real picture when this one is a smaller preview."""
@@ -4713,10 +5302,10 @@ class Recorder:
         fc = []
         offsets = []
         for i in range(n):
-            parts = []
-            if i > 0 or all_fps:
+            parts, source = [], ready[i] if ready else f"{i}:v"
+            if (i > 0 or all_fps) and not ready:
                 parts.append(f"fps={fps}")
-            if pres[i]:
+            if pres[i] and not ready:
                 parts.append(pres[i])
             cw, ch = cells[i]
             bgl = layout == LAYOUT_BG  # every camera sits in its cell of the table
@@ -4727,8 +5316,8 @@ class Recorder:
             multi = n > 1 or bgl
             inset = bgl or (layout == LAYOUT_PIP and n > 1 and positions[i] != "full")
             offsets.append(self._move_frac(ids[i]) if inset else (0.0, 0.0))
-            shape = self._shape_of(ids[i]) if multi else "Rectangle"
-            if shape == "Rectangle":
+            shape = self._shape_of(ids[i]) if multi else "None"
+            if shape in ("None", "Rectangle"):
                 if noup:
                     parts += [f"scale=min(iw\\,{cw}):min(ih\\,{ch}):force_original_aspect_ratio=decrease",
                               "format=yuv420p"]
@@ -4740,7 +5329,12 @@ class Recorder:
                 if not inset:  # (an inset is overlaid centred in its cell instead: no black bars)
                     parts.append(f"pad={cw}:{ch}:(ow-iw)/2:(oh-ih)/2:black")
                 parts.append("setsar=1")
-                fc.append(f"[{i}:v]" + ",".join(parts) + f"[c{i}]")
+                fc.append(f"[{source}]" + ",".join(parts) + f"[c{i}]")
+                continue
+            if shape == FRAME:
+                chain, last, _size = frame_chains(i, source, parts, self._frame_of(ids[i]), cw, ch, fps)
+                fc += chain
+                self._place_shaped(fc, last, i, cw, ch, fps, inset)
                 continue
             # a shaped picture: exactly w x h (a circle is cut from the middle square)
             sw, sh = (srcs[i] if srcs and srcs[i] else (cw, ch))
@@ -4753,32 +5347,35 @@ class Recorder:
             w, h = min(_even(sw * sc), _even(cw)), min(_even(sh * sc), _even(ch))
             parts += [f"scale={w}:{h}:force_original_aspect_ratio=increase", f"crop={w}:{h}",
                       "format=yuv420p", "setsar=1"]
-            fc.append(f"[{i}:v]" + ",".join(parts) + f"[p{i}]")
-            style = self.v[BOXS_KEYS[min(ids[i], 3)]].get()
+            fc.append(f"[{source}]" + ",".join(parts) + f"[p{i}]")
             colour = self.v[BOX_KEYS[min(ids[i], 3)]].get()
             if not re.fullmatch(r"#[0-9a-fA-F]{6}", colour):
                 colour = "#ffffff"
             chain, last = shape_masks(
                 i, shape, w, h, self._border_px(ids[i], w, h, k), fps, colour[1:],
-                alpha=0.4 if style == "Transparent" else 1.0, outline=style != "None",
+                alpha=box_opacity(self.v[BOXS_KEYS[min(ids[i], 3)]].get()),
                 corner=self._corner_of(ids[i]))
             fc += chain
-            if inset:
-                fc.append(f"[{last}]null[c{i}]")
-            else:  # a cell of the joined picture: the shaped picture on black
-                fc.append(f"color=c=black:s={_even(cw)}x{_even(ch)}:r={fps}[b{i}]")
-                fc.append(f"[b{i}][{last}]overlay=(main_w-overlay_w)/2:(main_h-overlay_h)/2"
-                          f":shortest=1[c{i}]")
+            self._place_shaped(fc, last, i, cw, ch, fps, inset)
         fc.append(layout_stack(layout, n, cells, W, H, positions, fps, self._pip_n(), offsets,
                                bg=self._bg_params(bg_idx)))
         return fc
 
-    def _extra_modes(self, ids, cams, cells, fps, split):
+    @staticmethod
+    def _place_shaped(fc, last, i, cw, ch, fps, inset):
+        if inset:
+            fc.append(f"[{last}]null[c{i}]")
+        else:  # a cell of the joined picture: the shaped picture on black
+            fc.append(f"color=c=black:s={_even(cw)}x{_even(ch)}:r={fps}[b{i}]")
+            fc.append(f"[b{i}][{last}]overlay=(main_w-overlay_w)/2:(main_h-overlay_h)/2"
+                      f":shortest=1[c{i}]")
+
+    def _extra_modes(self, ids, cams, cells, fps):
         """(size, fps) each additional camera is recorded at: its own choice, or automatic."""
-        out = []
+        out, whole = [], bool(self._saving())
         for k, path in enumerate(cams, start=1):
             res, rate = self._mode_of(ids[k])
-            out.append(pick_mode_for(self._modes_for(path), cells[k], wanted=res, wanted_fps=rate, fps=fps, split=split))
+            out.append(pick_mode_for(self._modes_for(path), cells[k], wanted=res, wanted_fps=rate, fps=fps, whole=whole))
         return out
 
     def _sound_sources(self, v):
@@ -4800,28 +5397,28 @@ class Recorder:
         adel += self.extra_mic_delays()
         keys = self.sounds_in_use()                   # (in the same order as asrc)
         own = [k for k in keys if is_own(k)]          # these come with the picture: no input of their own
-        return asrc + [(None, 1.0)] * len(own), adel + [0.0] * len(own), keys
+        behind = ["bg"] if "bg" in keys else []       # (always the last one)
+        return asrc + [(None, 1.0)] * len(own) + [(None, self._bg_gain()) for _ in behind], adel + [0.0] * len(own + behind), keys
 
-    def _sound_graph(self, v, asrc, akeys, nums, plan, test=False, split=False):
-        """Filter chains from the sound inputs (their input numbers are `nums`) to what `plan` asks for (see
-        audio_plan): volumes, effects, ducking and mix. Returns (chains, {key: labels, one for every use}).
+    def _sound_graph(self, v, asrc, akeys, nums, plan, test=False):
+        """Filter chains from the sound inputs (their input numbers are `nums`) to what `plan` asks for: a list of
+        sounds and mixes for every output. Volumes, effects, ducking and mix. Returns (chains, {key: labels, one for every use}).
         A sound in its own track ('own:mic') has its volume and microphone effects, but no ducking and master effects."""
-        fc, mixed_keys = [], self._in_mix(akeys, split)
-        mix_needed = any("mix" in outs for outs in plan)
-        mics_needed = any("mics" in outs for outs in plan)      # a second mix, without the system sound
+        fc = []
+        mixes = {kind: self._sound_group(kind, akeys) for kind in ("mix", "mics", "chosen") if any(kind in outs for outs in plan)}
         direct = {}
         for outs in plan:
             for key in outs:
-                if key not in ("mix", "mics") and not key.startswith("own:"):
+                if key not in mixes and not key.startswith("own:"):
                     direct[key] = direct.get(key, 0) + 1
         pools, labels = {}, {}  # labels: key -> labels, one for every output that uses it
-        mic_fx, master_fx = self._mic_fx(), self._master_fx()
+        master_fx = self._master_fx()
         duck = (bool(v["duck_on"]) and "mic" in akeys and "sys" in akeys
-                and (mix_needed or direct.get("sys", 0) > 0))
+                and ("mix" in mixes or "chosen" in mixes or direct.get("sys", 0) > 0))
         if duck:
             jm, js = akeys.index("mic"), akeys.index("sys")
         for j, (_src, g) in enumerate(asrc):
-            users = (1 if mix_needed and akeys[j] in mixed_keys else 0) + (1 if mics_needed and is_mic(akeys[j]) else 0) + direct.get(akeys[j], 0)
+            users = sum(akeys[j] in group for group in mixes.values()) + direct.get(akeys[j], 0)
             pools[j] = []
             if duck and j == jm:
                 users += 1                    # one more copy steers the ducking
@@ -4837,8 +5434,12 @@ class Recorder:
                 moved = self._sdelay(int(akeys[j][1:])) + max(-5000, min(5000, int(v["audio_delay"]))) / 1000.0
                 if abs(moved) > 0.0005:
                     chain.insert(-1, f"asetpts=PTS+({moved:.3f})/TB")
-            if mic_fx and is_mic(akeys[j]):
-                chain.append(mic_fx)
+            if akeys[j] == "bg":
+                chain[-1] += ":min_hard_comp=0.005"               # (it starts again too)
+                if int(v["audio_delay"]) > 0:
+                    chain.insert(-1, f"asetpts=PTS+({min(5000, int(v['audio_delay'])) / 1000.0:.3f})/TB")
+            if is_mic(akeys[j]) and self._mic_fx(akeys[j]):
+                chain.append(self._mic_fx(akeys[j]))
             if own:                           # its own track is taken before the ducking
                 fc.append(f"[{nums[j]}:a]{','.join(chain)},asplit={own + 1}[i{j}]" + "".join(f"[own{j}_{t}]" for t in range(own)))
                 labels[f"own:{akeys[j]}"] = [f"own{j}_{t}" for t in range(own)]
@@ -4861,12 +5462,10 @@ class Recorder:
                 keyl = pools[j].pop()
                 fc.append(f"[{keyl}]anull[duckkey]")
         tail = ",volumedetect" if test else ""
-        for name, out, needed in (("mix", "aout", mix_needed), ("mics", "amics", mics_needed)):
-            if not needed:
-                continue
+        for name, group in mixes.items():
+            out = {"mix": "aout", "mics": "amics", "chosen": "achosen"}[name]
             m = sum(outs.count(name) for outs in plan)
-            ins = [pools[j].pop(0) for j in range(len(asrc))
-                   if (akeys[j] in mixed_keys if name == "mix" else is_mic(akeys[j]))]
+            ins = [pools[j].pop(0) for j in range(len(asrc)) if akeys[j] in group]
             if len(ins) == 1:
                 mixed = f"[{ins[0]}]anull"
             else:
@@ -4920,9 +5519,7 @@ class Recorder:
         kind = self.src_kind()
         cams = self.extra_cams()
         ids = self._ctl_ids()  # camera numbers: 0 = main, then the additional ones in use
-        layout = v["layout"]
-        separate = layout in SPLIT_LAYOUTS and bool(cams)
-        tracks = layout == LAYOUT_TRACKS and bool(cams)
+        layout, saving = v["layout"], self._saving()
         try:
             fps = int(v["fps"])
         except (TypeError, ValueError):
@@ -4959,9 +5556,9 @@ class Recorder:
             W, H = self._bg_size()  # the video has the size chosen for the background
         n = 1 + len(cams)
         positions = [self._pos_of(i) for i in ids]
-        cells = [(_even(W), _even(H))] * n if (separate or (n == 1 and not bgl)) else layout_cells(
+        cells = [(_even(W), _even(H))] if n == 1 and not bgl else layout_cells(
             layout, W, H, n, positions, self._pip_n(), self._bg_params())
-        modes = self._extra_modes(ids, cams, cells, fps, separate)
+        modes = self._extra_modes(ids, cams, cells, fps)
         sizes = {}
         for k, path in enumerate(cams, start=1):
             size, rate = modes[k - 1]
@@ -4970,24 +5567,28 @@ class Recorder:
                     ["-input_format", "mjpeg", "-video_size", size, "-framerate", str(rate),
                      "-i", path])
         bg_idx = None
-        if bgl and not separate and self._bg_file():
+        if bgl and self._bg_file():
             bg_idx = n  # the background picture is the input after the cameras
             cmd += self._bg_input()
         # ---- audio inputs
         base = n + (1 if bg_idx is not None else 0)
+        behind = bg_idx                               # the background audio: of the clip that is an input already, or of another file
+        if "bg" in akeys and v["bg_audio"] != BG_AUDIO[1]:
+            behind, base = base, base + 1
+            cmd += self._bg_sound_input(self._bg_sound())
         for (src, _g), d in zip(asrc, adel):
             if src is None:
                 continue
             tot = max(0.0, delay) + d  # the audio delay (positive) + this microphone's Delay
             cmd += (["-thread_queue_size", "1024"] + (["-itsoffset", f"{tot:.3f}"] if tot > 0 else [])
                     + ["-f", "pulse", "-i", src])
-        nums = [ids.index(int(a[1:])) if is_own(a) else base + j for j, a in enumerate(akeys)]
-        mixed = self._in_mix(akeys, separate)
+        nums = [ids.index(int(a[1:])) if is_own(a) else behind if a == "bg" else base + j for j, a in enumerate(akeys)]
 
         # ---- filter graph
         zoom_vf = self._primary_vf(v, kind)
         fc = []
-        if separate or (n == 1 and not bgl):
+        alone = []                                    # the sources saved by themselves: (name of the file, title, picture, sound)
+        if n == 1 and not bgl:
             if self._deco_on(ids[0]):  # shape and box of a picture that is not joined
                 fc.append(f"[0:v]{zoom_vf or 'null'}[b0]")
                 chains, _sz = self._deco("b0", "m0", ids[0], _even(W), _even(H), fps)
@@ -4995,158 +5596,118 @@ class Recorder:
             else:
                 fc.append(f"[0:v]{zoom_vf or 'null'}[m0]")
         else:
-            pres = [zoom_vf] + [self._cam_view(ids[k]) for k in range(1, n)]
             srcs = [src0] + [tuple(int(x) for x in sizes[k].split("x")) for k in range(1, n)]
-            fc += self._compose_graph(pres, cells, layout, W, H, fps, ids, positions, srcs=srcs,
-                                      bg_idx=bg_idx)
-            if any(map(is_own, akeys)):
+            pres = [zoom_vf] + [self._cam_view(ids[k], srcs[k]) for k in range(1, n)]
+            behind_too = bool(saving and bgl and v["save_bg"] and (bg_idx is not None or "bg" in akeys))
+            if saving:                                # a second copy of every picture, before it gets its place, shape and box
+                for k, i in enumerate(ids):
+                    chain = ([f"fps={fps}"] if k else []) + ([pres[k]] if pres[k] else [])
+                    fc.append(f"[{k}:v]{','.join(chain + ['split=2'])}[mix{k}][whole{k}]")
+                    (sw, sh), even = srcs[k], tuple(map(_even, srcs[k]))
+                    back = f"scale={even[0]}:{even[1]},setsar=1," if (k and self._cam_crop(i)) or (sw, sh) != even else ""   # (a zoom cuts)
+                    fc.append(f"[whole{k}]{back}format=yuv420p[alone{k}]")
+                    alone.append((f"cam{i + 1}", f"Camera {i + 1}", f"alone{k}", self._camera_sound(i, akeys)))
+            joined = self._compose_graph(pres, cells, layout, W, H, fps, ids, positions, srcs=srcs,
+                                         bg_idx=bg_idx, ready=[f"mix{k}" for k in range(n)] if saving else None)
+            if behind_too:
+                joined[-1] = joined[-1].replace("[bg]", ",split=2[bg][alonebg]", 1)          # (the first one is where it is made)
+                alone.append(("background", "Background", "alonebg", "bg" if "bg" in akeys else None))
+            fc += joined
+            if any(is_own(a) or a == "bg" for a in akeys):
                 # The joined picture changes whenever one of its sources does, up to twice per frame, and the encoder then
                 # runs two frames late: too much beside the sound of the same file.
                 fc = [f.replace("[m0]", "[j0]") for f in fc] + [f"[j0]fps={fps}[m0]"]
-        if separate:
-            for k in range(1, n):
-                chain = [f"fps={fps}"]
-                view = self._cam_view(ids[k])
-                if view:
-                    chain.append(view)
-                    if self._cam_crop(ids[k]):  # the crop makes it smaller: scale back
-                        sw, sh = res_wh(sizes[k])
-                        chain.append(f"scale={sw}:{sh}")
-                chain.append("format=yuv420p")
-                if self._deco_on(ids[k]):
-                    fc.append(f"[{k}:v]{','.join(chain)}[b{k}]")
-                    sw, sh = res_wh(sizes[k])
-                    chains, _sz = self._deco(f"b{k}", f"m{k}", ids[k], _even(sw), _even(sh), fps)
-                    fc += chains
-                else:
-                    fc.append(f"[{k}:v]{','.join(chain)}[m{k}]")
-        fc = self._wrap_whole(fc, range(n) if (separate or tracks) else [0], W, H, fps)
-        # the preview shows camera "Controls for" when the cameras are recorded separately, or all
-        # of them in a grid
-        ksel = ids.index(self.ctl) if ((separate or tracks) and self.ctl in ids) else 0
-        grid = bool(preview and (separate or tracks) and n > 1 and v["preview_all"])
-        taps = set(range(n)) if grid else {ksel}
+        fc = self._wrap_whole(fc, W, H, fps)
         if preview:
             pw, ph = self._preview_dims()
-            if grid:
-                for k in range(n):
-                    fc.append(f"[m{k}]split=2[r{k}][t{k}]")
-                fc += self._grid_filters([f"t{k}" for k in range(n)], pw, ph, fps)
-            else:
-                fc.append(f"[m{ksel}]split=2[r{ksel}][p0]")
-                fc.append(f"[p0]fps={self.preview_fps(fps)},scale={pw}:{ph}:force_original_aspect_ratio=decrease,"
-                          f"pad={pw}:{ph}:(ow-iw)/2:(oh-ih)/2:black,format=rgb24[vp]")
-        # live stream: one picture, the joined one or the camera "Controls for"
-        op = self._out_plan(v, tracks, test)
+            fc.append("[m0]split=2[r0][p0]")
+            fc.append(f"[p0]fps={self.preview_fps(fps)},scale={pw}:{ph}:force_original_aspect_ratio=decrease,"
+                      f"pad={pw}:{ph}:(ow-iw)/2:(oh-ih)/2:black,format=rgb24[vp]")
+        op = self._out_plan(v, saving == SAVE_TRACKS, test)
         nets, share, whip, vcam = op["nets"], op["share"], op["whip"], op["vcam"]
         own_net = bool(nets) and not share           # live outputs with an encode of their own
-        stream = own_net or bool(whip)
-        any_net_branch = own_net or bool(whip) or bool(vcam)
-        sv = wv = None
-        encoded = {}
-        kst = ksel if (separate or tracks) else 0     # the picture the live outputs carry
-        for k in range(n if (separate or tracks) else 1):
-            src_label = f"r{k}" if (preview and k in taps) else f"m{k}"
-            if any_net_branch and k == kst:
-                names = [f"sf{k}"] + (["ss%d" % k] if own_net else []) + (["sw%d" % k] if whip else []) + (
-                    ["sc%d" % k] if vcam else [])
-                fc.append(f"[{src_label}]split={len(names)}" + "".join(f"[{x}]" for x in names))
-                src_label = f"sf{k}"
-                if own_net:
-                    sc = f"scale=-2:{STREAM_HEIGHT[v['stream_res']]}," if v["stream_res"] in STREAM_HEIGHT else ""
-                    fc.append(f"[ss{k}]{sc}format=nv12,hwupload[sv]" if v["hw"]
-                              else f"[ss{k}]{sc}format=yuv420p[sv]")
-                    sv = "sv"
-                if whip:  # WebRTC wants H.264 and Opus, at most 720p is sent
-                    fc.append(f"[sw{k}]scale=-2:'min(720,ih)',format=nv12,hwupload[wv]" if v["hw"] else
-                              f"[sw{k}]scale=-2:'min(720,ih)',format=yuv420p[wv]")
-                    wv = "wv"
-                if vcam:
-                    fc.append(f"[sc{k}]format=yuv420p[vc]")
-            if v["hw"]:
-                fc.append(f"[{src_label}]format=nv12,hwupload[e{k}]")
-                encoded[k] = f"e{k}"
-            else:
-                encoded[k] = src_label
-        # ---- sound: which output gets which source (see audio_plan)
-        plan = self.audio_plan(v, ids, n, separate, tracks, test, any_audio, akeys)
-        if share and any_audio and not plan[kst if (separate and kst < len(plan)) else 0]:
-            plan[kst if (separate and kst < len(plan)) else 0] = ["mix"]
+        picture = "r0" if preview else "m0"
+        if own_net or whip or vcam:
+            names = ["sf0"] + (["ss0"] if own_net else []) + (["sw0"] if whip else []) + (["sc0"] if vcam else [])
+            fc.append(f"[{picture}]split={len(names)}" + "".join(f"[{x}]" for x in names))
+            picture = "sf0"
+            if own_net:
+                sc = f"scale=-2:{STREAM_HEIGHT[v['stream_res']]}," if v["stream_res"] in STREAM_HEIGHT else ""
+                fc.append(f"[ss0]{sc}format=nv12,hwupload[sv]" if v["hw"]
+                          else f"[ss0]{sc}format=yuv420p[sv]")
+            if whip:  # WebRTC wants H.264 and Opus, at most 720p is sent
+                fc.append("[sw0]scale=-2:'min(720,ih)',format=nv12,hwupload[wv]" if v["hw"] else
+                          "[sw0]scale=-2:'min(720,ih)',format=yuv420p[wv]")
+            if vcam:
+                fc.append("[sc0]format=yuv420p[vc]")
+        pictures = [picture] + [pic for _name, _title, pic, _key in alone]
+        if v["hw"]:
+            fc += [f"[{pic}]format=nv12,hwupload[e{k}]" for k, pic in enumerate(pictures)]
+            pictures = [f"e{k}" for k in range(len(pictures))]
+        # ---- sound: the mix of all of them, and for a source by itself the sound that was chosen for it (the camera test does without)
+        plan = [["mix"] if any_audio else []] + [[key] if key and not test else [] for *_what, key in alone]
+        titles = []
+        if saving == SAVE_TRACKS:                     # everything in one file
+            titles = ["Mix"] * len(plan[0]) + ["Background audio" if key == "bg" else self._audio_title(int(name[3:]) - 1, key)
+                                               for name, _title, _pic, key in alone if key and not test]
+            plan = [sum(plan, [])]
         own_tracks = v["sound_tracks"] and not test
-        n_chosen = len(plan[0])                       # (with separate video tracks: those the cameras chose)
         if own_tracks:
-            plan = [self._with_own_tracks(outs, mixed) for outs in plan]
+            plan = [self._with_own_tracks(outs, akeys) for outs in plan]
         n_extra_mix = (1 if own_net else 0) + (1 if whip else 0)
-        if n_extra_mix and any_audio:
-            plan = plan + [["mix"]] * n_extra_mix  # the live outputs get the mix of the sources
         if any_audio:
-            chains, labels = self._sound_graph(v, asrc, akeys, nums, plan, test, separate)
+            chains, labels = self._sound_graph(v, asrc, akeys, nums, plan + [["mix"]] * n_extra_mix, test)  # (the live outputs get the mix)
             fc += chains
         tap_out = []
         if not test:
-            fc, tap_out = self._tap_graph(fc, ids, fps)
+            opened = [src0 if kind == "camera" else self._screen_in()] + [res_wh(sizes[k]) for k in range(1, n)]
+            fc, tap_out = self._tap_graph(fc, ids, fps, opened)
         cmd += ["-filter_complex", ";".join(fc)]
 
         # ---- outputs
         enc = self._enc_opts(v, "tee" if share else "rec")
         base_path, ext = os.path.splitext(out_path or "")
+        if v["raw"] and base_path.endswith(".raw"):   # (it is encoded afterwards)
+            base_path, ext = base_path[:-4], ".raw" + ext
         self._out_extras = []
-        def sound(outs, first_audio_index=0):
+
+        def sound(outs):
             """-map options of the sound streams of one output file (or -an)."""
-            o, idx = [], first_audio_index
-            for key in outs:
-                o += ["-map", f"[{labels[key].pop(0)}]"]
-                idx += 1
+            o = [x for key in outs for x in ("-map", f"[{labels[key].pop(0)}]")]
             return o + (audio_encoder_args(v) if outs else ["-an"])
 
-        def first_input(key):                      # the sound input whose start counts for the sync
-            if key == "mics":
-                return nums[next(j for j, a in enumerate(akeys) if is_mic(a))]
-            return nums[akeys.index(mixed[0] if key == "mix" else key)]
-
-        if tracks:  # one file, one video track per camera, and sound tracks
-            o = []
-            for k in range(n):
-                o += ["-map", f"[{encoded[k]}]", f"-metadata:s:v:{k}", f"title=Camera {ids[k] + 1}"]
-            outs = plan[0]
+        for k, outs in enumerate(plan):               # the file of the recording, then those of its sources
+            if saving == SAVE_TRACKS:
+                o = [x for t, (pic, title) in enumerate(zip(pictures, ["Mix"] + [a[1] for a in alone]))
+                     for x in ("-map", f"[{pic}]", f"-metadata:s:v:{t}", f"title={title}")]
+            else:
+                o = ["-map", f"[{pictures[k]}]"]
             o += sound(outs)
-            if outs and not test:
-                self._sync_plan.append((out_path, 0, first_input(outs[0])))
-            for t in range(n_chosen):
-                o += [f"-metadata:s:a:{t}", f"title={self._audio_title(self._plan_cams[t], outs[t])}"]
-            o += self._name_tracks(outs, n_chosen)
+            if titles or (own_tracks and len(outs) > 1):
+                o += self._name_tracks(outs, titles)
             o += enc
-            o += ["-t", str(TEST_SECONDS), "-f", "null", "-"] if test else [out_path]
-            cmd += o
-        n_files = 0 if tracks else (n if separate else 1)
-        for k in range(n_files):
-            o = ["-map", f"[{encoded[k]}]"]
-            o += sound(plan[k])
-            if own_tracks and len(plan[k]) > 1:
-                o += self._name_tracks(plan[k])
-            o += enc
+            target = out_path
             if test:
                 o += ["-t", str(TEST_SECONDS), "-f", "null", "-"]
+            elif k:
+                target = f"{base_path}_{alone[k - 1][0]}{ext}"
+                self._out_extras.append(target)
+                o.append(target)
             else:
-                if k == 0:
-                    target = out_path
-                else:
-                    target = unique_path(f"{base_path}_cam{ids[k] + 1}{ext}")
-                    self._out_extras.append(target)
-                if plan[k]:
-                    self._sync_plan.append((target, k, first_input(plan[k][0])))
-                if share and k == kst:  # one encode: the file and the live outputs from the same packets
+                if outs:
+                    self._sync_plan.append((target, 0, nums[0]))
+                if share:  # one encode: the file and the live outputs from the same packets
                     members = [tee_member(self._file_fmt(v), target)] + [
-                        tee_member(fmt, tgt, onfail="ignore", **({"select": "v:0,a:0"} if plan[k] else {}), **opt)
+                        tee_member(fmt, tgt, onfail="ignore", **({"select": "v:0,a:0"} if outs else {}), **opt)
                         for _kind, fmt, tgt, opt in nets]
                     o += ["-flags", "+global_header", "-f", "tee", "|".join(members)]
                 else:
                     o.append(target)
             cmd += o
         if own_net:  # the live outputs get an encode of their own: constant bitrate, key frame every 2 s
-            cmd += ["-map", f"[{sv}]"] + self._stream_enc(v)
+            cmd += ["-map", "[sv]"] + self._stream_enc(v)
             if any_audio:
-                cmd += sound(plan[-n_extra_mix]) + ["-ar", "44100"]
+                cmd += sound(["mix"]) + ["-ar", "44100"]
             else:
                 cmd += ["-an"]
             if len(nets) == 1:
@@ -5156,7 +5717,7 @@ class Recorder:
                 cmd += ["-flags", "+global_header", "-f", "tee", "|".join(
                     tee_member(fmt, tgt, onfail="ignore", **opt) for _kind, fmt, tgt, opt in nets)]
         if whip:  # WebRTC: H.264 + Opus, to a WHIP server
-            cmd += ["-map", f"[{wv}]"] + video_encoder_args(v, "live", codec="H.264")
+            cmd += ["-map", "[wv]"] + video_encoder_args(v, "live", codec="H.264")
             cmd += ["-bf", "0"]
             if any_audio:
                 cmd += ["-map", f"[{labels['mix'].pop(0)}]", "-c:a", "libopus", "-b:a", "128k", "-ar", "48000"]
@@ -5178,7 +5739,7 @@ class Recorder:
         cmd = rewrite_inputs(self._build_command_raw(out_path, preview, test), feed=not test)
         self._timed = {}
         if (not test and self.v["auto_sync"].get() and self.main_cam() is not None
-                and (self.src_kind() != "camera" or self.extra_cams())):
+                and (self.src_kind() != "camera" or self.extra_cams() or self._bg_sound() or self._saving())):
             cmd, self._timed = one_clock(cmd)
             cmd = read_ahead(cmd)
         return cmd     # (one camera with its sound is corrected afterwards: see _maybe_fix_sync)
@@ -5303,7 +5864,11 @@ class Recorder:
         return base + wall + ["-f", "rawvideo", "-pixel_format", "yuv420p",
                               "-video_size", f"{cw}x{ch}", "-framerate", str(fps), "-i", "pipe:0"]
 
-    def _tap_graph(self, fc, ids, recorded=None):
+    def _screen_in(self):
+        """(w, h) of the pictures that _video_input just asked for."""
+        return tuple(self._feed_size) if self.src_kind() == "wayland" else tuple(self.screen_geom()[:2])
+
+    def _tap_graph(self, fc, ids, recorded=None, sizes=None):
         """Cameras that have their own preview window get their own picture out of ffmpeg: the input
         is split, one copy feeds the normal graph, the other goes to a pipe of its own.
         Returns (filter chains, extra output arguments)."""
@@ -5317,7 +5882,7 @@ class Recorder:
         for i, t in taps.items():
             k = ids.index(i)
             w, h = t["size"]
-            view = self._cam_view(i)
+            view = self._cam_view(i, sizes[k] if sizes else None)
             used = any(f"[x{k}a]" in f for f in fc)  # does the normal graph still use this input?
             if used:
                 fc.append(f"[{k}:v]split=2[x{k}a][x{k}b]")
@@ -5326,106 +5891,6 @@ class Recorder:
                       f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,format=rgb24[cp{k}]")
             extra += ["-map", f"[cp{k}]", "-an", "-f", "rawvideo", "-pix_fmt", "rgb24", t["link"].address]
         return fc, extra
-
-    def _grid_filters(self, labels, pw, ph, recorded=None):
-        """Tiles (one per label) joined into one pw x ph picture [vp]: every camera in its own
-        cell, side by side for two, 2 columns for more."""
-        n = len(labels)
-        cols = n if n <= 2 else 2
-        rows = -(-n // cols)
-        tw, th = (pw // cols) // 2 * 2, (ph // rows) // 2 * 2
-        fc = []
-        for k, lab in enumerate(labels):
-            fc.append(f"[{lab}]fps={self.preview_fps(recorded)},scale={tw}:{th}:force_original_aspect_ratio=decrease,"
-                      f"pad={tw}:{th}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuv420p[g{k}]")
-        if n == 1:
-            joined = "g0"
-        else:
-            lay = "|".join(f"{(k % cols) * tw}_{(k // cols) * th}" for k in range(n))
-            fc.append("".join(f"[g{k}]" for k in range(n)) + f"xstack=inputs={n}:layout={lay}[xg]")
-            joined = "xg"
-        fc.append(f"[{joined}]pad={pw}:{ph}:(ow-iw)/2:(oh-ih)/2:black,format=rgb24[vp]")
-        return fc
-
-    def _build_preview_grid(self):
-        """Live preview of every camera at once, each in its own cell (separate files / tracks)."""
-        v = self._values()
-        kind = self.src_kind()
-        ids = self._ctl_ids()
-        n = len(ids)
-        pw, ph = self._preview_dims()
-        cols = n if n <= 2 else 2
-        tw = pw // cols
-        cmd = (["ffmpeg", "-hide_banner"] + ([] if kind == "wayland" else ["-nostdin"]) +
-               ["-loglevel", "warning", "-fflags", "nobuffer"])
-        fc = []
-        src_wh = {}  # k -> (size of the input, width of the recorded picture)
-        for k, i in enumerate(ids):
-            if i == 0 and kind != "camera":
-                cmd += self._video_input(self.preview_fps(), want=self._preview_dims())
-                src_wh[k] = (self._preview_dims(), self.screen_out()[0])
-            else:
-                path = self._path_of(i)
-                modes = self._modes_for(path)
-                if i == 0:
-                    res, fps = v["res"], v["fps"]
-                else:
-                    res, fps = self._mode_of(i)
-                if res not in modes:
-                    res = max(modes, key=lambda m: int(m.split("x")[0]) * int(m.split("x")[1]))
-                try:
-                    fps = int(fps)
-                except (TypeError, ValueError):
-                    fps = min(modes[res], key=lambda f: abs(f - 30))
-                mode_res, mode_fps = pick_preview_mode(modes, res, fps, tw, self.chosen_preview_fps())
-                if self._cam_hw(i):
-                    mode_res, mode_fps = res, fps
-                cmd += ["-f", "v4l2", "-input_format", "mjpeg", "-video_size", mode_res,
-                        "-framerate", str(mode_fps), "-i", path]
-                src_wh[k] = (res_wh(mode_res), res_wh(res)[0])
-            view = self._view_final(i)
-            if v["preview_all"] or n == 1 or k == (ids.index(self.ctl) if self.ctl in ids else 0):
-                if self._deco_on(i) and src_wh.get(k) and src_wh[k][0]:
-                    (sw, sh), rw = src_wh[k]
-                    fc.append(f"[{k}:v]{view or 'null'}[u{k}]")
-                    chains, _sz = self._deco(f"u{k}", f"t{k}", i, _even(sw), _even(sh),
-                                             self.preview_fps(), k=sw / float(max(1, rw)))
-                    fc += chains
-                else:
-                    fc.append(f"[{k}:v]{view or 'null'}[t{k}]")
-        if v["preview_all"] or n == 1:
-            fc += self._grid_filters([f"t{k}" for k in range(n)], pw, ph)
-        else:  # only the selected camera in the main picture (the others go to their windows)
-            ks = ids.index(self.ctl) if self.ctl in ids else 0
-            fc.append(f"[t{ks}]fps={self.preview_fps()},scale={pw}:{ph}:force_original_aspect_ratio=decrease,"
-                      f"pad={pw}:{ph}:(ow-iw)/2:(oh-ih)/2:black,format=rgb24[vp]")
-        fc, extra = self._tap_graph(fc, ids)
-        return cmd + ["-filter_complex", ";".join(fc), "-map", "[vp]", "-f", "rawvideo", "pipe:1"] + extra
-
-    def _build_preview_single(self, c):
-        """Live preview of one additional camera (the one chosen in "Controls for")."""
-        path = self._path_of(c)
-        modes = self._modes_for(path)
-        res, fps = self._mode_of(c)
-        if res not in modes:  # Auto: the biggest mode the camera has
-            res = max(modes, key=lambda m: int(m.split("x")[0]) * int(m.split("x")[1]))
-        try:
-            fps = int(fps)
-        except (TypeError, ValueError):
-            fps = min(modes[res], key=lambda f: abs(f - 30))
-        pw, ph = self._preview_dims()
-        mode_res, mode_fps = pick_preview_mode(modes, res, fps, pw, self.chosen_preview_fps())
-        if self._cam_hw(c):  # the camera's own zoom depends on the mode: use the recorded one
-            mode_res, mode_fps = res, fps
-        pw, ph = preview_size(res, self._box())
-        pz = self._view_final(c)
-        vf = f"fps={self.preview_fps()}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
-        head = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "warning",
-                "-fflags", "nobuffer", "-f", "v4l2", "-input_format", "mjpeg",
-                "-video_size", mode_res, "-framerate", str(mode_fps), "-i", path]
-        if self._deco_on(c):
-            return head + self._pv_one(c, vf, pw, ph, res_wh(res)[0])
-        return head + ["-vf", vf, "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]
 
     def _build_preview_multi(self, cams):
         """Live preview of several cameras joined as they will be recorded (small cheap modes)."""
@@ -5448,7 +5913,7 @@ class Recorder:
         if layout == LAYOUT_BG:
             W, H = self._bg_size()
         rec_cells = layout_cells(layout, W, H, n, positions, self._pip_n(), bgp)
-        rec_modes = self._extra_modes(ids, cams, rec_cells, fps, False)
+        rec_modes = self._extra_modes(ids, cams, rec_cells, fps)
         cmd = (["ffmpeg", "-hide_banner"] + ([] if kind == "wayland" else ["-nostdin"]) +
                ["-loglevel", "warning", "-fflags", "nobuffer"])
         if kind == "camera":
@@ -5459,23 +5924,25 @@ class Recorder:
                     "-framerate", str(mode_fps), "-i", self.cam_path()]
         else:
             cmd += self._video_input(self.preview_fps(), want=self._preview_dims())
+        opened = [res_wh(mode_res) if kind == "camera" else self._screen_in()]
         for k, path in enumerate(cams, start=1):
             size, rate = rec_modes[k - 1]
             if not self._cam_hw(ids[k]):
                 size, rate = pick_preview_mode(self._modes_for(path), size, rate, cells[k][0], self.chosen_preview_fps())
+            opened.append(res_wh(size))
             cmd += ["-f", "v4l2", "-input_format", "mjpeg", "-video_size", size,
                     "-framerate", str(rate), "-i", path]
         bg_idx = None
         if layout == LAYOUT_BG and self._bg_file():
             bg_idx = n
             cmd += self._bg_input()
-        pres = [self._cam_view(ids[k]) for k in range(n)]
+        pres = [self._cam_view(ids[k], opened[k]) for k in range(n)]
         srcs = [src0] + [tuple(int(x) for x in rec_modes[k][0].split("x")) for k in range(n - 1)]
         fc = self._compose_graph(pres, cells, layout, pw, ph, self.preview_fps(), ids, positions,
                                  all_fps=True, srcs=srcs, ref_w=W, bg_idx=bg_idx)
-        fc = self._wrap_whole(fc, [0], pw, ph, self.preview_fps())
+        fc = self._wrap_whole(fc, pw, ph, self.preview_fps(), ph / H)
         fc.append(f"[m0]scale={pw}:{ph},format=rgb24[vp]")
-        fc, extra = self._tap_graph(fc, ids)
+        fc, extra = self._tap_graph(fc, ids, sizes=opened)
         return cmd + ["-filter_complex", ";".join(fc), "-map", "[vp]", "-f", "rawvideo", "pipe:1"] + extra
 
     def build_preview_command(self):
@@ -5491,21 +5958,16 @@ class Recorder:
     def _build_preview_command_raw(self):
         """Standalone live preview: a cheap camera mode with the same aspect ratio."""
         cams = self.extra_cams()
-        if (cams or self.v["layout"].get() == LAYOUT_BG) and self.v["layout"].get() not in SPLIT_LAYOUTS:
+        if cams or self.v["layout"].get() == LAYOUT_BG:
             return self._build_preview_multi(cams)
-        if cams and (self.v["preview_all"].get() or (self._cam_taps and
-                                                      self.v["layout"].get() in SPLIT_LAYOUTS)):
-            return self._build_preview_grid()
         main = self.main_cam() or 0
-        if cams and self.ctl in self._ctl_ids() and self.ctl != main:
-            return self._build_preview_single(self.ctl)  # separate files / tracks: the selected camera
         if self.src_kind() != "camera":
             pw, ph = self._preview_dims()
-            pz = self._view_final(0)
-            vf = f"fps={self.preview_fps()}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
             head = (["ffmpeg", "-hide_banner"] + ([] if self.src_kind() == "wayland" else ["-nostdin"])
                     + ["-loglevel", "warning", "-fflags", "nobuffer"]
                     + self._video_input(self.preview_fps(), want=self._preview_dims()))
+            pz = self._view_final(0, self._screen_in())
+            vf = f"fps={self.preview_fps()}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
             if self._deco_on(0):
                 return head + self._pv_one(0, vf, pw, ph, self.screen_out()[0])
             return head + ["-vf", vf, "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]
@@ -5521,7 +5983,7 @@ class Recorder:
             # the exact mode that will be recorded, and shows the zoom you will really get.
             mode_res, mode_fps = res, fps
         pw, ph = preview_size(res, self._box())
-        pz = self._view_final(main)
+        pz = self._view_final(main, res_wh(mode_res))
         vf = f"fps={self.preview_fps()}," + (pz + "," if pz else "") + f"scale={pw}:{ph}"
         head = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "warning",
                 "-fflags", "nobuffer", "-f", "v4l2", "-input_format", "mjpeg",
@@ -5533,7 +5995,7 @@ class Recorder:
 
     # ---------------------------------------------------------- recording
     def start(self):
-        if self.proc or self.test_proc or self.zcheck or self.fixing or self._feed_job:
+        if self.proc or self.test_proc or self.zcheck or self.fixing or self._feed_job or self._hide_then:
             return
         if not shutil.which("ffmpeg"):
             messagebox.showerror("ffmpeg not found", INSTALL_FFMPEG)
@@ -5544,7 +6006,7 @@ class Recorder:
         except OSError as e:
             messagebox.showerror("Folder error", str(e))
             return
-        self._extras_changed()  # (this also switches to mkv for separate video tracks)
+        self._extras_changed()  # (this also switches to mkv for a track for each source)
         sound_only = self.main_cam() is None
         if sound_only and not self.any_sound():
             messagebox.showwarning("Nothing to record",
@@ -5564,6 +6026,12 @@ class Recorder:
                                  "start with rtmp://, rtmps://, srt:// or rtsp://.")
             return
         name = self._file_name()
+        self._own_folder = None
+        if self._saving() == SAVE_FILES:              # all of its files go in a folder with the name of the recording
+            first, n = name, 1
+            while os.path.exists(os.path.join(folder, name)):
+                name, n = f"{first}_{n}", n + 1
+            folder = self._own_folder = os.path.join(folder, name)      # (made when ffmpeg starts)
         self.out_path = unique_path(os.path.join(
             folder, f"{name}.{self._container()}"))
         self.post_final = None
@@ -5573,11 +6041,44 @@ class Recorder:
             self.post_final = unique_path(os.path.join(folder, f"{name}.{pv['container']}"))
             self.out_path = unique_path(os.path.join(folder, f"{name}.raw.mkv"))
         self._stop_preview()  # release the camera before recording
-        self._with_feed(self._start_go)
+        self._with_feed(lambda: self._hide_first(self._start_go))
 
-    # ---- system tray while recording the desktop
+    # ---- system tray while recording
+    HIDE_TIME = 400                              # ms: the desktop takes a moment to make a window disappear
+
+    def _hide_first(self, go):
+        """go() after all windows are hidden, when that is chosen: so they are not in the first pictures of a screen. They are only
+        minimized when there is no tray icon to stop the recording with."""
+        if not self.v["tray_hide"].get():
+            go()
+            return
+        self._hide_then = go
+        self.lbl_status.config(text="Hiding the windows…")
+        for b in (self.btn_start, self.btn_preview, self.btn_test):
+            b.config(state="disabled")
+        self._tray_start()
+
+    def _no_tray(self, why):
+        """There is no tray icon. Before a recording, the windows go to the taskbar or the dock; `why` is written in its log, which starts empty."""
+        self._tray_stop()
+        if not self._hide_then:
+            self._log(f"{why} The windows are open again.")
+        else:
+            self._tray_why = f"{why} The windows are minimized."
+            self.minimize()
+            self.tray_hidden = True
+            self.after(self.HIDE_TIME, self._hidden_go)
+
+    def _hidden_go(self):
+        go, self._hide_then = self._hide_then, None
+        if go:
+            for b in (self.btn_start, self.btn_preview, self.btn_test):
+                b.config(state="normal")
+            self.lbl_status.config(text="Idle")
+            go()
+
     def _tray_start(self):
-        """Start the tray icon; the window is hidden as soon as the icon is confirmed to be there."""
+        """Start the tray icon; the windows are hidden as soon as the icon is confirmed to be there."""
         self._tray_stop()
         if "tray" in LACKS:
             return
@@ -5588,7 +6089,7 @@ class Recorder:
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                  stderr=subprocess.PIPE)
         except OSError as e:
-            self._log(f"System tray: could not start ({e}). The window stays open.")
+            self._no_tray(f"System tray: could not start ({e}).")
             return
         self.tray, self.tray_ready, self._tray_t0 = p, False, time.time()
         threading.Thread(target=self._tray_reader, args=(p,), daemon=True).start()
@@ -5607,14 +6108,13 @@ class Recorder:
                     continue
                 if ev == "READY":
                     self.tray_ready = True
-                    if self.proc and not self.tray_hidden:
+                    if self._hide_then and not self.tray_hidden:
                         self.withdraw()
                         self.tray_hidden = True
-                        self._log("Recording in the background: use the tray icon to stop.")
+                        self.after(self.HIDE_TIME, self._hidden_go)
                 elif ev.startswith("FAIL"):
-                    self._log("System tray: " + ev[5:] + " The window stays open.")
-                    self._tray_stop()
                     p = None
+                    self._no_tray("System tray: " + ev[5:])
                 elif ev == "stop":
                     self.stop()
                 elif ev == "show":
@@ -5627,11 +6127,9 @@ class Recorder:
         if p.poll() is not None:  # the helper died: never leave the user without a Stop button
             err = [l for l in (p.stderr.read() or b"").decode("utf-8", "replace").strip().splitlines()
                    if l.strip() and "WARNING" not in l]
-            self._log("System tray stopped" + (": " + err[-1] if err else "") + ". Window restored.")
-            self._tray_stop()
-        elif not self.tray_ready and time.time() - self._tray_t0 > 8:
-            self._log("System tray did not start in time. The window stays open.")
-            self._tray_stop()
+            self._no_tray("System tray stopped" + (": " + err[-1] if err else "") + ".")
+        elif not self.tray_ready and time.time() - self._tray_t0 > 5:
+            self._no_tray("System tray did not start in time.")
         elif self.tray_ready and time.time() - self._tray_label_t >= 1.0:
             self._tray_label_t = time.time()
             try:
@@ -5649,7 +6147,7 @@ class Recorder:
             pass
 
     def _tray_stop(self):
-        """Remove the tray icon and bring the window back."""
+        """Remove the tray icon and bring the windows back."""
         p, self.tray = self.tray, None
         self.tray_ready = False
         if p is not None:
@@ -5669,7 +6167,7 @@ class Recorder:
     def _start_go(self):
         if self.proc or self.test_proc:
             return
-        want_preview = bool(self.v["rec_preview"].get()) and not self.rec_sound_only
+        want_preview = bool(self.v["rec_preview"].get()) and not self.rec_sound_only and not self.tray_hidden
         self._prepare_cam_taps()
         cmd = self.build_command(self.out_path, preview=want_preview)
         if self.v["listen"].get() and self.v["listen_rec"].get():
@@ -5683,35 +6181,47 @@ class Recorder:
         self._starts, self._cur_in, self._screen_t0 = {}, None, None
         self._enc_hist, self._rec_t0, self._lag_min, self._stop_target = [], time.time(), None, None
         self._noise_seen = self._noise_noted = False
+        self._log(ffmpeg_in_use())
         self._log("$ " + " ".join(shlex.quote(c) for c in native(cmd, keys=True)))
+        if self.tray_hidden:
+            if self.tray is None:
+                self._log(self._tray_why)
+            self._log("Recording in the background: " + ("use the tray icon" if self.tray else "open the minimized window") + " to stop. There is no preview.")
+            self._show_placeholder("No preview: ffrec was hidden when the recording started")
         self._log_audio_sources()
-        if self._player_links and self.heard_twice():
+        if self.v["listen"].get() and self.v["listen_rec"].get() and self.heard_twice():
             self._log("Note: what you listen to is also part of the system sound, so the recording has it twice.")
         if self.rec_sound_only:
             self._log("No camera or screen is in use: only the sound is recorded.")
             if any(self.v[k].get() for k in ("stream_on", "hls_on", "dash_on", "whip_on", "vcam_on")):
                 self._log("Note: the live outputs need a picture, so they are not used in this recording.")
         else:
+            for line in self._bad_pictures():
+                self._log(line)
             if self._stream_target(self._values()):
                 self._log("Live stream on (the key is hidden in this log).")
             self._start_live_server(self._values())
-            op = self._out_plan(self._values(), self.v["layout"].get() == LAYOUT_TRACKS and bool(self.extra_cams()))
+            op = self._out_plan(self._values(), self._saving() == SAVE_TRACKS)
             if op["why"]:
                 self._log("Note: " + op["why"] + ".")
             if op["share"]:
                 self._log("One encode feeds the file and the live outputs (tee).")
 
         try:
+            if self._own_folder:
+                os.makedirs(self._own_folder)
             self.proc = self._spawn(
                 cmd, stderr=subprocess.PIPE,
                 stdout=subprocess.PIPE if want_preview else subprocess.DEVNULL,
                 links=self._spawn_taps() + [x for x, _delay in self._player_links])
         except OSError as e:
-            self._start_players(False)
+            self._start_players(None)
             self._close_cam_taps()
+            self._drop_empty_folder()
+            self._tray_stop()
             messagebox.showerror("Failed to start ffmpeg", str(e))
             return
-        self._start_players()
+        self._start_players(self.proc)
         self._attach_cam_readers()
         if want_preview:
             pw, ph = self._preview_dims()
@@ -5722,8 +6232,6 @@ class Recorder:
         self.rec_screen = self.src_kind() != "camera"
         self.share_lost = None
         self._prog = (None, time.time())
-        if self.v["tray_hide"].get() and self.rec_screen:
-            self._tray_start()
         self.stopping = False
         self.lbl_saved.config(text="")
         self.start_time = time.time()
@@ -5750,10 +6258,12 @@ class Recorder:
             parts = re.split(rb"[\r\n]", buf)
             buf = parts.pop()
             for p in parts:
-                if p.strip():
-                    self.lines.put(p.decode("utf-8", "replace"))
-        if buf.strip():
-            self.lines.put(buf.decode("utf-8", "replace"))
+                line = ffmpeg_line(p)
+                if line:
+                    self.lines.put(line)
+        line = ffmpeg_line(buf)
+        if line:
+            self.lines.put(line)
 
     # ---- how long to keep recording after Stop, from the encoder's speed
     def _true_progress(self, line):
@@ -5860,6 +6370,9 @@ class Recorder:
             self.after(1000, lambda: self._countdown(0))
             return
         self.lbl_status.config(text="Finalizing file…")
+        for p in self._players:
+            if p.steady:                         # (the others end with ffmpeg)
+                p.end()
         stop_ffmpeg(self.proc)
         self.after(20000, self._force_kill)
 
@@ -5876,7 +6389,7 @@ class Recorder:
 
     def _force_kill(self):
         if self.proc and self.proc.poll() is None:
-            self._log("ffmpeg did not exit in time, terminating.")
+            self._log(LogLine("ffmpeg did not exit in time, terminating.", "warning"))
             self.proc.terminate()
 
     def _poll(self):
@@ -5944,7 +6457,7 @@ class Recorder:
         self.share_lost = why
         self.stopping = True
         self.btn_stop.config(state="disabled")
-        self._log(f"Desktop sharing stopped: {why}. Finishing the recording like a manual Stop.")
+        self._log(LogLine(f"Desktop sharing stopped: {why}. Finishing the recording like a manual Stop.", "warning"))
         feeder = getattr(self.proc, "feeder", None)
         if feeder is not None and feeder.poll() is None:
             feeder.terminate()  # closes ffmpeg's input so that it can finish
@@ -5985,6 +6498,12 @@ class Recorder:
         for key in used:
             if is_own(key):
                 self._log("Sound: " + self._sound_name(key) + ", its own sound.")
+            elif key == "bg":
+                self._log(f"Sound: background audio: {os.path.basename(self._bg_sound())}, volume {self._bg_gain() * 100:.0f}%.")
+        if self.v["layout"].get() == LAYOUT_BG:
+            why = bg_sound(*(self.v[k].get() for k in ("bg_audio", "bg_image", "bg_audio_file")))[1]
+            if why:
+                self._log("⚠ No background audio: " + why)
         for who, label in labels:
             src = self.mic_map.get(label, label)
             info = source_info(src)
@@ -6013,6 +6532,18 @@ class Recorder:
                 self.lines.put(f"⚠ The sound is very quiet (loudest sample {lvl:.0f} dB): check the microphone volume.")
         threading.Thread(target=work, daemon=True).start()
 
+    def _drop_empty_folder(self):
+        """The recording failed: the folder that was made for its files goes away, unless one of them has something in it."""
+        if not self._own_folder:
+            return
+        try:
+            for path in (self.out_path, *self._out_extras):
+                if os.path.exists(path) and not os.path.getsize(path):
+                    os.remove(path)
+            os.rmdir(self._own_folder)
+        except OSError:
+            pass
+
     def _finished(self, rc):
         self._tray_stop()  # remove the tray icon, show the window again
         lost = self.rec_screen and (bool(self.share_lost) or not self.stopping)
@@ -6031,7 +6562,8 @@ class Recorder:
                     self._log(f"Also saved: {extra}")
         else:
             self.lbl_status.config(text="Failed — see log")
-            self._log(f"ffmpeg exited with code {rc}; no output file was written.")
+            self._log(LogLine(f"ffmpeg exited with code {rc}; no output file was written.", "error"))
+            self._drop_empty_folder()
         self._release(self.proc)
         self.proc = None
         self._stop_live_server()
@@ -6084,7 +6616,7 @@ class Recorder:
                 self._log(f"Serving {k}: http://localhost:{self.live_server.port}/{k}/"
                           + ("index.m3u8" if k == "hls" else "manifest.mpd"))
         except OSError as e:
-            self._log(f"Could not start the web server on port {v['serve_port']}: {e}")
+            self._log(LogLine(f"Could not start the web server on port {v['serve_port']}: {e}", "error"))
 
     def _maybe_two_pass(self):
         v = self._values()
@@ -6095,10 +6627,13 @@ class Recorder:
         self.lbl_status.config(text="Re-encoding with two passes…")
         self.btn_start.config(state="disabled")
 
-        def work(job, path, vals):
-            job["ok"], job["msg"], job["path"] = two_pass_encode(path, vals)
+        def work(job, paths, vals):
+            done = [two_pass_encode(path, vals) for path in paths]
+            job["ok"], _msg, job["path"] = done[0]
+            job["msg"] = "\n".join(msg for _ok, msg, _path in done)
             job["done"] = True
-        threading.Thread(target=work, args=(self.twopass, self.out_path, v), daemon=True).start()
+        paths = [self.out_path] + [x for x in self._out_extras if os.path.exists(x)]
+        threading.Thread(target=work, args=(self.twopass, paths, v), daemon=True).start()
 
     def _maybe_fix_sync(self):
         """Compare when ffmpeg got the first picture and the first sound. This is logged, and

@@ -10,11 +10,87 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 - Hardware encoding on Windows, H.264: AMD, Intel, NVIDIA and Media Foundation. Each one is tried when ffrec starts, and only those that
   work are offered. "Automatic" takes the first of them, or the processor when there is none.
 - GitHub makes `ffrec.vX.Y.Z.windows.zip`, with its own Python, Qt and ffmpeg.
-- Folder names with `'`, `:` and other special characters work in the text and picture effects, and when one encode feeds the file and the
-  live outputs. On Linux this was wrong too.
 - For this, how ffrec is connected with the programs it starts, how their text is read, the list of
   hardware encoders, and the names and folders of the system are in `systems/` now. The ffmpeg commands are the same.
+- A text with a `%` or a `\` is drawn. Before, the whole text was missing with a `%`, also on Linux.
 - `packaging/windows/check_pc.cmd` tells what ffrec can use on a Windows PC: cameras, microphones, screens, graphics cards and encoders.
+
+## v1.65.14
+- Effects tab, Sound: "Apply to" chooses what the effects are for, like on the Picture tab: "Everything recorded (final mix)" or one of the
+  microphones in use. Each microphone has its own effects now; before, one list was for all of them. Presets keep their sound: each
+  microphone starts with that list.
+- The sound test uses the effects of the microphone that was recorded, and those of the final mix. The system sound no longer gets the
+  effects of the microphones in the test (it never did in a recording).
+- The effects "Text" and "Clock / date" have three new settings: "Font", with all the installed fonts, "Border around the text" and "Box opacity".
+  ffrec uses the bold version of a font when it has one.
+- The box behind a text ended right at the letters: the small border that ffrec asked for was ignored by ffmpeg. Texts in presets now have it
+  (1.2% of the height of the picture). A box at an edge of the picture keeps its distance from it, so its text moves by the size of the border.
+- "Clock / date" has a "Box colour" too. It was always black.
+- "Logo / watermark" also takes animations: GIF, animated PNG, MOV (ProRes 4444, QuickTime Animation) and WebM (VP8, VP9), with their transparency.
+  "Repeat the animation" is on by default; without it, the animation stays on its last picture. Also in presets that have an animated logo: it was played once.
+  A WebM with transparency is first converted to a temporary copy, at most 1920 pixels wide.
+- A logo keeps its proportions, and its width is really a part of the width of the picture. Before, it was squeezed into the proportions of the video, and
+  its width was a part of its own width: a logo in a preset can have another size now, so check it once.
+- "Text", "Clock / date" and "Logo / watermark" can be moved from their place in steps of 0.1% of the picture, also partly out of it: "Move left / right" and
+  "Move up / down". Their distance from the edge of the picture is now also right in a preview that uses a smaller picture (it was too large there).
+- An animated WebP, which ffmpeg cannot read, is left out as a logo or green screen background, and the Effects tab and the log say so. The recording failed before.
+- A new shape for the cameras, "Picture frame": a picture, such as a PNG, with a transparent opening. The camera fills the opening, and its edges are cut when the
+  proportions differ; what is transparent outside the frame shows the background or the other camera. The files are chosen on the Video tab, under Appearance.
+- "Logo / watermark" can be as wide as the whole picture (it was 60%), so it can also be a frame around the whole video.
+
+## v1.65.13
+- There are two AppImages now. `ffrec.vX.Y.Z.appimage` has ffmpeg 6.1, as before, and is the one to take when in doubt.
+  `ffrec.vX.Y.Z-ffmpeg8.appimage` is the same ffrec with ffmpeg 8, and is new: it can also stream with WHIP.
+- "Listen" also plays microphones and capture cards. Each microphone on the Audio tab has a new checkbox "Allow preview", not ticked by default;
+  "Listen to the sound" on the Preview tab then plays it, with its Volume and Delay but without effects. Both checkboxes work at once, also during a
+  recording. Use headphones: near speakers a microphone hears itself, and it echoes or howls. The Preview tab warns of it, and also says why
+  there is nothing to hear. The system sound is never played.
+- "Automatically hide all windows before recording starts" is now on the Preview tab, and works for every recording, not only of the desktop. It was
+  "When recording the desktop, hide this window to the system tray" on the Output tab. It is off in new presets; the presets that exist keep their choice.
+  - All windows are hidden, also the detached previews, the camera windows and the dialogs, and all come back at the end.
+  - They are hidden before the recording starts, so ffrec is no longer in the first pictures of the desktop.
+  - A hidden ffrec makes no preview, so "Show preview while recording" cannot be chosen with it.
+  - Without a system tray all windows are minimized. (They stayed open before.)
+- "Listen" on the Preview tab: the background audio no longer skips or crackles. Another audio file is now played by itself, so it goes on evenly
+  when the computer is busy and the pictures are late. The sound of the background video no longer loses short pieces.
+- Audio tab: each microphone has its own group, like the cameras, and so has the system sound, above them. "Audio delay (ms)" is now
+  "Overall audio delay (ms)".
+- "Extra recording after Stop (s)" moved from the Output tab to the bar with "Start recording" and "Stop", at its right end. "Open folder" has an icon.
+- `FFREC_USE_SYSTEM_TOOLS=1` before the name of the AppImage: ffrec uses the ffmpeg and ffprobe of your computer, when it has both. It was there before,
+  but not described, and replaced all the other tools too.
+- The log has colors: errors in red, warnings in orange, the ffmpeg command in green, what ffmpeg says in blue. Errors and warnings are what ffmpeg
+  itself calls so.
+- The log says which ffmpeg is used, at the start of ffrec and of each recording.
+- WHIP needs ffmpeg 8.0 or newer. ffrec and `README.md` said 7.1.
+
+## v1.65.12
+- New on the Video tab, Layout: "Also save each source". Besides the joined video, which stays as it was, every camera is saved by itself: its
+  whole picture with its zoom, flip and effects, without shape, box and position, and with the sound chosen in its Sound box. With the
+  "Background image" layout, "The background too" adds the background picture or video, with the background audio.
+  - "In separate files": the recording gets a folder with its name, and in it are the joined video and a file for each source (`_cam1`,
+    `_cam2`, `_background`). All files start at the same moment.
+  - "In separate tracks (mkv)": everything in one mkv file, the joined video and its sound first.
+  - Every source is one more video to encode at the same time. A camera on Auto is then at least 1280 pixels wide. Live streams only get
+    the joined video.
+- The layouts "Separate files" and "Separate video tracks (mkv)" are gone: a preset with one of them now has the layout "Side by side" and
+  the matching choice of the new setting, so it also records a joined video. "Show all cameras" on the Preview tab is gone with them: the
+  preview always shows them all.
+- Two-pass encoding and "Record raw, encode afterwards" work on every file and track of a recording. "Open folder" also works after a raw
+  recording was encoded.
+- With ffmpeg 8 (not the one in the AppImage), a recording with a background picture did not end at Stop, and its file was lost.
+
+## v1.65.11
+- Shape and box (Video tab, Appearance): a camera has the shape "None" by default, the whole picture without a box. Every other shape has its box
+  at once, also around a camera that is alone in the picture. The box is "None" (only the shape is cut out), "Transparent 20%" to
+  "Transparent 80%" (its opacity) or "Solid". The default is "Transparent 40%", the "Transparent" of before. Presets look as before.
+- Background image layout: background audio. "No background audio" (as before), the sound of the background video, or another audio file, with a
+  volume. It starts again at its end, and is mixed with the other sounds. "Listen" on the Preview tab plays it too.
+- The first time that ffrec starts, "Other Sources" has five public network cameras and test videos. A deleted one does not come back.
+- Without any camera, ffrec no longer opens a network camera that nobody chose.
+
+## v1.65.10
+- Folder names with `'` and other special characters work in the text and picture effects, and when one encode feeds the file and the live
+  outputs. Before, ffmpeg stopped with an error.
 
 ## v1.65.9
 - New on the Preview tab: a button "Pause Camera N" for each network camera and video file that is used as a camera. It works during the preview

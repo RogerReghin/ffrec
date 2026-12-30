@@ -44,7 +44,7 @@ def write_store(work=None):
     PRES.write_text(json.dumps({"current": "Work", "presets": {
         "Work": work if work is not None else {"quality": 23, "folder": "/tmp/vids", "res": "1920x1080",
                                                "fps": "30", "template": "{preset}_{res}", "stop_delay": 9,
-                                               "tray_hide": False, "stream_url": "rtmp://a.example/live",
+                                               "one_encode": False, "stream_url": "rtmp://a.example/live",
                                                "stream_key": "SECRETKEY"},
         "Other": {"quality": 30}}}))
 
@@ -81,8 +81,8 @@ p = page()
 check("2a loads with no problems", p.problems == [], str(p.problems))
 check("2b all the cfg_ widgets are connected", set(p.bound) == {n[4:] for n in cfg_names})
 check("2c line edit filled", p.get("cfg_folder").text() == "/tmp/vids")
-check("2d spin box filled", p.get("cfg_stop_delay").value() == 9)
-check("2e check box filled", p.get("cfg_tray_hide").isChecked() is False)
+check("2d spin box filled", p.get("cfg_stream_kbps").value() == p.cfg["stream_kbps"] and p.get("cfg_stop_delay") is None)
+check("2e check box filled", p.get("cfg_one_encode").isChecked() is False)
 check("2f setting not in the preset gets the default", p.get("cfg_hls_time").value() == core.DEFAULTS["hls_time"])
 cb = p.get("cfg_stream_res")
 check("2g stream size list comes from ffrec", [cb.itemText(i) for i in range(cb.count())] == list(core.STREAM_RES))
@@ -162,11 +162,10 @@ pb = page(bad)
 check("6a typo in a setting name is reported", any("cfg_folderr" in s for s in pb.problems), str(pb.problems))
 check("6b button without a handler is reported", any("btn_nothing" in s for s in pb.problems))
 check("6c a missing label does not break the page", pb.get("lbl_preview") is None and pb.get("cfg_template") is not None)
-newbox = src.replace('name="cfg_tray_hide"', 'name="cfg_tray_hide"').replace(
-    '<item row="5" column="0" colspan="3">',
-    '<item row="6" column="0" colspan="3"><widget class="QCheckBox" name="cfg_two_pass">'
-    '<property name="text"><string>Two passes</string></property></widget></item>'
-    '<item row="5" column="0" colspan="3">', 1)
+before = '<item row="3" column="0" colspan="3">\n           <widget class="QLabel" name="lbl_preview">'
+assert before in src
+newbox = src.replace(before, '<item row="6" column="0" colspan="3"><widget class="QCheckBox" name="cfg_two_pass">'
+                     '<property name="text"><string>Two passes</string></property></widget></item>' + before, 1)
 nb = tmp / "newbox.ui"
 nb.write_text(newbox)
 pn = page(nb, cfg={**core.DEFAULTS, "two_pass": True})
@@ -178,10 +177,10 @@ pn2.get("cfg_two_pass").setChecked(True)
 pn2.save()
 check("6e and it is saved", json.loads(PRES.read_text())["presets"]["Work"]["two_pass"] is True)
 wrong = tmp / "wrong.ui"
-wrong.write_text(src.replace('<widget class="QSpinBox" name="cfg_stop_delay">',
-                             '<widget class="QLabel" name="cfg_stop_delay">'))
+wrong.write_text(src.replace('<widget class="QSpinBox" name="cfg_hls_time">',
+                             '<widget class="QLabel" name="cfg_hls_time">'))
 check("6f wrong kind of widget for a setting is reported",
-      any("cfg_stop_delay" in s for s in page(wrong).problems))
+      any("cfg_hls_time" in s for s in page(wrong).problems))
 
 # ---------------------------------------------------------------- 7. the window and live reload
 write_store()
@@ -385,8 +384,30 @@ pg.get("btn_load").click()
 cur = json.loads(PRES.read_text())
 check("10z Load makes it the current preset", cur["current"] == "Interview" and win.preset == "Interview")
 check("10aa the preset that was left kept what was on screen", cur["presets"]["Work"]["template"] == "left_behind")
-check("10ab the Output tab now shows the loaded preset", win.page.get("cfg_stop_delay").value() == 3
+check("10ab the Output tab now shows the loaded preset", win.page.get("cfg_template").text() != "left_behind"
       and win.page.preset == "Interview")
+extra = win.controls.get("cfg_stop_delay")
+check("10ab2 and the bar at the bottom its seconds after Stop", extra.value() == 3 and cur["presets"]["Work"]["stop_delay"] == 9)
+text = win.controls.get("label_stop_delay")
+words = text.fontMetrics().horizontalAdvance(text.text())
+places = []
+for wide in (win.minimumSizeHint().width(), 1500, 1250):
+    win.resize(wide, 700)
+    app.processEvents()
+    places.append((win.controls.widget.width() - extra.geometry().right(), text.contentsRect().right() - words > 100))
+check("10ab3 they stay at the right edge in every width", len({a for a, _far in places}) == 1 and places[1][1] and places[2][1], str(places))
+check("10ab9 their text is on one line when there is room", text.width() >= words)
+extra.setValue(7)
+check("10ab4 a change is used by the recording code", win.engine.v["stop_delay"].get() == 7)
+win.engine.v["stop_delay"].set(4)
+check("10ab5 and shown when that code changes it", extra.value() == 4)
+win.set_busy(True)
+check("10ab6 they can be changed during a recording", extra.isEnabled())
+win.set_busy(False)
+win.reload_ui("controls")
+check("10ab7 the bar is built again with the same value", win.controls.get("cfg_stop_delay") is not extra and win.controls.get("cfg_stop_delay").value() == 4)
+win.save_current()
+check("10ab8 and it is saved in the preset", json.loads(PRES.read_text())["presets"]["Interview"]["stop_delay"] == 4)
 check("10ac the list marks the new preset in use", "Interview   (in use)" in labels(win.pages["presets"]))
 check("10ad the bar at the top names it", "Interview" in win.lbl_preset.text() and win.windowTitle() == "ffrec")
 check("10ae the Presets page is rebuilt for the same window (still working)",
@@ -508,6 +529,21 @@ check("11q an extra microphone that is ticked is usable, the others are not",
       ap.get("cfg_mic2_src").isEnabled() and ap.get("cfg_mic2_gain").isEnabled()
       and not ap.get("cfg_mic3_src").isEnabled() and not ap.get("cfg_mic4_delay").isEnabled())
 ap.get("cfg_mic3_on").setChecked(True)
+groups = [ap.get(n) for n in ("grp_audio", "grp_sys", "grp_mic1", "grp_mic2", "grp_mic3", "grp_mic4")]
+check("11q2 a group for the system sound, above one for each microphone", [g.title() for g in groups] ==
+      ["Audio", "System sound", "Microphone 1", "Microphone 2", "Microphone 3", "Microphone 4"])
+ap.widget.resize(1000, 900)
+ap.widget.show()
+for key, vol in (("mon", 200), ("mic", 5), ("mic2", 100)):
+    ap.get(f"cfg_{key}_gain").setValue(vol)
+app.processEvents()
+check("11q3 in this order", [g.y() for g in groups] == sorted({g.y() for g in groups}))
+check("11q4 each holds its own controls", all(ap.get(w).parentWidget() is g for g, names in zip(groups[1:], (
+      ("cfg_mon_gain", "cfg_mon_delay"), ("cfg_audio", "cfg_asource", "cfg_mic_hear", "cfg_mic_gain", "cfg_mic_delay"),
+      *([f"cfg_mic{n}_{f}" for f in ("on", "src", "hear", "gain", "delay")] for n in (2, 3, 4)))) for w in names))
+sliders = [ap.get(f"cfg_{k}_gain").geometry() for k in ("mon", "mic", "mic2", "mic3", "mic4")]
+check("11q5 the sliders line up with any volume", max(r.x() for r in sliders) - min(r.x() for r in sliders) <= 1
+      and max(r.right() for r in sliders) - min(r.right() for r in sliders) <= 1, str([(r.x(), r.right()) for r in sliders]))
 check("11r ticking Microphone 3 switches its controls on", ap.get("cfg_mic3_src").isEnabled()
       and ap.get("cfg_mic3_delay").isEnabled() and json.loads(ap.cfg["xmics"])[1]["on"] is True)
 
@@ -574,7 +610,7 @@ st = json.loads(PRES.read_text())["presets"]["Work"]
 xm = json.loads(st["xmics"])
 check("11ab Audio settings are saved", st["mic_gain"] == 120 and st["auto_sync"] is False)
 check("11ac extra microphones are saved as ffrec reads them (a list of three)",
-      len(xm) == 3 and xm[0] == {"on": True, "src": "alpha Mic", "gain": 100, "delay": 300}, str(xm))
+      len(xm) == 3 and xm[0] == {"on": True, "src": "alpha Mic", "gain": 100, "delay": 300, "hear": False}, str(xm))
 check("11ad other tabs' settings are kept", st["quality"] == 23 and st["template"] == "keep_{res}")
 check("11ae saving the Audio tab does not write Output settings that were not set", "stream_url" not in st)
 check("11af the real ffrec reads the saved extra microphones back",
@@ -614,6 +650,31 @@ for i in range(300):
     win.log(f"filler {i}")
 app.processEvents()
 check("12d the log scrolls to the newest line", bar.value() == bar.maximum())
+
+
+def colour_of(line):
+    """(kind, colour) of the last line with this text, as the Log tab shows it"""
+    b = lp.txt.document().lastBlock()
+    while b.isValid() and line not in b.text():
+        b = b.previous()
+    return b.begin().fragment().charFormat().foreground().color().name()
+
+
+LINES = {"plain text": "", "$ ffmpeg -i x": "command", core.LogLine("it failed", "error"): "error", "⚠ careful": "warning",
+         core.ffmpeg_line(b"\x1b[0mStream mapping:"): "tool", core.ffmpeg_line(b"\x1b[1;31m[x @ 0x1] \x1b[0m\x1b[0;33mtoo many threads"): "warning",
+         core.ffmpeg_line(b"\x1b[0;33m[x @ 0x2] \x1b[0m\x1b[1;31mno such file"): "error", core.ffmpeg_line(b"\x1b[4;31mfatal thing\x1b[0m"): "error"}
+for x in LINES:
+    win.log(x)
+want = {x: q.style.colours()["log_" + k] if k else "#000000" for x, k in LINES.items()}
+got = {x: colour_of(x) for x in LINES}
+check("12d2 each kind of message has its color", got == want, str(got))
+check("12d3 the colors of ffmpeg's text are not in it", "\x1b" not in lp.txt.toPlainText() and "[x @ 0x2] no such file" in lp.txt.toPlainText())
+check("12d4 nothing but colors: no line", core.ffmpeg_line(b"\x1b[0m") is None and core.ffmpeg_line(b"  ") is None)
+app.setProperty("ffrec_dark", not app.property("ffrec_dark"))
+lp.fill()
+check("12d5 other colors in the other look", colour_of("it failed") == q.style.colours()["log_error"] != got["it failed"])
+app.setProperty("ffrec_dark", not app.property("ffrec_dark"))
+lp.fill()
 win.cfg["stream_key"] = "SECRETKEY"
 win.cfg["whip_token"] = "tok-123456"
 win.log("rtmp://a.example/live/SECRETKEY and Bearer tok-123456 end")

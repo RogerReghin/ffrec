@@ -47,7 +47,7 @@ ROWS = {("video", 0): [["btn_manage_src", "btn_rescan"], sum(CAM.values(), []), 
         ("audio", 0): [["cfg_acodec", "cfg_abitrate", "cfg_audio_delay"], ["cfg_mon_delay", "cfg_mic_delay", "cfg_mic2_delay"]],
         ("effects", 0): [["btn_fx_" + b for b in ("add", "presets", "remove", "up", "down", "reset", "clear")]],
         ("effects", 1): [["btn_atest", "btn_aplay_o", "btn_aplay_e"]],
-        ("output", 0): [["cfg_stream_kbps", "cfg_stream_res"], ["cfg_hls_time", "cfg_serve_port", "cfg_stop_delay"],
+        ("output", 0): [["cfg_stream_kbps", "cfg_stream_res"], ["cfg_hls_time", "cfg_serve_port"],
                         ["cfg_whip_url", "cfg_whip_token"], ["btn_pick_hls", "btn_pick_dash", "btn_rescan"]],
         ("presets", 0): [["btn_load", "btn_rename", "btn_clone", "btn_delete"]], ("log", 0): []}
 base = app.font().pointSizeF()
@@ -131,7 +131,8 @@ for scale in (1.0, 1.35):
     w.show()
     w.video.get("cfg_cam2_on").setChecked(True)
     w.effects.fx_video.add(next(iter(core.VFX)))
-    for layout in (core.LAYOUT_TRACKS, core.LAYOUT_PIP, core.LAYOUT_BG):
+    w.video.get("cfg_save_sources").setCurrentText(core.SAVE_FILES)       # (it has the longest note)
+    for layout in (core.LAYOUT_SIDE, core.LAYOUT_PIP, core.LAYOUT_BG):
         w.video.get("cfg_layout").setCurrentText(layout)
         w.resize(w.minimumSizeHint().width(), 420)
         for key in ("preview", "video", "audio", "effects", "output"):

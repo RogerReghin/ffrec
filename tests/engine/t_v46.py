@@ -161,13 +161,13 @@ def pipes_run(cmd, taps, secs=3):
 import threading
 real_tick = a._tick_cam_windows
 a._tick_cam_windows = lambda: None
-# standalone preview with windows: split layout (main = selected) and joined
-for lay, want in ((ffrec.LAYOUT_SEP, "nullsink"), (ffrec.LAYOUT_PIP, "overlay")):
+# standalone preview with windows
+for lay in (ffrec.LAYOUT_SIDE, ffrec.LAYOUT_PIP):
     v["layout"].set(lay); pump(); a._select_ctl(0); pump()
     a._prepare_cam_taps()
     cmd = a.build_preview_command()
     fcs = cmd[cmd.index("-filter_complex")+1]
-    check(f"[{lay}] standalone preview with windows uses a graph ({want in fcs or lay==ffrec.LAYOUT_PIP})", "[cp1]" in fcs and "[cp2]" in fcs)
+    check(f"[{lay}] standalone preview with windows uses a graph", "[cp1]" in fcs and "[cp2]" in fcs)
     full = pipes_run(cmd, a._cam_taps)
     p = subprocess.Popen(full, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **ffrec.links_for(a._spawn_taps()))
     a._attach_cam_readers()

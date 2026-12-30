@@ -149,7 +149,7 @@ def widget_set(w, value):
             w.setText(c)
             q = QColor(c)                        # how bright the eye sees it (yellow is bright, blue is dark)
             lum = (299 * q.red() + 587 * q.green() + 114 * q.blue()) // 1000
-            w.setStyleSheet(f"background-color: {c}; color: {'#000' if lum > 140 else '#fff'};")
+            w.setStyleSheet(f"QPushButton:enabled {{ background-color: {c}; color: {'#000' if lum > 140 else '#fff'}; }}")
     finally:
         w.blockSignals(False)
 
@@ -170,10 +170,10 @@ def widget_signal(w):
 
 BINDABLE = (QCheckBox, QSpinBox, QDoubleSpinBox, QSlider, QLineEdit, QComboBox, QPushButton)
 # Fields of the additional cameras (kept by ffrec as the JSON list "xcams") and microphones ("xmics"):
-# cfg_cam2_on / _dev / _res / _fps and cfg_mic2_on / _src / _gain / _delay (numbers 2 to 4).
-EXTRA = {"mic": ("xmics", ("on", "src", "gain", "delay")), "cam": ("xcams", ("on", "dev", "res", "fps"))}
-EXTRA_FIELD = re.compile(r"^cfg_(mic|cam)([2-4])_(on|src|gain|delay|dev|res|fps)$")
-MIC_FIELD = re.compile(r"^cfg_mic([2-4])_(on|src|gain|delay)$")
+# cfg_cam2_on / _dev / _res / _fps and cfg_mic2_on / _src / _gain / _delay / _hear (numbers 2 to 4).
+EXTRA = {"mic": ("xmics", ("on", "src", "gain", "delay", "hear")), "cam": ("xcams", ("on", "dev", "res", "fps"))}
+EXTRA_FIELD = re.compile(r"^cfg_(mic|cam)([2-4])_(on|src|gain|delay|hear|dev|res|fps)$")
+MIC_FIELD = re.compile(r"^cfg_mic([2-4])_(on|src|gain|delay|hear)$")
 
 
 class OpenFilter(QObject):
@@ -212,10 +212,6 @@ class NameDelegate(QStyledItemDelegate):
 
     def updateEditorGeometry(self, editor, option, index):
         editor.setGeometry(option.rect)
-
-
-# number boxes as wide as one in another group of the tab
-SAME_WIDTH = {"cfg_stop_delay": "cfg_hls_time"}
 
 
 def even_out(root, height=None):
@@ -258,10 +254,6 @@ def even_out(root, height=None):
             width = max(w.sizeHint().width() for w in group)
             for w in group:
                 w.setMinimumWidth(width)
-    for name, other in SAME_WIDTH.items():
-        a, b = root.findChild(QWidget, name), root.findChild(QWidget, other)
-        if a is not None and b is not None:
-            a.setMinimumWidth(max(b.minimumWidth(), b.sizeHint().width()))
 
 
 class TabScroll(QScrollArea):
@@ -423,7 +415,7 @@ class SettingsPage(UiPage):
     # ---- the additional cameras and microphones live inside cfg["xcams"] / cfg["xmics"]
     def extra_defaults(self, kind):
         if kind == "mic":
-            return {"on": False, "src": self.core.DEFAULT_MIC, "gain": 100, "delay": 0}
+            return {"on": False, "src": self.core.DEFAULT_MIC, "gain": 100, "delay": 0, "hear": False}
         return {"on": False, "dev": "", "res": self.core.AUTO, "fps": self.core.AUTO}
 
     def extras(self, kind):
@@ -449,6 +441,16 @@ class SettingsPage(UiPage):
     def camera_label(self, i):
         name = self.cfg.get("device", "") if i == 0 else self.extras("cam")[i - 1]["dev"]
         return f"Camera {i + 1} – {name}"
+
+    def mic_ids(self):
+        """The microphones in use: 0 (Microphone 1) and the additional ones (1..3), those that are ticked."""
+        return ([0] if self.cfg.get("audio") else []) + [i + 1 for i, r in enumerate(self.extras("mic")) if r["on"]]
+
+    def mic_name(self, i):
+        return self.cfg.get("asource", "") if i == 0 else self.extras("mic")[i - 1]["src"]
+
+    def mic_label(self, i):
+        return f"Microphone {i + 1} – {self.mic_name(i)}"
 
     def get_setting(self, key):
         m = re.match(r"^(mic|cam)([2-4])_(\w+)$", key)

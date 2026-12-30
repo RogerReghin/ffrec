@@ -13,18 +13,18 @@ made on Zorin OS 18 (Ubuntu 24.04, GNOME on Wayland) with a USB webcam, and keep
   capture cards), screens, windows and a selected area of them (X11 or Wayland through the PipeWire portal), test pictures,
   network cameras and video files, and capture cards that ffmpeg can detect.
 - **Up to four cameras at once**, joined (side by side, stacked, grid, picture-in-picture,
-  background picture or video), written as separate files, or as separate video tracks. Per-camera zoom
-  (camera's own or digital), pan/tilt, flip, crop, borders and shapes, and a test button for each.
+  background picture or video, with its own sound or another audio file). Each camera and the background can also be saved by itself, in separate files or tracks. Per-camera zoom
+  (camera's own or digital), pan/tilt, flip, crop, borders, shapes and picture frames, and a test button for each.
 - **Sound:** up to four microphones plus the system sound, per-source volume, a mixer per camera,
-  each sound in its own track as well, ducking, and sound effects (high/low pass, noise reduction, gate, compressor, limiter, EQ, loudness).
+  each sound in its own track as well, ducking, and sound effects, per microphone or on the final mix (high/low pass, noise reduction, gate, compressor, limiter, EQ, loudness).
 - **Only sound:** with no camera or screen in use, it records an `.m4a`, `.opus`, `.flac` or `.mp3` file.
 - **Picture effects**, per camera or on the whole video: colour, curves, LUT, denoise, sharpen, blur,
-  lens correction, vignette, text, clock, logo, green screen and more, with presets and a compare switch.
+  lens correction, vignette, text, clock, logo (also animated), green screen and more, with presets and a compare switch.
 - **Encoding:** H.264, HEVC, VP9 and AV1 in software, VAAPI or NVENC; quality, VBR or CBR rate control;
   optional two-pass. Three capture modes: encode while recording, raw to disk with no encoding, or
   record raw and encode afterwards.
 - **Outputs:** record and stream with one encode (tee muxer), RTMP/SRT/RTSP, HLS and DASH (with an
-  optional local web server), a virtual webcam (v4l2loopback) and WHIP (needs ffmpeg 7.1 or newer).
+  optional local web server), a virtual webcam (v4l2loopback) and WHIP (needs ffmpeg 8.0 or newer).
 - **Presets** that save every setting, and file names built from tokens: `{res} {fps} {timestamp}
   {date} {time} {preset} {cam1}..{cam4} {mic1}..{mic4}` and strftime codes.
 
@@ -76,13 +76,32 @@ and your devices.
 
 ## AppImage
 
+Every release has two of them:
+
+- `ffrec.vX.Y.Z.appimage`, with ffmpeg 6.1: take this one when in doubt.
+- `ffrec.vX.Y.Z-ffmpeg8.appimage`, with ffmpeg 8: newer, and it can also stream with WHIP.
+
+An AppImage uses its own ffmpeg. To use the one of your computer, for example a newer one, start it like this:
+
+```
+FFREC_USE_SYSTEM_TOOLS=1 ./ffrec.vX.Y.Z.appimage
+```
+
+This takes `ffmpeg` and `ffprobe` from your computer, when it has both; everything else stays from the AppImage. The Log tab
+says which ffmpeg is used. A feature that your ffmpeg was built without is not available then.
+
+### Building it
+
 `packaging/build_appimage.sh` builds a self-contained `ffrec.vX.Y.Z.appimage` with the Qt window (Python, Qt, GTK,
 ffmpeg, GStreamer and the helper tools inside). See the comments in the script for what it needs.
 
 GitHub builds it too (`.github/workflows/appimage.yml`), on Ubuntu 24.04 and after all the tests:
 
-- A tag with the version, such as `v1.66.0`, makes a draft release with the AppImage and the notes of `CHANGELOG.md`.
+- A tag with the version, such as `v1.66.0`, makes a draft release with both AppImages and the notes of `CHANGELOG.md`.
 - "Run workflow" on the Actions page only builds it, to try it: it is under "Artifacts" of that run.
+
+Everything is tested and built twice: with the ffmpeg 6.1 of Ubuntu 24.04, and with ffmpeg 8, which Ubuntu 24.04 does not have
+(`packaging/build_ffmpeg.sh` compiles it).
 
 The same steps on an own Ubuntu 24.04 or Zorin OS 18:
 
@@ -91,6 +110,14 @@ sudo apt install $(grep -v '^#' packaging/ubuntu-packages.txt)
 packaging/get_tools.sh
 packaging/build_appimage.sh
 packaging/check_appimage.sh ffrec.vX.Y.Z.appimage --tests
+```
+
+With ffmpeg 8:
+
+```
+sudo apt install $(grep -v '^#' packaging/ffmpeg8-packages.txt)
+packaging/build_ffmpeg.sh
+FFMPEG=packaging/tools/ffmpeg8 packaging/build_appimage.sh
 ```
 
 ## Versions

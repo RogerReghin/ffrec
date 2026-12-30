@@ -21,10 +21,10 @@ from . import DEFAULT_MIC
 
 __all__ = [
     "audio_play", "audio_stream", "CAM_FORMAT", "config_dir", "current_modes", "DEFAULT_CAMERA", "default_monitor",
-    "default_videos_dir", "desktop_modes", "detect_caps", "detect_modes", "feeder_cmd", "feeder_started", "find_font", "gpu_present",
+    "default_videos_dir", "desktop_modes", "detect_caps", "detect_modes", "feeder_cmd", "feeder_started", "find_font", "find_fonts", "gpu_present",
     "grab_zoom_frame", "HIDDEN_CAMS", "host_env", "HW_APIS", "HW_FLIP_CTRL_ALL", "HW_PAN_CTRL_ALL", "HW_TESTED", "INSTALL_FFMPEG",
     "kernel_modes", "KNOWN_ERRORS", "LACKS", "Link", "links_for", "list_ctrls", "list_loopbacks",
-    "list_microphones", "list_screens", "list_speakers", "_list_v4l2_cameras", "MENU_ENTRY", "native", "notify", "open_path", "probe_stream",
+    "list_microphones", "list_screens", "list_speakers", "_list_v4l2_cameras", "MENU_ENTRY", "mic_stream", "native", "notify", "open_path", "probe_stream",
     "PROGRAM", "read_camera_control", "real_size", "ScreenPortal", "session_type", "set_camera_control", "show_in_folder",
     "source_info", "source_start", "started", "STDIN", "stop_ffmpeg", "TEXT", "TRAY_CODE", "user_temp_dir", "write_tray_icon"
 ]
@@ -671,6 +671,16 @@ def audio_stream(device, rate):
         return None
 
 
+def mic_stream(device, rate):
+    """Start a program that writes the sound of a microphone (stereo, 16 bits) to its stdout, with little delay. A recording can use the same
+    microphone. None: it cannot be started."""
+    try:
+        return subprocess.Popen(native(["ffmpeg", "-v", "error", "-nostdin", "-f", "pulse", "-i", device or "default", "-ac", "2", "-ar", str(rate), "-f", "s16le",
+                                        "-flush_packets", "1", "pipe:1"]), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0, **PROGRAM)
+    except OSError:
+        return None
+
+
 class _Wav:
     """A wav file that is being played, with what ffrec asks of a program that does it."""
 
@@ -710,6 +720,39 @@ def find_font():
     """A bold font file for the text effects, or ""."""
     fonts = os.path.join(os.environ.get("WINDIR") or "C:\\Windows", "Fonts")
     return next((p for p in (os.path.join(fonts, n) for n in ("segoeuib.ttf", "arialbd.ttf", "tahomabd.ttf")) if os.path.exists(p)), "")
+
+
+def read_fonts(entries, folder):
+    """{name of a font: its file} from what Windows keeps about its fonts, [("Arial Bold (TrueType)", "arialbd.ttf")]: the bold one of
+    each, or the usual one. Only the first font of a file: ffmpeg opens that one."""
+    best = {}
+    for name, path in entries:
+        name = re.sub(r"\s*\((TrueType|OpenType|All res)\)$", "", str(name)).split(" & ")[0].strip()
+        path = os.path.join(folder, str(path))
+        if not name or not path.lower().endswith((".ttf", ".otf", ".ttc", ".otc")) or re.search(r"\b(Italic|Oblique)$", name):
+            continue
+        bold = name.endswith(" Bold")
+        family = name.removesuffix(" Bold").removesuffix(" Regular")
+        if family not in best or bold > best[family][0]:
+            best[family] = bold, path
+    return {name: path for name, (_bold, path) in best.items()}
+
+
+def find_fonts():
+    """{name of a font: its file} of the installed fonts, for the text effects."""
+    entries = []
+    try:
+        import winreg
+    except ImportError:
+        return {}
+    for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):           # those of the computer, and of the user (with their whole path)
+        try:
+            with winreg.OpenKey(root, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts") as key:
+                entries += [winreg.EnumValue(key, n)[:2] for n in range(winreg.QueryInfoKey(key)[1])]
+        except OSError:
+            pass
+    found = read_fonts(entries, os.path.join(os.environ.get("WINDIR") or "C:\\Windows", "Fonts"))
+    return {name: path for name, path in found.items() if os.path.exists(path)}
 
 
 def default_videos_dir():

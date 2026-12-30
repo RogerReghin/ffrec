@@ -15,13 +15,15 @@ LIGHT = {"bg": "#f4f5f7", "field": "#ffffff", "border": "#d5d9e0", "text": "#1f2
          "accent": "#2563eb", "accent_hover": "#1d4ed8", "accent_pressed": "#1e40af", "accent_off": "#a9c1f5",
          "danger": "#dc2626", "danger_hover": "#b91c1c", "danger_pressed": "#991b1b", "danger_off": "#f2aaaa",
          "off": "#eceef1", "off_text": "#9aa1ab", "thumb": "#c4c9d1", "thumb_hover": "#a9afb9", "link": "#2563eb",
-         "on_off": "#ffffff"}
+         "on_off": "#ffffff",
+         "log_error": "#c81e1e", "log_warning": "#b85c00", "log_command": "#15803d", "log_tool": "#2b5fa8"}
 DARK = {"bg": "#1e2126", "field": "#282c33", "border": "#3d434d", "text": "#e6e8eb", "muted": "#9aa3af",
         "bar": "#16181c", "btn": "#343a43", "hover": "#404752", "pressed": "#4b5360",
         "accent": "#2563eb", "accent_hover": "#3b76f0", "accent_pressed": "#1e40af", "accent_off": "#28406f",
         "danger": "#dc2626", "danger_hover": "#e54848", "danger_pressed": "#991b1b", "danger_off": "#5c2b2d",
         "off": "#24282e", "off_text": "#6d7580", "thumb": "#4b5360", "thumb_hover": "#5f6876", "link": "#7aa7ff",
-        "on_off": "#8f98a5"}
+        "on_off": "#8f98a5",
+        "log_error": "#ff7b72", "log_warning": "#f0a54a", "log_command": "#6fcf8a", "log_tool": "#86b5f5"}
 
 SHEET = """
 QMainWindow, QDialog { background: @bg@; }
@@ -47,6 +49,8 @@ QPushButton#btn_stop { background: @danger@; color: white; font-weight: bold; }
 QPushButton#btn_stop:hover { background: @danger_hover@; }
 QPushButton#btn_stop:pressed { background: @danger_pressed@; }
 QPushButton#btn_stop:disabled { background: @danger_off@; color: @on_off@; }
+QPushButton#btn_open_more { icon: url(@icons@/folder.png); }
+QPushButton#btn_open_more:disabled { icon: url(@icons@/folder_off.png); }
 QPushButton[swatch="true"] { border: 1px solid @border@; }
 QPushButton[place="true"], QPushButton[place="true"]:focus { padding: 0; border: 1px solid @border@; border-radius: 3px; }
 
@@ -135,7 +139,7 @@ def _icon_dir():
     return _icons
 
 
-def _draw(path, points, colour, dot=False):
+def _draw(path, points, colour, dot=False, fill=False):
     """One small symbol, in the normal and the double size (for scaled desktops)."""
     for size, suffix in ((16, ""), (32, "@2x")):
         img = QImage(size, size, QImage.Format_ARGB32_Premultiplied)
@@ -147,8 +151,13 @@ def _draw(path, points, colour, dot=False):
             p.setBrush(QColor(colour))
             p.drawEllipse(QPointF(size / 2, size / 2), size * 0.22, size * 0.22)
         else:
-            p.setPen(QPen(QColor(colour), size * 0.14, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            p.drawPolyline(QPolygonF([QPointF(x * size, y * size) for x, y in points]))
+            p.setPen(QPen(QColor(colour), size * (0.08 if fill else 0.14), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            shape = QPolygonF([QPointF(x * size, y * size) for x, y in points])
+            if fill:
+                p.setBrush(QColor(colour))
+                p.drawPolygon(shape)
+            else:
+                p.drawPolyline(shape)
         p.end()
         img.save(str(path.with_name(path.stem + suffix + ".png")))
 
@@ -163,6 +172,9 @@ def sheet(dark):
             _draw(d / f"{name}.png", pts, colours["muted"])
             _draw(d / f"{name}_off.png", pts, colours["thumb"])
         _draw(d / "right.png", ((.35, .2), (.65, .5), (.35, .8)), colours["muted"])
+        folder = ((.1, .2), (.4, .2), (.5, .32), (.9, .32), (.9, .82), (.1, .82))
+        _draw(d / "folder.png", folder, colours["text"], fill=True)
+        _draw(d / "folder_off.png", folder, colours["off_text"], fill=True)
         _draw(d / "check.png", ((.2, .52), (.42, .74), (.8, .28)), "#ffffff")
         _draw(d / "dot.png", (), "#ffffff", dot=True)
     text = SHEET.replace("@icons@", d.as_posix())

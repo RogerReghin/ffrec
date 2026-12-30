@@ -40,6 +40,15 @@ for p in pipewiresrc videoconvert videorate videoscale videocrop; do ./inside ru
 ./inside run "$A/usr/bin/ffmpeg" -v error -f lavfi -i testsrc2=d=1,drawtext=text=ffrec -f lavfi -i sine=d=1 -c:v libx264 -c:a aac -y t.mp4 && r=0 || r=1; say $r "ffmpeg records H.264 with text and sound"
 for e in h264_vaapi libx265 libvpx-vp9 libopus libmp3lame; do ./inside run "$A/usr/bin/ffmpeg" -hide_banner -encoders 2>/dev/null | grep -q " $e " && r=0 || r=1; say $r "ffmpeg has $e"; done
 
+for d in v4l2 pulse x11grab; do ./inside run "$A/usr/bin/ffmpeg" -hide_banner -devices 2>/dev/null | grep -q "[ ,]$d\b" && r=0 || r=1; say $r "ffmpeg reads $d"; done
+for p in srt rtmps https; do ./inside run "$A/usr/bin/ffmpeg" -hide_banner -protocols 2>/dev/null | grep -q "^  $p$" && r=0 || r=1; say $r "ffmpeg speaks $p"; done
+want=6.1; case "$IMAGE" in *-ffmpeg*) want=${IMAGE##*-ffmpeg}; want=${want%.appimage};; esac
+./inside run "$A/usr/bin/ffmpeg" -version | grep -q "^ffmpeg version $want\." && r=0 || r=1; say $r "its ffmpeg is version $want"
+if [ "$want" != 6.1 ]; then                    # why this AppImage exists
+    for e in av1_vaapi h264_nvenc; do ./inside run "$A/usr/bin/ffmpeg" -hide_banner -encoders 2>/dev/null | grep -q " $e " && r=0 || r=1; say $r "ffmpeg has $e"; done
+    ./inside run "$A/usr/bin/ffmpeg" -hide_banner -muxers 2>/dev/null | grep -q " whip " && r=0 || r=1; say $r "ffmpeg has WHIP"
+fi
+
 # ---- the AppImage itself, away from the desktop and the presets
 mkdir -p home run; chmod 700 run
 r=0; env -u WAYLAND_DISPLAY -u DISPLAY -u XDG_CONFIG_HOME HOME="$WORK/home" XDG_RUNTIME_DIR="$WORK/run" QT_QPA_PLATFORM=offscreen DBUS_SESSION_BUS_ADDRESS="unix:path=$WORK/none" \

@@ -98,8 +98,9 @@
      <item>
       <layout class="QVBoxLayout" name="col_preview_opt">
        <item>
-        <widget class="QCheckBox" name="cfg_preview_all">
-         <property name="text"><string>Show all cameras (when recording video in separate files / tracks)</string></property>
+        <widget class="QCheckBox" name="cfg_tray_hide">
+         <property name="text"><string>Automatically hide all windows before recording starts</string></property>
+         <property name="toolTip"><string>ffrec stays in the system tray until the recording ends. Its icon can stop the recording and show the windows. Without a system tray the windows are minimized.</string></property>
         </widget>
        </item>
        <item>
@@ -111,8 +112,8 @@
         <layout class="QHBoxLayout" name="line_listen">
          <item>
           <widget class="QCheckBox" name="cfg_listen">
-           <property name="text"><string>Listen to network cameras and video files</string></property>
-           <property name="toolTip"><string>Plays the sound of every camera whose Sound is its own (Video tab, Sources), together with the preview</string></property>
+           <property name="text"><string>Listen to the sound</string></property>
+           <property name="toolTip"><string>Plays, together with the preview: the microphones and capture cards with &quot;Allow preview&quot; (Audio tab), the sound of every camera whose Sound is its own (Video tab, Sources) and the background audio (Video tab, Layout)</string></property>
           </widget>
          </item>
          <item>

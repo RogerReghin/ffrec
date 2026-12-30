@@ -18,8 +18,9 @@ gets to Windows and macOS.
 - A delivery is the source code (`APP_VERSION` in `ffrec.py` is the version). Go up one version per delivery, unless told to
   stay on the current one.
 - Build the AppImage (`ffrec.v1.NN.P.appimage`) only when asked. A release is made by GitHub, from a tag with the version
-  (`.github/workflows/appimage.yml`): the user pushes the tag, tries the file of the draft release and publishes it.
-  New system packages go into `packaging/ubuntu-packages.txt`.
+  (`.github/workflows/appimage.yml`): the user pushes the tag, tries the two files of the draft release (ffmpeg 6.1 and 8) and publishes it.
+  New system packages go into `packaging/ubuntu-packages.txt`. The tests and the build also run with ffmpeg 8 (`packaging/build_ffmpeg.sh`):
+  something new that ffrec asks of ffmpeg may need a library in its `configure` line.
 - The Windows .zip is made and tested by GitHub on every push to `windows-port` (`.github/workflows/windows.yml`).
 - Before each delivery, run the full regression suite and add tests for what changed. Do not break what worked.
 - Say what was tested only with simulated devices, so it can be checked on the real machine.
@@ -50,7 +51,7 @@ packaging/build_appimage.sh [OLD.appimage]                # writes ffrec.v1.NN.P
 ## Test
 
 ```
-tests/run_qt.sh                 # everything: 42 tests, a few minutes
+tests/run_qt.sh                 # everything: 51 tests, a few minutes
 tests/run_qt.sh tabs engine_v54 # only these
 ```
 

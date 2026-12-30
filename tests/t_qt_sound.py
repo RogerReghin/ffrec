@@ -205,24 +205,25 @@ def own_tracks():
             ("chosen", "mp4", {"layout": core.LAYOUT_SIDE, "aud1": "System sound", "aud2": "Microphone 1"}, [("Mix", {300, 400}), MIC1, SYS]),
             ("single", "mp4", {"xcams": cams(), "xmics": mics(), "aud1": MICS_SYS}, [("Mix", {300, 400}), MIC1, SYS]),
             ("one", "mp4", {"layout": core.LAYOUT_SIDE, "aud1": "Microphone 1"}, [(None, {300})]),
-            ("tracks", "mkv", {"layout": core.LAYOUT_TRACKS, "aud1": MICS, "aud2": "Microphone 1", "container": "mkv"},
-             [("Camera 1 sound (mix of all sources)", {300, 400}), ("Camera 2 sound (microphone 1)", {300}), ("Microphone 2: Mic B", {400})]),
-            ("files", "mp4", {"layout": core.LAYOUT_SEP, "aud1": MICS, "aud2": "Microphone 2"}, [("Mix", {300, 400}), MIC1, ("Microphone 2: Mic B", {400})])):
+            ("tracks", "mkv", {"save_sources": core.SAVE_TRACKS, "aud1": MICS, "aud2": "Microphone 1", "container": "mkv"},
+             [("Mix", {300, 400}), ("Camera 1 sound (mix of all sources)", {300, 400}), ("Camera 2 sound (microphone 1)", {300}), ("Microphone 2: Mic B", {400})]),
+            ("files", "mp4", {"save_sources": core.SAVE_FILES, "aud1": MICS, "aud2": "Microphone 2"}, [("Mix", {300, 400}), MIC1, ("Microphone 2: Mic B", {400})])):
         w = make(**{**both, "template": "own_" + name, **more})
-        ok = record(w, 1.5) and pump(15, lambda: (VIDEOS / f"own_{name}.{ext}").exists() and w.engine.postjob is None)
-        length = streams(VIDEOS / f"own_{name}.{ext}")[1]
+        out = VIDEOS / ("own_files" if name == "files" else "") / f"own_{name}.{ext}"
+        ok = record(w, 1.5) and pump(15, lambda: out.exists() and w.engine.postjob is None)
+        length = streams(out)[1]
         check(f"4u2 {name}: on one clock, and as long as it was recorded", 0.7 < length < 4 and (not w.engine.extra_cams() or
               any("all sources are on one clock" in x for x in w.log_lines)) and not any("Internal error" in x for x in w.log_lines), f"{length} {w.log_lines[-4:]}")
-        got = tones(VIDEOS / f"own_{name}.{ext}")
+        got = tones(out)
         if name == "one":
             got = [(None, x) for _n, x in got]           # ffmpeg gives an mp4 track a name of its own
         check(f"4u {name}: the mix, and every sound in its own track", ok and got == want, f"{got} {w.log_lines[-4:]}")
         w.close()
-    w = make(**both, layout=core.LAYOUT_SEP, aud1=MICS, aud2="System sound")
+    w = make(**both, save_sources=core.SAVE_FILES, aud1=MICS, aud2="System sound")
     cmd = list(map(str, w.engine.build_command(str(tmp / "o.mp4"))))
-    check("4v a mix of the microphones brings no system sound", heard(cmd) == [{"srcC", "srcB"}, {"srcC"}, {"srcB"}, {"mon"}] and "title=Mix of the microphones" in cmd, str(heard(cmd)))
+    check("4v a mix of the microphones brings no system sound", heard(cmd) == [{"srcC", "srcB", "mon"}, {"srcC"}, {"mon"}, {"srcB"}, {"srcC", "srcB"}, {"srcC"}, {"srcB"}, {"mon"}] and "title=Mix of the microphones" in cmd, str(heard(cmd)))
     w.close()
-    check("4v separate files: the other camera has only its own sound", [x for _n, x in tones(VIDEOS / "own_files_cam2.mp4")] == [{400}], str(tones(VIDEOS / "own_files_cam2.mp4")))
+    check("4v separate files: the other camera has only its own sound", [x for _n, x in tones(VIDEOS / "own_files" / "own_files_cam2.mp4")] == [{400}], str(tones(VIDEOS / "own_files" / "own_files_cam2.mp4")))
     w = make(**both, layout=core.LAYOUT_SIDE, aud1=MICS_SYS, duck_on=True, stream_on=True, stream_url="rtmp://a.example/live", stream_key="K",
              afx_mic=json.dumps([{"f": "highpass", "on": True, "p": {}}]), afx_master=json.dumps([{"f": "lowpass", "on": True, "p": {}}]))
     check("4w the effects are there", w.engine._mic_fx().startswith("highpass") and w.engine._master_fx().startswith("lowpass"))
@@ -324,13 +325,13 @@ check("3j nor the camera test", len(w.spawned) == n and e.test_proc is None)
 w.close()
 check("3k the choice is saved", json.loads(PRES.read_text())["presets"]["P"]["cam1_on"] is False)
 
-w = make(cam1_on=False, xcams=cams(True, True), layout=core.LAYOUT_SEP, template="two", audio=True)
+w = make(cam1_on=False, xcams=cams(True, True), save_sources=core.SAVE_FILES, template="two", audio=True)
 check("3l two additional cameras in separate files", record(w), str(w.log_lines[-4:]))
-check("3m the first has the plain name, as always, the other its number", sorted(p.name for p in VIDEOS.glob("two*")) == ["two.mp4", "two_cam3.mp4"],
-      str(sorted(p.name for p in VIDEOS.glob("two*"))))
+check("3m each has the number of its camera", sorted(p.name for p in VIDEOS.glob("two/*")) == ["two.mp4", "two_cam2.mp4", "two_cam3.mp4"],
+      str(sorted(p.name for p in VIDEOS.glob("two/*"))))
 w.close()
 
-w = make(xcams=cams(True), layout=core.LAYOUT_SEP, audio=True, aud1="System sound")
+w = make(xcams=cams(True), audio=True, aud1="System sound")
 v = w.video
 v.get("chk_cam1_use").setChecked(False)
 check("3n Camera 2 takes over the sound of Camera 1", w.cfg["aud2"] == "System sound" and w.cfg["monitor"] is True
@@ -400,20 +401,20 @@ check("4k and without system sounds nothing", "pulse" not in e.build_command("o.
 w.close()
 check("4l the choice is saved", json.loads(PRES.read_text())["presets"]["P"]["aud1"] == MICS)
 
-for lay in (core.LAYOUT_SEP, core.LAYOUT_TRACKS):
+for lay in (core.SAVE_FILES, core.SAVE_TRACKS):
     for duck in (False, True):
-        w = make(audio=True, asource="srcB", xmics=mics((False, 100), (True, 70)), xcams=cams(True, True), layout=lay, duck_on=duck,
-                 aud1=MICS, aud2=MICS_SYS, aud3="Microphone 1", container="mkv", template=f"mixes{int(duck)}{core.LAYOUTS.index(lay)}")
+        w = make(audio=True, asource="srcB", xmics=mics((False, 100), (True, 70)), xcams=cams(True, True), save_sources=lay, duck_on=duck,
+                 aud1=MICS, aud2=MICS_SYS, aud3="Microphone 1", container="mkv", template=f"mixes{int(duck)}{core.SAVE_SOURCES.index(lay)}")
         got = heard(w.engine.build_command(str(tmp / "o.mkv")))
-        check(f"4m {lay}{', ducking' if duck else ''}: each camera gets its own mix", got == [{"srcB", "srcC"}, {"srcB", "srcC", "mon"}, {"srcB"}], str(got))
+        check(f"4m {lay}{', ducking' if duck else ''}: each camera gets its own mix", got == [{"srcB", "srcC", "mon"}, {"srcB", "srcC"}, {"srcB", "srcC", "mon"}, {"srcB"}], str(got))
         ok = record(w, 1)
-        files = sorted(VIDEOS.glob(w.cfg["template"] + "*"))
+        files = sorted(p for p in VIDEOS.rglob(w.cfg["template"] + "*") if p.is_file())
         sounds = sum([t for t, _c in streams(p)[0]].count("audio") for p in files)
-        check(f"4n {lay}{', ducking' if duck else ''}: ffmpeg records them", ok and sounds == 3, f"{files} {sounds} {w.log_lines[-4:]}")
+        check(f"4n {lay}{', ducking' if duck else ''}: ffmpeg records them", ok and sounds == 4, f"{files} {sounds} {w.log_lines[-4:]}")
         w.close()
-w = make(audio=False, xmics=mics((True, 100), (True, 100)), xcams=cams(True), layout=core.LAYOUT_SEP, aud1=MICS, aud2="System sound", auto_sync=True)
+w = make(audio=False, xmics=mics((True, 100), (True, 100)), xcams=cams(True), save_sources=core.SAVE_FILES, aud1=MICS, aud2="System sound", auto_sync=True)
 cmd = w.engine.build_command(str(tmp / "o.mp4"))
-check("4o the sync of the microphone mix uses a microphone, not the system sound", [b for _p, _a, b in w.engine._sync_plan] == [3, 2], str(w.engine._sync_plan))
+check("4o all files are on one clock", "-copyts" in cmd and len(w.engine._timed) == 5, str(w.engine._timed))
 w.close()
 
 # a selected microphone is recorded only when a camera in use has it in its Sound box
@@ -423,7 +424,7 @@ def recorded(w):
 
 
 two = dict(audio=True, asource="srcC", xmics=mics((True, 100)), xcams=cams(True), template="linked")
-for lay in (core.LAYOUT_BG, core.LAYOUT_PIP, core.LAYOUT_SIDE, core.LAYOUT_SEP):
+for lay in (core.LAYOUT_BG, core.LAYOUT_PIP, core.LAYOUT_SIDE):
     for one, second, want in (("System sound", "Microphone 1", ["srcC", "mon"]), ("None", "Microphone 2", ["srcB"]), ("None", "None", []),
                               ("Microphone 1", "Microphone 2", ["srcC", "srcB"]), ("None", MICS, ["srcC", "srcB"]),
                               ("None", MICS_SYS, ["srcC", "mon", "srcB"]), ("None", "Mix of all sources", ["srcC", "srcB"])):
@@ -484,14 +485,14 @@ got = streams(VIDEOS / "sync2.mp4")
 check("5g and the file still has picture and sound", sorted(t for t, _c in got[0]) == ["audio", "video"], str(got))
 w.close()
 
-w = make(audio=True, xmics=mics((True, 100)), xcams=cams(True), layout=core.LAYOUT_TRACKS, auto_sync=True, template="sync3", container="mkv",
+w = make(audio=True, xmics=mics((True, 100)), xcams=cams(True), save_sources=core.SAVE_TRACKS, auto_sync=True, template="sync3", container="mkv",
          aud1=core.DEFAULT_MIC, aud2="Mic B")
 w.engine._clock_t0 = time.time()                 # the stand-in for the devices starts ffmpeg without the clock
 record(w, 2)
 check("5h separate tracks: one clock, nothing to correct afterwards", pump(10, lambda: any("one clock" in x for x in w.log_lines))
       and not any("Sync fixed" in x or "Internal error" in x for x in w.log_lines), str(w.log_lines[-4:]))
 want, got = [a for a in w.spawned[-1] if str(a).startswith("title=")], streams(VIDEOS / "sync3.mkv")
-check("5h and every track is in the file", [t for t, _c in got[0]].count("video") == 2 and len(got[0]) == len(want), f"{got} {want}")
+check("5h and every track is in the file", [t for t, _c in got[0]].count("video") == 3 and len(got[0]) == len(want), f"{got} {want}")
 w.close()
 
 # with a screen or several cameras every source is put on one clock while it is recorded

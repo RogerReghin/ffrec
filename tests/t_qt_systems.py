@@ -117,6 +117,10 @@ got = calls(linux.audio_stream, "default", 48000)[2][0]
 check("2u or on the default one", not any(x.startswith("--device") for x in got), str(got))
 got = calls(linux.audio_stream, "a.hdmi", 48000, tools=False)[2][0]
 check("2v by ffmpeg when pacat is missing", got[0] == "ffmpeg" and got[-5:] == ["-f", "pulse", "-device", "a.hdmi", "ffrec"], str(got))
+got = calls(linux.mic_stream, "hdmi.in", 48000)[2][0]
+check("2w a microphone is read with little delay", got[:2] == ["pacat", "--record"] and "--device=hdmi.in" in got and "--latency-msec=30" in got, str(got))
+got = calls(linux.mic_stream, "default", 48000, tools=False)[2][0]
+check("2x by ffmpeg when pacat is missing", got[0] == "ffmpeg" and got[got.index("-i") + 1] == "default" and "-fragment_size" in got, str(got))
 got = calls(linux.set_camera_control, "/dev/video3", "zoom_absolute", 5)
 check("2a a camera control is set", got[1] == [["v4l2-ctl", "-d", "/dev/video3", "-c", "zoom_absolute=5"]] and got[0].returncode == 0, str(got))
 got = calls(linux.read_camera_control, "/dev/video3", "pan_absolute", out="pan_absolute: -3600\n")
@@ -132,6 +136,10 @@ check("2g a message of the desktop", calls(linux.notify, "Hello")[2] == [["notif
 with mock.patch.object(linux.os.path, "exists", lambda p: p == "/dev/dri"):
     check("2h a graphics card for VAAPI, none for NVENC", linux.gpu_present("VAAPI") and not linux.gpu_present("NVENC"))
 check("2i the font that fc-match gives", calls(linux.find_font, out=__file__)[0] == __file__)
+FONTS = ("Zeta|0|80|100|0|/f/zeta.ttf\nZeta|0|200|100|0|/f/zeta-bold.ttf\nZeta|100|200|100|0|/f/zeta-bold-italic.ttf\nZeta|0|200|75|0|/f/zeta-narrow.ttf\n"
+         "Var|0|[100 900]|100|0|/f/var.ttf\nVar|0|200|100|458752|/f/var.ttf\nSecond|0|200|100|1|/f/two.ttc\n.Hidden|0|80|100|0|/f/h.ttf\nOld|0|80|100|0|/f/old.pcf\nbroken line\n")
+got = calls(linux.find_fonts, out=FONTS)[0]
+check("2i the installed fonts: the bold file of each, only what ffmpeg can open", got == {"Zeta": "/f/zeta-bold.ttf", "Var": "/f/var.ttf"}, str(got))
 check("2j the temporary folders have the names of before", linux.user_temp_dir("text") == f"{tempfile.gettempdir()}/ffrec-text-{os.getuid()}")
 got = mock.Mock()
 linux.stop_ffmpeg(got)
@@ -196,6 +204,45 @@ if shutil.which("gst-launch-1.0") and subprocess.run(["gst-inspect-1.0", "videot
           r.stdout.decode()[-300:])
 else:
     print("     (5c to 5e need GStreamer with videotestsrc)")
+
+# ------------------------------------------------------------------ 6. the start script of the AppImage, and which ffmpeg it takes
+script = (ROOT / "packaging/build_appdir.py").read_text().split("write(r\'\'\'", 1)[1].split("\'\'\'", 1)[0]
+image, mine, home = tmp / "image", tmp / "my tools", tmp / "home dir"
+for folder, names in ((image / "usr/bin", ("ffmpeg", "ffprobe", "v4l2-ctl", "gst-launch-1.0")), (mine, ("ffmpeg", "ffprobe", "v4l2-ctl", "gst-launch-1.0"))):
+    folder.mkdir(parents=True)
+    for n in names:
+        (folder / n).write_text(f"#!/bin/sh\necho ffmpeg version {'6.1' if folder != mine else '8.1'} Copyright\n")
+own = " ".join(f"{k}='{os.environ[k]}'" for k in ("PYTHONHOME", "PYTHONPATH") if k in os.environ)      # (the tests can run with the Python of an AppImage)
+(image / "usr/bin/python3.12").write_text(f"#!/bin/sh\nunset PYTHONHOME PYTHONPATH\nexec env {own} '{sys.executable}' -c '"
+    "import sys; sys.path.insert(0, \"" + str(ROOT) + "\"); import ffrec, shutil; print(ffrec.ffmpeg_in_use()); "
+    "print(*(shutil.which(n) for n in (\"ffmpeg\", \"ffprobe\", \"v4l2-ctl\", \"gst-launch-1.0\")), sep=chr(10))'\n")
+(image / "AppRun").write_text(script)
+for f in (*image.glob("usr/bin/*"), *mine.iterdir(), image / "AppRun"):
+    f.chmod(0o755)
+env = {k: v for k, v in os.environ.items() if k not in ("APPDIR", "FFREC_BUNDLE", "FFREC_USE_SYSTEM_TOOLS", "XDG_CACHE_HOME")}
+env.update(HOME=str(home), PATH=f"{mine}:/usr/bin:/bin")
+
+
+def start(**more):
+    r = subprocess.run([str(image / "AppRun")], capture_output=True, text=True, env={**env, **more}, timeout=60)
+    return r.stdout.splitlines() or [r.stderr]
+
+
+bundled = [str(image / "usr/bin" / n) for n in ("ffmpeg", "ffprobe", "v4l2-ctl", "gst-launch-1.0")]
+links = [str(home / ".cache/ffrec/system-ffmpeg" / n) for n in ("ffmpeg", "ffprobe")]
+for name, more in (("without the switch", {}), ("with 0", {"FFREC_USE_SYSTEM_TOOLS": "0"})):
+    out = start(**more)
+    check(f"6a {name} everything is of the AppImage", out == ["ffmpeg 6.1, of the AppImage", *bundled], str(out))
+out = start(FFREC_USE_SYSTEM_TOOLS="1")
+check("6b FFREC_USE_SYSTEM_TOOLS=1 takes ffmpeg and ffprobe of the computer, and only them", out[1:] == links + bundled[2:]
+      and [os.readlink(x) for x in links] == [str(mine / "ffmpeg"), str(mine / "ffprobe")], str(out))
+check("6c and the log says so", out[0] == f"ffmpeg 8.1, of this computer ({mine / 'ffmpeg'})", out[0])
+(mine / "ffprobe").unlink()
+(tmp / "few").mkdir()
+for n in ("sh", "env", "dirname", "readlink", "mkdir", "ln", "cksum", "cut"):
+    (tmp / "few" / n).symlink_to(shutil.which(n))
+out = start(FFREC_USE_SYSTEM_TOOLS="1", PATH=f"{mine}:{tmp / 'few'}")
+check("6d without ffprobe both are of the AppImage, and the log says why", out[1:] == bundled and "does not have both" in out[0], str(out))
 
 print("\n" + ("ALL SYSTEMS PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
 sys.exit(1 if fails else 0)

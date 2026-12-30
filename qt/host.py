@@ -18,7 +18,8 @@ import threading
 import time
 import types
 
-from PySide6.QtCore import QObject, QTimer, Qt
+import shiboken6
+from PySide6.QtCore import QEvent, QObject, QTimer, Qt
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QComboBox, QLabel, QMessageBox, QSlider,
                                QWidget)
@@ -55,20 +56,23 @@ def normalise(core, cfg):
     pick("acodec", core.AUDIO_CODECS, "AAC")
     pick("bg_arr", core.BG_ARRANGEMENTS)
     pick("bg_size", core.BG_SIZES)
+    pick("bg_audio", core.BG_AUDIO)
+    clamp(("bg_gain",), 0, 200)
     pick("stream_res", core.STREAM_RES)
     pick("layout", core.LAYOUTS, core.LAYOUTS[0])
+    pick("save_sources", core.SAVE_SOURCES)
     pick("pip_grid", core.PIP_GRIDS, "3x3")
     for k in core.BOX_KEYS:
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", str(cfg.get(k, ""))):
             cfg[k] = "#ffffff"
     for k in core.BOXS_KEYS:
-        pick(k, core.BOX_STYLES, "Solid")
+        pick(k, core.BOX_STYLES)
     clamp(core.VDELAY_KEYS, 0, 5000)
     for k in core.AUD_KEYS:
         old = core.AUDIO_OLD_NAMES.get(cfg.get(k), cfg.get(k))
         cfg[k] = old if old in core.AUDIO_CHOICES else d[k]
     for k in core.SHAPE_KEYS:
-        pick(k, core.SHAPES, "Rectangle")
+        pick(k, core.SHAPES)
     for k in core.ROUND_KEYS:                    # 0 was saved by mistake up to v1.63.0 (the field allowed nothing else)
         if cfg.get(k) == 0:
             cfg[k] = d[k]
@@ -252,8 +256,23 @@ class Var:
         self.host.write(self.key, value)
 
 
+class Minimized(QObject):
+    """Knows which of these windows are still minimized: the person opens one by making it active."""
+
+    def __init__(self, windows):
+        super().__init__()
+        self.windows, self.since = set(windows), time.time()
+        for w in windows:
+            w.installEventFilter(self)
+
+    def eventFilter(self, w, ev):
+        if ev.type() == QEvent.WindowActivate and time.time() - self.since > 0.3:      # (not the change of focus while they go)
+            self.windows.discard(w)
+        return False
+
+
 class RowVar:
-    """One field (on, dev, res, fps, src, gain, delay) of an additional camera or microphone."""
+    """One field (on, dev, res, fps, src, gain, delay, hear) of an additional camera or microphone."""
 
     def __init__(self, host, kind, n, field):
         self.host, self.kind, self.n, self.field = host, kind, n, field
@@ -335,7 +354,7 @@ class Host(QObject):
         self._wraps = {}
         self.v = {k: Var(self, k) for k in core.DEFAULTS if k not in NOT_VARS}
         self.xcam = [{f: RowVar(self, "cam", i, f) for f in ("on", "dev", "res", "fps")} for i in range(3)]
-        self.xmic = [{f: RowVar(self, "mic", i, f) for f in ("on", "src", "gain", "delay")} for i in range(3)]
+        self.xmic = [{f: RowVar(self, "mic", i, f) for f in ("on", "src", "gain", "delay", "hear")} for i in range(3)]
         self._init_state()
 
     # ------------------------------------------------------------------ state
@@ -346,8 +365,11 @@ class Host(QObject):
         self._pv_win = self._pv_label_d = None
         self.cam_win, self._cam_taps, self._cam_readers, self._cam_sizes = {}, {}, {}, {}
         self._players, self._player_links = [], []   # the sound that is played (SoundPlayer)
+        self._player_file = None                     # the background audio that play_file will play
+        self._mics, self._mics_seen = {}, 0          # the microphones that are played, see _follow_mics
         self._enc_hist, self._rec_t0, self._lag_min, self._stop_target = [], 0.0, None, None
         self._cam_photos, self._box_after, self._modes_cache, self._out_extras = {}, None, {}, []
+        self._own_folder = None                      # of the files of this recording, when each source is saved
         self.proc = self.out_path = self.last_saved = None
         self._fps_of = (None, None)                  # see recorded_fps
         self._feeds_seen = []                        # see _tick_preview
@@ -359,7 +381,10 @@ class Host(QObject):
         self.rec_screen = False
         self.share_lost = None
         self._prog = (None, 0.0)
-        self.tray = None
+        self._tray_why = ""
+        self._down = None                            # see minimize
+        self.tray = self._hide_then = None           # _hide_then: what starts when the windows are hidden
+        self._hidden_windows = []
         self.tray_ready = self.tray_hidden = False
         self.tray_events = queue.Queue()
         self._tray_t0 = self._tray_label_t = 0.0
@@ -456,7 +481,7 @@ class Host(QObject):
         the person changes it."""
         pv = self.page("preview")
         owner = None
-        for p in self.window.pages.values():
+        for p in (*self.window.pages.values(), self.window.controls):
             if key in getattr(p, "bound", {}):
                 owner = p
                 if key in self.core.PER_CAM_KEYS and p is not pv:
@@ -538,7 +563,7 @@ class Host(QObject):
             try:
                 fn(*args)
             except Exception as e:                          # a failing timer must not stop the others
-                self._log(f"Internal error in {getattr(fn, '__name__', fn)}: {e!r}")
+                self._log(self.core.LogLine(f"Internal error in {getattr(fn, '__name__', fn)}: {e!r}", "error"))
                 import traceback
                 traceback.print_exc()
         t.timeout.connect(fire)
@@ -569,10 +594,32 @@ class Host(QObject):
         return self._screens_size
 
     def withdraw(self):
-        self.window.hide()
+        """Hide every window: the detached previews and the dialogs too."""
+        self._hidden_windows = self._open_windows()
+        for w in (*self._hidden_windows, self.window):
+            w.hide()
+
+    def _open_windows(self):
+        return [w for w in QApplication.topLevelWidgets() if w.isVisible() and w is not self.window]
+
+    def minimize(self):
+        """The same without a system tray: every window goes to the taskbar or the dock."""
+        self._hidden_windows = self._open_windows()
+        for w in (*self._hidden_windows, self.window):
+            w.showMinimized()
+        self._down = Minimized([self.window, *self._hidden_windows])
 
     def deiconify(self):
-        self.window.show()
+        down, self._down = self._down, None
+        for w in (self.window, *self._hidden_windows):
+            if not shiboken6.isValid(w):         # (it can have been closed for good)
+                continue
+            if down is not None and w in down.windows:
+                # On Wayland a program cannot raise a minimized window, and Qt does not know that it is one: it is opened again.
+                w.hide()
+                w.setWindowState(w.windowState() & ~Qt.WindowMinimized)
+            w.show()
+        self._hidden_windows = []
 
     def lift(self):
         self.window.raise_()
@@ -633,7 +680,7 @@ class Host(QObject):
 
     # ------------------------------------------------------------------ what the tabs do for the recording code
     def _log(self, text):
-        self.window.log(str(text))
+        self.window.log(text)
 
     def clear_log(self):
         lg = self.window.pages.get("log")
@@ -715,11 +762,11 @@ class Host(QObject):
     def preview_state(self):
         """Every setting that changes the picture of the live preview."""
         c = self.core
-        keys = (("cam1_on", "device", "area", "res", "fps", "layout", "pip_grid", "preview_fps", "preview_all", "fx_bypass", "vfx") + c.BG_KEYS
-                + c.BOX_KEYS + c.BOXS_KEYS + c.POS_KEYS + c.SHAPE_KEYS + c.ROUND_KEYS + c.BSIZE_KEYS
+        keys = (("cam1_on", "device", "area", "res", "fps", "layout", "pip_grid", "preview_fps", "fx_bypass", "vfx") + c.BG_KEYS
+                + c.BOX_KEYS + c.BOXS_KEYS + c.POS_KEYS + c.SHAPE_KEYS + c.FRAME_KEYS + c.ROUND_KEYS + c.BSIZE_KEYS
                 + c.MX_KEYS + c.MY_KEYS)
         if self.v["listen"].get():               # also what is heard
-            keys += ("listen",) + c.AUD_KEYS + c.SDELAY_KEYS + c.VDELAY_KEYS
+            keys += ("listen",) + c.AUD_KEYS + c.SDELAY_KEYS + c.VDELAY_KEYS + ("bg_audio", "bg_audio_file", "bg_gain")
         view = ("zoom_mode", "zoom_digital", "pan_x", "pan_y", "flip_h", "flip_v")
         return ([self.v[k].get() for k in keys], [r for r in self.extras("cam") if r["on"]],
                 [[cam["cfg"][k] for k in view] for cam in self.cams])
@@ -731,6 +778,7 @@ class Host(QObject):
         for i in list(self.cam_win):
             if i not in ids or len(ids) < 2:
                 self._close_cam_window(i, restart=False)
+        self._mics_seen = 0                      # (the microphones that are played: at the next tick)
         if (self.preview_proc and not self.proc and not self.test_proc
                 and self.preview_state() != self._pv_state):
             self._schedule_preview_restart()
@@ -780,6 +828,9 @@ class Host(QObject):
                     if pv is not None:
                         pv.show_frame(img)
         self._tick_cam_windows()
+        if time.time() - self._mics_seen > 0.25:
+            self._mics_seen = time.time()
+            self._follow_mics()
         running = getattr(self.proc or self.preview_proc, "feeds", None) or ()
         now = [(id(f), f.paused, f.stopped) for f in running]
         if now != self._feeds_seen:              # the buttons that pause them
@@ -995,7 +1046,10 @@ class Host(QObject):
                 self.proc.wait(timeout=15)
             except Exception:
                 self.proc.kill()
+                self.proc.wait()
+        self._hide_then = None
         self._stop_preview()
+        self._end_mics()
         if self.test_proc and self.test_proc.poll() is None:
             self.test_proc.kill()
         self._release(self.test_proc)

@@ -35,7 +35,7 @@ class EnginePage(SettingsPage):
 
 class VideoPage(SourceList, EnginePage):
     """Sources, Other Sources (sources.py), Layout, Appearance and Encoding."""
-    STATIC = (("layout", "LAYOUTS"), ("bg_arr", "BG_ARRANGEMENTS"), ("bg_size", "BG_SIZES"),
+    STATIC = (("layout", "LAYOUTS"), ("save_sources", "SAVE_SOURCES"), ("bg_arr", "BG_ARRANGEMENTS"), ("bg_size", "BG_SIZES"), ("bg_audio", "BG_AUDIO"),
               ("pip_grid", "PIP_GRIDS"), ("capture", "CAPTURE_MODES"), ("codec", "VIDEO_CODECS"),
               ("preset", "ENC_PRESETS"), ("hwapi", "HW_APIS"), ("rc", "RATE_MODES"),
               ("container", "CONTAINERS"))
@@ -143,7 +143,8 @@ class VideoPage(SourceList, EnginePage):
     def settle_cameras(self):
         """Saved names or paths become labels; an additional camera without a valid choice gets one."""
         core = self.core
-        main = core.match_label(self.cfg.get("device", ""), self.cam_map, self.cam_labels[0])
+        first = next((x for x in self.cam_labels if not core.is_network(str(self.path_of(x)).removeprefix("url:"))), self.cam_labels[0])
+        main = core.match_label(self.cfg.get("device", ""), self.cam_map, first)     # (no network camera is opened that nobody chose)
         self.put_setting("device", main)
         widget_set(self.bound["device"], main) if "device" in self.bound else None
         cams = self.camera_labels()
@@ -349,12 +350,19 @@ class VideoPage(SourceList, EnginePage):
                 eng.page("audio").set_value("monitor", want_sys)
             else:
                 self.cfg["monitor"] = want_sys
-        if (self.cfg.get("layout") == core.LAYOUT_TRACKS and len(ids) >= 2
-                and self.cfg.get("container") != "mkv"):
+        if self.in_tracks() and self.cfg.get("container") != "mkv":
             self.put_setting("container", "mkv")      # several video tracks need Matroska
             widget_set(self.bound["container"], "mkv") if "container" in self.bound else None
-            self.log("Layout 'Separate video tracks' needs the mkv container: switched to mkv.")
+            self.log("A track for each source needs the mkv container: switched to mkv.")
         self.fix_positions()
+
+    def joined(self):
+        """Is the recording a picture that is made of several (or of one on a background)?"""
+        n = len(self.camera_ids())
+        return n >= 2 or (n == 1 and self.cfg.get("layout") == self.core.LAYOUT_BG)
+
+    def in_tracks(self):
+        return self.joined() and self.cfg.get("save_sources") == self.core.SAVE_TRACKS
 
     def resolve_duplicates(self):
         """One device cannot be two inputs: a ticked camera that is the same device as another input
@@ -392,29 +400,8 @@ class VideoPage(SourceList, EnginePage):
         finally:
             self._resolving = False
 
-    def box_touched(self, key):
-        """The style, colour or size of a border was chosen by hand: it is drawn from now on, also around a camera
-        that is alone in the picture (ffrec's _deco_on), and auto_box leaves it alone."""
-        for keys in (self.core.BOXS_KEYS, self.core.BOX_KEYS, self.core.BSIZE_KEYS):
-            if key in keys:
-                touched = set(str(self.cfg.get("box_touched", "")).split(",")) | {str(keys.index(key))}
-                self.cfg["box_touched"] = ",".join(sorted(x for x in touched if x))
-
-    def _changed(self, key):                     # a change by the person, not by the program
-        self.box_touched(key)
-        super()._changed(key)
-
-    def auto_box(self):
-        """A shared desktop gets no border unless one was asked for; cameras have the "Solid" one."""
-        want = "None" if self.is_screen(self.path_of(self.cfg.get("device", ""))) else "Solid"
-        if "0" not in str(self.cfg.get("box_touched", "")).split(",") and self.cfg.get("box_s1") in ("Solid", "None"):
-            self.put_setting("box_s1", want)
-            if "box_s1" in self.bound:
-                widget_set(self.bound["box_s1"], want)
-
     def changes(self):
-        return {**super().changes(), "box_touched": self.cfg.get("box_touched", ""),
-                **{k: self.cfg[k] for k in self.core.POS_KEYS if k in self.cfg}}      # (their buttons are no cfg_ fields)
+        return {**super().changes(), **{k: self.cfg[k] for k in self.core.POS_KEYS if k in self.cfg}}      # (their buttons are no cfg_ fields)
 
     def keep_sound(self):
         """Camera 1 is off and no camera in use has a sound: the first one takes over the Sound choice of Camera 1, so
@@ -432,7 +419,6 @@ class VideoPage(SourceList, EnginePage):
         if key in ("cam1_on", "cam2_on", "cam3_on", "cam4_on"):
             self.keep_sound()
         if key == "device":
-            self.auto_box()
             self.as_original("")
             self.fill_modes()
             self.use_own_sound(1)
@@ -462,8 +448,6 @@ class VideoPage(SourceList, EnginePage):
                 eng._refresh_zoom_state()
         elif key == "pip_grid":
             self.pip_grid_changed()
-        elif key == "preview_all" and eng is not None:
-            eng._restart_preview()
 
     # ------------------------------------------------------------ picture-in-picture places
     def pip_n(self):
@@ -594,9 +578,34 @@ class VideoPage(SourceList, EnginePage):
             self.set_value("bg_size", size)
             self.log(f"Background {wh[0]}x{wh[1]}: video size set to {size}.")
 
+    def _browse_frame(self, n):
+        path, _f = QFileDialog.getOpenFileName(self.widget, f"Picture frame of camera {n}", self.cfg.get(f"frame{n}") or "",
+                                               "Pictures with transparency (*.png *.webp *.gif *.apng);;All files (*)")
+        if path and f"frame{n}" in self.bound:
+            self.bound[f"frame{n}"].setText(path)
+
+    def on_frame1(self):
+        self._browse_frame(1)
+
+    def on_frame2(self):
+        self._browse_frame(2)
+
+    def on_frame3(self):
+        self._browse_frame(3)
+
+    def on_frame4(self):
+        self._browse_frame(4)
+
     def on_bg_clear(self):
         if "bg_image" in self.bound:
             self.bound["bg_image"].setText("")
+
+    def on_bg_audio_browse(self):
+        kinds = " ".join(f"*.{x} *.{x.upper()}" for x in self.core.SOUND_FILES)
+        path, _f = QFileDialog.getOpenFileName(self.widget, "Background audio", self.cfg.get("bg_audio_file") or self.cfg.get("bg_image", ""),
+                                               f"Audio files, and videos with sound ({kinds});;All files (*)", options=QFileDialog.HideNameFilterDetails)
+        if path and "bg_audio_file" in self.bound:
+            self.bound["bg_audio_file"].setText(path)
 
     def _centre(self, n):
         for key in (f"mx{n}", f"my{n}"):
@@ -639,27 +648,44 @@ class VideoPage(SourceList, EnginePage):
         for name in ("cfg_device", "cfg_res", "cfg_fps"):
             self.enable(name, 0 in ids)
         lay = cfg.get("layout")
-        joined = (any_cam or lay == core.LAYOUT_BG) and lay not in core.SPLIT_LAYOUTS
+        joined = any_cam or lay == core.LAYOUT_BG
         # sources
         for n, row in zip((2, 3, 4), rows):
             for f in ("dev", "res", "fps"):
                 self.enable(f"cfg_cam{n}_{f}", row["on"])
+        frames = []
         for i in range(4):
             exists = i in ids
             on = bool(exists)
             self.enable(f"cfg_vdelay{i + 1}", on)
             self.enable(f"cfg_sdelay{i + 1}", on and cfg.get(f"aud{i + 1}") == core.AUD_OWN and bool(self.own_sound(i + 1)))
             self.enable(f"cfg_aud{i + 1}", on)
-            self.enable(f"cfg_box_s{i + 1}", on)
-            self.enable(f"cfg_box_c{i + 1}", on)
             self.enable(f"cfg_shape{i + 1}", on)
-            self.enable(f"cfg_bsize{i + 1}", on)
+            shaped = on and cfg.get(f"shape{i + 1}") != "None"
+            framed = shaped and cfg.get(f"shape{i + 1}") == core.FRAME        # the frame is there instead of a box
+            for name in (f"label_frame{i + 1}", f"cfg_frame{i + 1}", f"btn_frame{i + 1}"):
+                self.show(name, framed)
+            if framed:
+                frames.append((i + 1, core.frame_look(cfg.get(f"frame{i + 1}"))["error"]))
+            shaped = shaped and not framed
+            self.enable(f"cfg_box_s{i + 1}", shaped)
+            for part in ("box_c", "bsize"):
+                self.enable(f"cfg_{part}{i + 1}", shaped and cfg.get(f"box_s{i + 1}") != "None")
             self.enable(f"cfg_round{i + 1}", on and cfg.get(f"shape{i + 1}") == "Rounded rectangle")
             movable = on and joined and ((lay == core.LAYOUT_PIP and self.pos_of(i) != "full")
                                          or (lay == core.LAYOUT_BG and (i == 0 or exists)))
             for key in (f"cfg_mx{i + 1}", f"cfg_my{i + 1}", f"btn_centre{i + 1}"):
                 self.enable(key, movable)
+        self.show("grp_frames", bool(frames))
+        self.say("lbl_frame_note", "\n".join(f"⚠ Camera {n}: {why}" for n, why in frames if why))
+        self.show("lbl_frame_note", any(why for _n, why in frames))
         # layout page
+        saving = cfg.get("save_sources")
+        self.enable("cfg_save_sources", self.joined())
+        self.enable("cfg_save_bg", self.joined())
+        self.show("cfg_save_bg", saving != core.SAVE_NO and lay == core.LAYOUT_BG)
+        self.say("lbl_save_note", self.save_note(saving))
+        self.show("lbl_save_note", saving != core.SAVE_NO)
         self.show("grp_bg", lay == core.LAYOUT_BG)
         pip = lay == core.LAYOUT_PIP
         self.show("grp_pip", lay in (core.LAYOUT_PIP, core.LAYOUT_BG))
@@ -679,14 +705,33 @@ class VideoPage(SourceList, EnginePage):
         for name in ("cfg_bg_image", "btn_bg_browse", "btn_bg_clear", "cfg_bg_margin", "cfg_bg_gap",
                      "cfg_bg_arr", "cfg_bg_size"):
             self.enable(name, bg_on)
+        sound = cfg.get("bg_audio")
+        for name in ("label_bg_gain", "cfg_bg_gain", "val_bg_gain"):
+            self.show(name, sound != core.BG_AUDIO[0])
+        for name in ("label_bg_audio_file", "cfg_bg_audio_file", "btn_bg_audio_browse"):
+            self.show(name, sound == core.BG_AUDIO[2])
+        why = core.bg_sound(sound, cfg.get("bg_image"), cfg.get("bg_audio_file"))[1] if bg_on else ""
+        self.say("lbl_bg_audio_note", why)
+        self.show("lbl_bg_audio_note", bool(why))
         self.enable("cfg_pip_grid", pip and any_cam)
         self.refresh_pos_buttons(pip and any_cam)
         # notes
-        tracks = any_cam and lay == core.LAYOUT_TRACKS
+        tracks = self.in_tracks()
         self.enable("cfg_container", not tracks)
         self.say("lbl_multi_note", self.multi_note(lay, any_cam))
         self.refresh_encoding(tracks)
         self.refresh_sources()
+
+    def save_note(self, saving):
+        """What is written besides the joined picture."""
+        if not self.joined():
+            return "Only used when more than one camera is in use, or with the Background image layout."
+        where = ("The recording gets a folder with its name. In it are the joined video, as always, and a file for each source "
+                 "(…_cam1, …_cam2, …_background)." if saving == self.core.SAVE_FILES else
+                 "The recording is one mkv file. Its first tracks are the joined video and its sound, as always, and after them come the "
+                 "tracks of each source. Most players play only the first ones: in VLC choose Video > Video Track.")
+        return where + (" A camera is saved at its full size with its zoom, flip and effects, without shape, box and position, and with "
+                        "the sound chosen for it on the Sources page. Every source is one more video to encode at the same time.")
 
     def multi_note(self, lay, any_cam):
         core = self.core
@@ -702,19 +747,11 @@ class VideoPage(SourceList, EnginePage):
                     "microphones, the sound codec and the bitrate on the Audio tab.")
         if not any_cam:
             return "Tick Use on Camera 2, 3 or 4 to record more than one camera at the same time."
-        if lay == core.LAYOUT_SEP:
-            note = ("Each camera is saved in its own file (…_cam2, …_cam3). Only the main file gets the "
-                    "sound; the preview shows the main camera.")
-        elif lay == core.LAYOUT_TRACKS:
-            note = ("All cameras are saved in ONE file, each as its own video track, so the container must "
-                    "be mkv (mp4 is not used for this; the container is switched to mkv). Most players play "
-                    "only the first track: in VLC choose Video > Video Track. The preview shows the main "
-                    "camera.")
-        else:
-            note = ("All cameras are joined into one picture of the selected resolution, each (Auto "
-                    "resolution = the smallest camera mode that is not enlarged to fill its box.) inside "
-                    "its own box (colour and style per camera). Zoom, pan, flip, focus and image settings "
-                    "are per camera: pick the camera under 'Controls for' on the Preview tab.")
+        note = ("All cameras are joined into one picture of the selected resolution, each (Auto "
+                "resolution = the smallest camera mode that is not enlarged to fill its box.) inside "
+                "its own box (colour and style per camera). Zoom, pan, flip, focus and image settings "
+                "are per camera: pick the camera under 'Controls for' on the Preview tab. To save each camera "
+                "by itself too, see the Layout page.")
         return (note + "  Cameras on the same USB controller share its bandwidth: if one fails with 'No "
                        "space left on device', lower its resolution or FPS above or use another USB port.")
 
@@ -839,7 +876,7 @@ class PreviewPage(EnginePage):
             if str(self.cfg.get("preview_fps")) not in [str(r) for r in rates]:
                 self.cfg["preview_fps"] = self.core.AUTO
             self.fill_preview_fps(rates)
-            if eng.recorded_fps() and self.cfg.get("rec_preview"):       # the choice is back in the list after the recording
+            if eng.recorded_fps() and self.cfg.get("rec_preview") and not eng.tray_hidden:       # the choice is back in the list after the recording
                 fill_combo(cb, [eng.recorded_fps()], [self.cfg.get("preview_fps")])
         for name in ("cfg_preview_fps", "label_preview_fps"):
             self.enable(name, used and not (eng.proc or eng.test_proc))
@@ -900,13 +937,25 @@ class PreviewPage(EnginePage):
         for name in ("cfg_listen_vol", "val_listen_vol", "label_listen_vol", "cfg_listen_dev", "label_listen_dev"):
             self.enable(name, on)
         self.enable("cfg_listen_rec", on and not rec)
-        self.enable("cfg_listen", not rec or bool(eng._players))
+        ready = eng is not None and eng.page("video") is not None and eng.page("audio") is not None
+        mics = ready and bool(eng.mics_to_hear())
+        self.enable("cfg_listen", not rec or bool(eng._players) or (mics and self.cfg.get("listen_rec")))
         twice = on and self.cfg.get("listen_rec") and eng is not None and eng.page("video") is not None and eng.heard_twice()
-        self.say("lbl_listen_note", "The system sound is recorded too, so the recording will have this sound twice. "
-                                    "Play it on another device, or record it only once." if twice else "")
+        notes = []
+        if on and mics:
+            notes.append("A microphone is played too. Use headphones: near speakers it hears itself, and it echoes or howls. "
+                         "If it does, untick its \"Allow preview\" on the Audio tab.")
+        elif on and ready and not any(self.core.is_own(k) or k == "bg" for k in eng.sounds_in_use()):
+            allowed = any(r["on"] and r["hear"] for r in eng.mic_rows())
+            notes.append("There is nothing to play: no camera has this microphone in its Sound box (Video tab, Sources)." if allowed else
+                         "There is nothing to play. For a microphone or a capture card, tick \"Allow preview\" on the Audio tab.")
+        if twice:
+            notes.append("The system sound is recorded too, so the recording will have this sound twice. "
+                         "Play it on another device, or record it only once.")
+        self.say("lbl_listen_note", " ".join(notes))
         note = self.get("lbl_listen_note")
         if note is not None:
-            note.setVisible(bool(twice))
+            note.setVisible(bool(notes))
 
     # ---- the list "Controls for"
     def after_fill(self):
@@ -963,8 +1012,6 @@ class PreviewPage(EnginePage):
         if eng is not None:
             eng._zoom_pref = self.get_setting("zoom_mode")
             eng._detect_zoom()         # what this camera can do by itself
-            if self.cfg.get("layout") in self.core.SPLIT_LAYOUTS and eng.extra_cams():
-                eng._restart_preview()  # the preview follows the selected camera
         self.refresh()
 
     def reload_values(self):
@@ -1191,7 +1238,7 @@ class PreviewPage(EnginePage):
             eng._focus_after = eng.after(80, eng._apply_focus)
         elif key in ("flip_h", "flip_v"):
             eng._on_flip()
-        elif key in ("preview_all", "preview_fps"):
+        elif key == "preview_fps":
             eng._restart_preview()
         elif key in ("listen", "listen_vol", "listen_dev"):
             for p in eng._players:                    # at once; the preview starts again when "listen" is ticked
@@ -1210,10 +1257,10 @@ class PreviewPage(EnginePage):
                 w.setText(saved[k])
         self.refresh_ctl_list()
         self.enable("grp_ctl", bool(self.camera_ids()))       # only sound: there is nothing to control
-        self.enable("cfg_preview_all", self.cfg.get("layout") in self.core.SPLIT_LAYOUTS)
         self.refresh_preview_fps()
         eng = self.engine()
         self.refresh_listen(eng)
+        self.enable("cfg_rec_preview", not self.cfg.get("tray_hide"))      # hidden windows show nothing
         self.refresh_pause(eng)
         hw = bool(eng._hw_mode()) if eng is not None else False
         for name in ("cfg_zoom_digital", "val_zoom_digital", "cfg_pan_x", "val_pan_x", "cfg_pan_y", "val_pan_y"):

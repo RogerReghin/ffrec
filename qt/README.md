@@ -59,7 +59,7 @@ Move, resize, rename the text of, add or delete widgets freely. Only the **objec
 | Colour buttons `cfg_box_c1`… | A `QPushButton` named after a colour setting opens the colour dialog and shows the colour. |
 | Slider properties `divisor`, `format` | Add them as dynamic properties in Designer: a slider with `divisor` 100 shows value/100, `format` is a Python format for its `val_<setting>` label (`×{:.1f}`, `{:+.2f}`). |
 | `host_pos1`…`host_pos4`, `host_fx_video`, `host_fx_sound` | Empty `QWidget`s that the program fills with the picture-in-picture place grids and the two effect lists. Move and resize them, keep the names. |
-| `cb_ctl`, `cb_fxcam`, `cb_atest_src` | The "Controls for", "Apply to" and "Sound to test" lists, filled by the program. |
+| `cb_ctl`, `cb_fxcam`, `cb_fxmic`, `cb_atest_src` | The "Controls for", "Apply to" (picture and sound) and "Sound to test" lists, filled by the program. |
 | `btn_start`, `btn_stop`, `btn_open` | **Controls bar.** Start and stop a recording, open the last video. |
 | `lbl_preview`, `lbl_one_note`, `lbl_serve`, `lbl_whip`, `lbl_vcam` | Labels the program fills in (empty ones are hidden). Delete any you do not want. |
 
@@ -89,7 +89,7 @@ More names for the `.ui` files:
 
 | Object name | What it does |
 |---|---|
-| `btn_start`, `btn_stop`, `btn_open`, `btn_open_more` | **Controls bar.** Start, Stop, Open video, Open folder. `lbl_state` is the status line, `lbl_saved` the last file. |
+| `btn_start`, `btn_stop`, `btn_open`, `btn_open_more` | **Controls bar.** Start, Stop, Open video, Open folder. `cfg_stop_delay`: the extra seconds after Stop. `lbl_state` is the status line, `lbl_saved` the last file. |
 | `lbl_picture` | **Preview tab.** The live picture (any QLabel). The program sets its height to what the picture needs for its width. `split_preview` is the `QSplitter` with the picture on the left and `grp_ctl` on the right; `btn_ctl_panel` hides `grp_ctl`. `lbl_result` shows the verdict of the camera test and the zoom check. |
 | `btn_preview`, `btn_detach`, `btn_detach_more`, `btn_test`, `btn_zcheck`, `btn_zreset`, `btn_image`, `btn_reselect` | Live preview, detach (the arrow lists each camera), camera test, Check zoom, Reset zoom, Image adjustments, Choose what to share (Wayland). |
 | `btn_pause1` … `btn_pause4` | Pause or resume that camera. Only shown for network cameras and video files. |
@@ -120,8 +120,10 @@ runs these, several at the same time (needs PySide6 and ffmpeg; with `xvfb-run` 
 | `t_qt_record.py` | **Real recordings** from the window with synthetic cameras and microphones (lavfi): one camera, extra seconds after Stop, picture-in-picture, separate files, mkv tracks, errors, live preview, camera test, hardware zoom and pan, zoom check, image dialog, detached windows, raw then encode, two passes, sync fix, silence warning, HLS web server, closing during a recording. |
 | `t_qt_sound.py` | Recordings of only sound, Camera 1 off, the volume and the sync of every microphone, preview windows that stay open during a recording, what ends the program. |
 | `t_qt_sound.py tracks` | Every sound in its own track: what is in each track of real files, in every kind of layout. |
+| `t_qt_effects.py` | Font, border and opacity of a text, measured in recordings and previews; the sound effects of each microphone and of the final mix. |
 | `t_qt_preview.py` | The running preview follows effects, settings and presets; closing the program closes the detached windows. |
 | `t_qt_sources.py` | Network cameras and video files: add, rename, change, delete, what the presets do; the status, with real servers on this computer that answer with errors; the rate of the preview. |
+| `t_qt_save.py` | Each source saved besides the joined video: files and their folder, a background picture, video or only its audio, pictures, sounds and times that fit together. With `tracks`: one mkv; `more`: the settings, older presets, live outputs, encoding afterwards, two passes, a recording that fails |
 | `t_qt_files.py` | Video files and network cameras as a camera: original size and FPS, own sound, the repeat in the preview. With the argument `rec`: real recordings; `net`: a live camera that sends its video in blocks, and the sound delay; `bg`: a video as the background; `listen`: the sound that is played with the preview and during a recording; `pause`: pausing them, and a camera that goes away. |
 | `t_qt_sizes.py` | Controls of one group have the same height and width, with a normal and a bigger font; the flat style, light and dark. |
 | `t_qt_navbar.py` | The bar on the left: every entry shows its tab, icons only or with names, remembered, keyboard, low window. |

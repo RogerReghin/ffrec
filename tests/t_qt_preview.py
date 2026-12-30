@@ -2,6 +2,7 @@
 the program closes the detached windows too. The cameras are synthetic ffmpeg pictures."""
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -87,6 +88,12 @@ def preview_on(w):
     return w.engine.preview_proc is not None
 
 
+def last_cmd(w):
+    """The last preview command without the size of its picture: with some fonts the preview area changes by a few pixels
+    when the preview starts."""
+    return re.sub(r"scale=\d+:\d+", "scale=", w.cmds[-1])
+
+
 # ------------------------------------------------------------------ 1. effects
 w = make()
 v, fx, e = w.video, w.effects, w.engine
@@ -94,18 +101,18 @@ check("1a no preview is started by a change while it is off", restarts(w, lambda
       and e.preview_proc is None)
 fx.fx_video.clear()
 check("1b the preview runs", preview_on(w), str(w.log_lines[-3:]))
-plain = w.cmds[-1]
+plain = last_cmd(w)
 fid = next(f for f in core.VFX if core.fx_chain(core.VFX, [{"f": f, "on": True, "p": core.fx_defaults(core.VFX, f)}],
                                                 {"w": 640, "h": 480, "fps": 30}))
 n = restarts(w, lambda: fx.fx_video.add(fid))
 check("1c adding an effect restarts it once", n == 1, str(n))
-check("1d the new command has the effect", w.cmds[-1] != plain, w.cmds[-1])
+check("1d the new command has the effect", last_cmd(w) != plain, w.cmds[-1])
 n = restarts(w, lambda: w.effects.get("cfg_fx_bypass").setChecked(True))
-check("1e Compare shows the picture without effects", n == 1 and w.cmds[-1] == plain, f"{n} {w.cmds[-1]}")
+check("1e Compare shows the picture without effects", n == 1 and last_cmd(w) == plain, f"{n} {w.cmds[-1]}")
 n = restarts(w, lambda: w.effects.get("cfg_fx_bypass").setChecked(False))
-check("1f and back with them", n == 1 and w.cmds[-1] != plain, str(n))
+check("1f and back with them", n == 1 and last_cmd(w) != plain, str(n))
 n = restarts(w, fx.fx_video.clear)
-check("1g Clear all restarts it too", n == 1 and w.cmds[-1] == plain, str(n))
+check("1g Clear all restarts it too", n == 1 and last_cmd(w) == plain, str(n))
 n = restarts(w, lambda: [fx.fx_video.preset(p) for p in list(core.VFX_PRESETS)[:3]])
 check("1h several quick changes make one restart", n == 1, str(n))
 
