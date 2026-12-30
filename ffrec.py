@@ -47,7 +47,7 @@ from systems import (  # noqa: E402,F401         (the tests replace some of thes
     DEFAULT_MIC, audio_play, audio_stream, CAM_FORMAT, config_dir, current_modes, DEFAULT_CAMERA, default_monitor, default_videos_dir,
     desktop_modes, detect_caps, detect_modes, feeder_cmd, feeder_started, find_font, find_fonts, gpu_present, grab_zoom_frame, HIDDEN_CAMS, host_env,
     HW_APIS, HW_FLIP_CTRL_ALL, HW_PAN_CTRL_ALL, HW_TESTED, INSTALL_FFMPEG, kernel_modes, KNOWN_ERRORS, LACKS, Link, links_for, list_ctrls, list_loopbacks, list_microphones, list_screens, list_speakers,
-    _list_v4l2_cameras, MENU_ENTRY, mic_stream, native, notify, open_path, probe_stream, PROGRAM, read_camera_control, real_size, ScreenPortal, session_type,
+    _list_v4l2_cameras, MENU_ENTRY, mic_stream, native, notify, open_path, probe_stream, PROGRAM, read_camera_control, real_size, SCREEN_APART, ScreenPortal, session_type,
     set_camera_control, show_in_folder, source_info, source_start, started, STDIN, stop_ffmpeg, TEXT, TRAY_CODE, user_temp_dir, write_tray_icon)
 
 CONFIG_FILE = config_dir() + ".json"   # the single settings file of v31 and older
@@ -2236,6 +2236,140 @@ def from_zero(url):
 
 
 CLOCK = "@clock"   # in a command: the moment that is second 0 of the recording, known when it starts
+
+
+SCREEN = "@screen"   # in a command: the screen that comes through a ScreenFeed, and in the command of that: where its pictures go
+
+
+def screen_apart(cmd):
+    """(the command, the command of the ffmpeg that records only the screen), or (the command, None) when it stays in one: see ScreenFeed.
+    The screen keeps the time of day of each picture. When the first thing that is done with it is to make it smaller, that is done there."""
+    if not SCREEN_APART or cmd.count("-i") < 2:
+        return cmd, None
+    n, first = 0, cmd.index("-hide_banner") + 1
+    for i, a in enumerate(cmd):
+        if a != "-i":
+            continue
+        seg = cmd[first:i]
+        if "x11grab" in seg:
+            break
+        n, first = n + 1, i + 2
+    else:
+        return cmd, None
+    kept, grab, k = [], [], 0
+    while k < len(seg):
+        if seg[k] in ("-f", "-framerate", "-video_size", "-draw_mouse"):
+            grab += seg[k:k + 2]
+        elif seg[k] in ("-itsoffset", "-loglevel"):
+            kept += seg[k:k + 2]
+        elif seg[k] in ("-nostdin", "-copyts"):
+            kept.append(seg[k])
+            k -= 1
+        # (what is left out: -thread_queue_size, which is of no use here, and -fflags nobuffer, which throws away the first pictures)
+        k += 2
+    chain, rest = "format=yuv420p", list(cmd[i + 2:])
+    for j, a in enumerate(rest):
+        m = re.search(rf"\[{n}:v\](scale=\d+:\d+:flags=bilinear,format=yuv420p),", str(a))
+        if m and rest[j - 1] == "-filter_complex" and str(a).count(f"[{n}:v]") == 1:
+            chain, rest[j] = m.group(1), a.replace(m.group(0), f"[{n}:v]")
+        elif n == 0 and rest[j - 1] == "-vf" and (m := re.match(r"(scale=\d+:\d+:flags=bilinear)(,|$)", str(a))):
+            chain, rest[j] = m.group(1) + ",format=yuv420p", a[m.end():] or "null"
+    alone = ["ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-loglevel", "warning", "-copyts", *grab, "-i", cmd[i + 1], "-vf", chain, "-fps_mode", "passthrough",
+             "-enc_time_base", "1:1000000", "-c:v", "rawvideo", "-f", "nut", "-flush_packets", "1", SCREEN]
+    return [*cmd[:first], *kept, "-f", "nut", "-i", SCREEN, *rest], alone
+
+
+class ScreenFeed:
+    """The screen on its way to ffmpeg, from an ffmpeg of its own. ffmpeg 8 and newer let only the input run that they wait for, older ones
+    stop one that is far ahead. Cameras and microphones keep their data meanwhile, but a screen that is not asked loses its pictures: with a
+    camera that is half a second late, 3 per second were left. Here they wait for their turn, with the time of day of each."""
+    SECONDS = 2                                  # what waits here at most: if ffmpeg is too slow, the screen has to wait after all
+
+    def __init__(self, cmd, log=None):
+        self.cmd, self.log, self.url = cmd, log or (lambda text: None), None
+        value = lambda name: cmd[cmd.index(name) + 1]
+        w, h = res_wh(value("-video_size"))
+        m = re.match(r"scale=(\d+):(\d+)", value("-vf"))
+        w, h = (int(m.group(1)), int(m.group(2))) if m else (w, h)
+        self.most = max(4, int(value("-framerate")) * self.SECONDS) * w * h * 3 // 2
+        self.ready, self.waiting, self.size, self.ended = threading.Condition(), collections.deque(), 0, False
+        self.paused = self.stopped = False       # (a screen is not paused)
+        self.dec = None
+        self.link = Link(to_program=True, large=True)              # to the ffmpeg that uses it
+
+    def start(self, _zero=None):
+        """ffmpeg runs: record the screen for it."""
+        out, came = self.link.open(0), Link(large=True)
+        try:
+            self.dec = subprocess.Popen(native([came.address if a == SCREEN else a for a in self.cmd]), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.PIPE, **PROGRAM, **links_for([came]))
+        except OSError as e:
+            self.log(LogLine(f"The screen: {e}", "error"))
+        started(self.dec, [came])
+        threading.Thread(target=self._read, args=(came.open(0),), daemon=True).start()
+        threading.Thread(target=self._write, args=(out,), daemon=True).start()
+        if self.dec:
+            threading.Thread(target=self._read_errors, args=(self.dec,), daemon=True).start()
+
+    def _read_errors(self, dec):
+        for raw in dec.stderr:
+            line = raw.decode("utf-8", "replace").strip()
+            if line and not self.stopped:
+                self.log(LogLine("screen: " + line, "tool"))
+
+    def _read(self, f):
+        room = bytearray(2 ** 20)
+        with f:
+            while n := f.readinto(room):
+                with self.ready:
+                    self.waiting.append(room[:n])
+                    self.size += n
+                    self.ready.notify_all()
+                    while self.size > self.most and not self.stopped:
+                        self.ready.wait(0.5)
+                    if self.stopped:
+                        break
+        with self.ready:
+            self.ended = True
+            self.ready.notify_all()
+
+    def _write(self, out):
+        try:
+            while True:
+                with self.ready:
+                    while not self.waiting and not self.ended and not self.stopped:
+                        self.ready.wait(0.5)
+                    if self.stopped or not self.waiting:
+                        break
+                    data = self.waiting.popleft()
+                    self.size -= len(data)
+                    self.ready.notify_all()
+                view = memoryview(data)
+                while view:
+                    view = view[out.write(view):]
+        except OSError:                          # ffmpeg has ended
+            pass
+        finally:
+            self.stop()
+            try:
+                out.close()
+            except OSError:
+                pass
+
+    def stop(self):
+        with self.ready:
+            self.stopped = True
+            dec, self.dec = self.dec, None
+            self.ready.notify_all()
+        if dec:
+            if dec.poll() is None:
+                dec.kill()
+            dec.wait()
+
+    def close(self):
+        """ffmpeg could not be started."""
+        self.stop()
+        self.link.close()
 
 
 def one_clock(cmd, delays=()):
@@ -4594,8 +4728,12 @@ class Recorder:
 
     def _spawn(self, cmd, links=(), **kw):
         """Start ffmpeg, and what it needs to get video files and network cameras (see SourceFeed). `links`: those of its command."""
-        feeds, cmd = {}, list(cmd)
+        (cmd, screen), feeds = screen_apart(list(cmd)), {}
         try:
+            if screen:
+                k = cmd.index(SCREEN)
+                feeds[k] = ScreenFeed(screen, self.lines.put)
+                cmd[k] = feeds[k].link.address
             for k, a in enumerate(cmd):
                 if str(a).startswith(FEED):
                     feeds[k] = SourceFeed(a, self.lines.put)
@@ -4613,6 +4751,13 @@ class Recorder:
         for f in p.feeds:
             f.start(self._clock_t0 if clocked else now)
         return p
+
+    def _log_command(self, cmd):
+        cmd, screen = screen_apart(cmd)
+        self._log("$ " + " ".join(shlex.quote(c) for c in native(cmd, keys=True)))
+        if screen:
+            self._log("$ " + " ".join(shlex.quote(c) for c in native(screen)))
+            self._log(f"The second command records the screen. Its pictures go to the first one ({SCREEN}).")
 
     # ---- pausing them
     def feed_of(self, i):
@@ -4852,7 +4997,7 @@ class Recorder:
         cmd = self.build_preview_command()
         if self.v["listen"].get():
             cmd = self._add_players(cmd, any(str(a).startswith(CLOCK) for a in cmd))
-        self._log("$ " + " ".join(shlex.quote(c) for c in native(cmd, keys=True)))
+        self._log_command(cmd)
         try:
             p = self._spawn(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             links=self._spawn_taps() + [x for x, _delay in self._player_links])
@@ -4989,7 +5134,7 @@ class Recorder:
         finally:
             self._solo = None
         self._test_info = info
-        self._log("$ " + " ".join(shlex.quote(c) for c in native(cmd, keys=True)))
+        self._log_command(cmd)
         try:
             p = self._spawn(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         except OSError as e:
@@ -6183,7 +6328,7 @@ class Recorder:
         self._enc_hist, self._rec_t0, self._lag_min, self._stop_target = [], time.time(), None, None
         self._noise_seen = self._noise_noted = False
         self._log(ffmpeg_in_use())
-        self._log("$ " + " ".join(shlex.quote(c) for c in native(cmd, keys=True)))
+        self._log_command(cmd)
         if self.tray_hidden:
             if self.tray is None:
                 self._log(self._tray_why)

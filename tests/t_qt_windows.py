@@ -10,6 +10,7 @@ import socket  # noqa: F401
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import wave
 from pathlib import Path
@@ -165,6 +166,9 @@ core = q.load_core()
 q.use_presets_file(core, tmp / "presets.json")
 
 
+LATE = 0                                         # seconds that the pictures of a camera need to arrive
+
+
 def fake(cmd):
     """The command with a made-up picture or sound for each DirectShow device and screen, with the times that a real one has."""
     out, i = [], 0
@@ -184,7 +188,12 @@ def fake(cmd):
             else:
                 if "ddagrab" in src:
                     size, rate = re.search(r"video_size=(\w+)", src).group(1), re.search(r"framerate=(\d+)", src).group(1)
-                new = f"testsrc2=size={size}:rate={rate},realtime,setpts='st(0,if(eq(N,0),(RTCTIME/1000000-{behind:.0f})/TB-PTS,ld(0)));PTS+ld(0)'"
+                if "ddagrab" in src:                 # (it has no pictures for the time in which nobody asked for them)
+                    new = f"testsrc2=size={size}:rate={rate},realtime=limit={1.2 / int(rate):.3f},settb=1/1000000,setpts='RTCTIME/(1000000*TB)'"
+                    out += head + keep + ["-f", "lavfi", "-i", new]
+                    i = k + 2
+                    continue
+                new = f"testsrc2=size={size}:rate={rate},realtime=limit=30,setpts='st(0,if(eq(N,0),(RTCTIME/1000000-{behind + LATE:.3f})/TB-PTS,ld(0)));PTS+ld(0)'"
             out += head + keep + ["-f", "lavfi", "-i", new]
         else:
             out += cmd[i:k + 2]
@@ -285,6 +294,30 @@ if PART == "record":
     m = re.search(r"started after: screen (-?\d+) ms, microphone (-?\d+) ms", log)
     check("4k both clocks are understood", bool(m) and all(-500 < int(x) < 5000 for x in m.groups()), log[-900:])
     check("4l they start together in the file", len(got) == 2 and abs(float(got[0]["start_time"]) - float(got[1]["start_time"])) < 0.2, str(got))
+    w.close()
+
+    # a camera whose pictures come half a second late: ffmpeg 8 stopped the screen meanwhile, and 3 of its pictures per second were left
+    LATE = 0.5
+    w = window(device=screen, res="1280x720", layout=core.LAYOUT_PIP, xcams=json.dumps([{"on": True, "dev": "Desk Camera", "res": "640x480", "fps": "30"}]))
+    begin = len(made)
+    got, log = record(w)
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "packet=pts_time", "-of", "csv=p=0", str(w.engine.last_saved)], capture_output=True, text=True)
+    times = sorted(float(x.strip(",")) for x in r.stdout.split())
+    rate, gap = (len(times) - 1) / max(0.1, times[-1] - times[0]) if times else 0, max((b - a for a, b in zip(times, times[1:])), default=9)
+    print(f"     {rate:.1f} pictures per second, longest gap {gap * 1000:.0f} ms")
+    check("4l2 a screen beside a slow camera keeps its pictures", rate > (24 if REAL else 28) and "on one clock" in log, f"{rate:.1f} {gap:.2f} " + log[-900:])
+    alone = [c for c in made[begin:] if "rawvideo" in c and any("grab" in x for x in c)]
+    check("4l3 it has an ffmpeg of its own, that makes it smaller, and the log shows both", len(alone) == 2 and "scale=1280:720:flags=bilinear,format=yuv420p" in alone[0]
+          and "records the screen" in log and not any("grab" in x for c in made[begin:] if "libx264" in c for x in c), str(made[begin:]))
+    check("4l4 that one ends with the recording", not [t for t in threading.enumerate() if "_read_errors" in t.name or "(_read)" in t.name], str(threading.enumerate()))
+    w.engine._start_preview()
+    check("4l5 the preview of both has a picture", pump(12, lambda: w.engine._photo is not None), str(w.engine.preview_err[-3:]))
+    p = w.engine.preview_proc
+    feed = p.feeds[0]
+    dec = feed.dec
+    w.engine._stop_preview()
+    check("4l6 and leaves nothing behind", feed.stopped and dec.poll() is not None)
+    LATE = 0
     w.close()
 
 if PART == "files":

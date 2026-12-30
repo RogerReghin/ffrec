@@ -16,6 +16,8 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 - A text with a `%` or a `\` is drawn. Before, the whole text was missing with a `%`, also on Linux.
 - A screen recorded in a smaller size, or a picture with digital zoom, needs much less of the processor in a layout with several pictures: it was
   scaled twice. About 40% less in a recording of a 1080p screen in 720p with a small camera and a text, also on Linux.
+- Windows: a screen recorded together with a camera or microphones keeps its FPS. It had 3 to 10 pictures per second, because ffmpeg 9 stops the
+  screen while it waits for a source that is late. The screen has an ffmpeg of its own now; the log shows both commands.
 - `packaging/windows/check_pc.cmd` tells what ffrec can use on a Windows PC: cameras, microphones, screens, graphics cards and encoders.
 
 ## v1.65.14

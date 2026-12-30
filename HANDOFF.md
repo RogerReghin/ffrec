@@ -103,12 +103,15 @@ What is known:
   pictures; `_build_multi` adds `format=yuv420p` to the first scale now, which takes 41% off the CPU time here (2 cores, simulated sources). Not measured on that PC yet.
 - On the Windows 11 PC (.zip of `b76df53`) a recording never started: "Hiding the windows…". The preset had `tray_hide`, whose checkbox is not shown on Windows, and
   ffrec waited for a tray icon. Settings of what is in `LACKS` are ignored now, also `vcam_on` (check 4i2 of `t_qt_windows.py`).
-- **Open, and the most important one: a screen recorded with a camera and microphones has very few fps on Windows** (3 on the Windows 11 PC, with an idle processor; most likely
-  also most of the 10 on the Windows 10 PC). ffmpeg 8 and 9 let only the input run that their filter graph waits for (`best_input` in `fftools/ffmpeg_sched.c`), and
-  `-thread_queue_size` does nothing for an input any more. Cameras and microphones keep their data meanwhile; `ddagrab` and `gdigrab` (and `x11grab`) lose the pictures. The later the
-  sound arrives, the worse. Simulated with ffmpeg 8.1, 30 fps asked: sound 0.05 s late 20 to 30 fps, 0.2 s 10, 0.5 s 4, 1 s 2; a camera 0.3 s late 6. ffmpeg 6.1: 30, 30, 19, 10; 30.
-  Two filter graphs do not help. What does, 30 fps in every case: the screen in an ffmpeg of its own, which sends its pictures with their times (nut, tcp, `-copyts`, a queue of
-  60 pictures at its output). Not built yet, not measured on Windows.
+- **A screen recorded with a camera and microphones had very few fps on Windows** (3 on the Windows 11 PC, with an idle processor; without the camera 30. Most likely also
+  most of the 10 on the Windows 10 PC). ffmpeg 8 and 9 let only the input run that their filter graph waits for (`best_input` in `fftools/ffmpeg_sched.c`), and
+  `-thread_queue_size` does nothing for an input any more. Cameras and microphones keep their data meanwhile; `ddagrab`, `gdigrab` and `x11grab` lose the pictures.
+  Now, on Windows, a screen beside other inputs is recorded by an ffmpeg of its own (`screen_apart` and `ScreenFeed` in `ffrec.py`, `SCREEN_APART` in `systems/`): its pictures
+  come as nut with their time of day, and up to 2 s of them wait in ffrec. Simulated with a camera that is 0.5 s late: 30 fps instead of 3 (check 4l2 of
+  `t_qt_windows.py`), sound and screen within 35 ms with ffmpeg 6.1 and 8.1. To be confirmed on both PCs.
+- Not done: the same for X11 on Linux with ffmpeg 8, which loses pictures in the same way when a source is late (`SCREEN_APART = True` in `systems/linux.py`; try it with the
+  screen cases on Zorin). A Wayland screen has its own program already.
+- Found, not corrected: "Raw to disk" with only a screen, without sound and in its full size, cannot work on Windows (`-c:v copy` of `ddagrab`: "No bmp codec tag found").
 - `check_pc.cmd` again there, each graphics card on its own: neither can help. ffmpeg cannot open the first one; the second one has no screen for `ddagrab`, and its encoder does
   not start. So `gdigrab` and the processor; Media Foundation crashes ffmpeg. On the Windows 11 PC `ddagrab` and the AMD encoder work (`check_pc.cmd` only: no recording with ffrec there yet).
 - The system sound without Stereo Mix needs WASAPI loopback, outside ffmpeg (see `PORTING.md`). Proposed to the user as the next step, before the first release; not decided.

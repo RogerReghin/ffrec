@@ -25,7 +25,7 @@ __all__ = [
     "grab_zoom_frame", "HIDDEN_CAMS", "host_env", "HW_APIS", "HW_FLIP_CTRL_ALL", "HW_PAN_CTRL_ALL", "HW_TESTED", "INSTALL_FFMPEG",
     "kernel_modes", "KNOWN_ERRORS", "LACKS", "Link", "links_for", "list_ctrls", "list_loopbacks",
     "list_microphones", "list_screens", "list_speakers", "_list_v4l2_cameras", "MENU_ENTRY", "mic_stream", "native", "notify", "open_path", "probe_stream",
-    "PROGRAM", "read_camera_control", "real_size", "ScreenPortal", "session_type", "set_camera_control", "show_in_folder",
+    "PROGRAM", "read_camera_control", "real_size", "SCREEN_APART", "ScreenPortal", "session_type", "set_camera_control", "show_in_folder",
     "source_info", "source_start", "started", "STDIN", "stop_ffmpeg", "TEXT", "TRAY_CODE", "user_temp_dir", "write_tray_icon"
 ]
 
@@ -42,6 +42,7 @@ KNOWN_ERRORS = (
 )
 LACKS = frozenset(("system sound", "tray", "VAAPI", "virtual webcam"))
 MENU_ENTRY = False
+SCREEN_APART = True                              # the screen beside other sources has an ffmpeg of its own: see ScreenFeed in ffrec.py
 STDIN = subprocess.PIPE                          # for the key q: see stop_ffmpeg
 PROGRAM = {"creationflags": 0x08000000} if os.name == "nt" else {}              # CREATE_NO_WINDOW
 TEXT = {"text": True, "encoding": "utf-8", "errors": "replace", **PROGRAM}
