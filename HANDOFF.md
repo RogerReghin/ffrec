@@ -121,7 +121,8 @@ What is known:
   `systems/windows.py` gives every camera `-use_video_device_timestamps 0` now, and the Delay goes back to 0. Confirmed by the user on both PCs with the .zip of `e8d2e34`. What the camera really needs (less than 0.1 s as a rule) is no longer corrected by itself.
 - Not done: the same for X11 on Linux with ffmpeg 8, which loses pictures in the same way when a source is late (`SCREEN_APART = True` in `systems/linux.py`; try it with the
   screen cases on Zorin). A Wayland screen has its own program already.
-- Found, not corrected: "Raw to disk" with only a screen, without sound and in its full size, cannot work on Windows (`-c:v copy` of `ddagrab`: "No bmp codec tag found").
+- Corrected: "Raw to disk" with only a full-size screen, without sound. A screen of Windows cannot be copied into a file (`_raw_copy`), so it is written as `rawvideo` (check 4l8).
+- Network cameras work on a real Windows PC (tried by the user, 2026-12-30).
 - `check_pc.cmd` again there, each graphics card on its own: neither can help. ffmpeg cannot open the first one; the second one has no screen for `ddagrab`, and its encoder does
   not start. So `gdigrab` and the processor; Media Foundation crashes ffmpeg. On the Windows 11 PC `ddagrab` and the AMD encoder work (`check_pc.cmd` only: no recording with ffrec there yet).
 - **The system sound** (`SystemSound` in `systems/windows.py`): ffmpeg cannot record what Windows plays, not even its newest version. ffrec records it with WASAPI loopback
@@ -129,6 +130,24 @@ What is known:
   `-f matroska -i http://127.0.0.1:...`. Its times are the time of day, so nothing else had to change. Windows sends nothing while nothing is played: `Timeline` fills that with silence.
   Tested with made-up sound: each beep at its exact time in a recording with the screen, two programs at once, another device chosen, a device unplugged, none at all.
   **Not tried on a real PC yet**; on GitHub, `real` asks Windows itself (6f2, 6f3), and says whether that computer has a sound device.
+
+Decided by the user on 2026-12-30:
+
+- The port becomes **v1.66.0, for Linux and Windows together**, and both keep the same version from then on: one tag, one release with both AppImages and the .zip.
+- Only a .zip for Windows, no installer for now. It has to be easy to use.
+- To do for it, in this order: H.265 on the graphics card (AMD, Intel, Media Foundation), the tray icon (hide the windows while recording), the zoom and focus of the
+  camera itself, the release with the .zip, a licence (the user chooses it).
+
+Still missing on Windows after that:
+
+| What | Note |
+|---|---|
+| Recording a single window | only a screen, all screens or an area; `gfxcapture` of new ffmpeg versions could do it |
+| AV1 on the graphics card | none of the PCs for testing has it |
+| Virtual webcam | Windows needs a camera driver of its own, such as the one of OBS |
+| Muted or quiet microphone (`source_info`) | no warning; WASAPI can tell |
+| Signed program | "Windows protected your PC" appears without it; a certificate costs money |
+| Installer | |
 
 To go on, in this order:
 

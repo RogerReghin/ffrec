@@ -6066,7 +6066,8 @@ class Recorder:
             cmd += ["-vf", ",".join(chain)]
         elif zoom_vf:
             cmd += ["-vf", zoom_vf]
-        self._raw_copy = bool(v.get("raw")) and not zoom_vf and not v["hw"]
+        # (a screen of Windows does not come as something that can be copied into a file)
+        self._raw_copy = bool(v.get("raw")) and not zoom_vf and not v["hw"] and not (SCREEN_APART and kind != "camera")
         cmd += self._enc_opts(v)
         self._raw_copy = False
         if any_audio:

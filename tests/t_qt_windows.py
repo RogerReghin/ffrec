@@ -432,6 +432,15 @@ if PART == "record":
           and all(abs(x) < 0.04 for x in late), f"{late} {got} " + log[-900:])
     w.close()
 
+    # only the screen, in its full size, without sound and without encoding (few pictures: they are large)
+    w = window(device=screen, res="Original", fps="5", audio=False, capture=core.CAPTURE_MODES[1])
+    got, log = record(w, 1)
+    cmd = made[-1]
+    check("4l8 raw to disk, only a screen", [s["codec_name"] for s in got] == ["rawvideo"] and got[0]["width"] > 640 and "copy" not in cmd, f"{got} {cmd} " + log[-900:])
+    if w.engine.last_saved:
+        Path(w.engine.last_saved).unlink()
+    w.close()
+
 if PART == "files":
     # a video file as a camera, with its sound, that is paused; text on the picture
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=20", "-f", "lavfi", "-i", "sine=duration=20", str(tmp / "clip.mp4")], check=True)
