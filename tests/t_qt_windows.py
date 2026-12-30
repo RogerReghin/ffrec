@@ -104,6 +104,15 @@ check("2g other commands stay as they are", windows.native(same) == same)
 names = next(ast.literal_eval(n.value) for n in ast.parse((ROOT / "systems/linux.py").read_text(encoding="utf-8")).body
              if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "__all__")
 check("2h the module has the names of the one for Linux", set(windows.__all__) == set(names) and all(hasattr(windows, n) for n in windows.__all__))
+sys.path[:0] = [str(ROOT / "packaging/windows")]
+import build  # noqa: E402
+with tempfile.TemporaryDirectory() as folder:
+    build.copy_program(folder)
+    try:
+        got = build.imports(Path(folder))
+    except SystemExit as e:
+        got = [str(e)]
+check("2i the package knows every module that the program needs", "PySide6.QtWidgets" in got and "subprocess" in got, str(got))
 
 # ------------------------------------------------------------------ 3. connections, and stopping
 if PART == "":

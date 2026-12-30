@@ -23,7 +23,8 @@ FFMPEG = "https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.
 FFMPEG_SHA256 = "60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba"
 FFMPEG_SOURCE = "https://github.com/FFmpeg/FFmpeg/commit/946fcce07b"             # (from the README.txt of that build)
 WORK, EXE = ROOT / "build", ".exe" if os.name == "nt" else ""
-OTHER_SYSTEMS = {"fcntl", "winsound", "gi", "gi.repository", "PIL"}             # what one system does not have; PIL: ffrec does without
+# What one system does not have. ffrec does without PIL, and without audioop, which left Python in 3.13.
+OTHER_SYSTEMS = {"fcntl", "winsound", "winreg", "gi", "gi.repository", "PIL", "audioop"}
 README = """ffrec {version} for Windows 10 and 11
 ===================================
 
