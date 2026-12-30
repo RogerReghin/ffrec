@@ -108,7 +108,11 @@ What is known:
   `-thread_queue_size` does nothing for an input any more. Cameras and microphones keep their data meanwhile; `ddagrab`, `gdigrab` and `x11grab` lose the pictures.
   Now, on Windows, a screen beside other inputs is recorded by an ffmpeg of its own (`screen_apart` and `ScreenFeed` in `ffrec.py`, `SCREEN_APART` in `systems/`): its pictures
   come as nut with their time of day, and up to 2 s of them wait in ffrec. Simulated with a camera that is 0.5 s late: 30 fps instead of 3 (check 4l2 of
-  `t_qt_windows.py`), sound and screen within 35 ms with ffmpeg 6.1 and 8.1. To be confirmed on both PCs.
+  `t_qt_windows.py`), sound and screen within 35 ms with ffmpeg 6.1 and 8.1. Confirmed by the user on the Windows 11 PC; the Windows 10 PC is still to be tried.
+- **The camera was half a second early there.** Its driver gives every picture a time 510 ms before it arrives (`ffmpeg -v verbose` says "diff" for each packet). With
+  Delay 450 for the camera, set by hand, everything was in sync: screen with system sound, claps in the picture with the microphone. So `_input` in
+  `systems/windows.py` gives every camera `-use_video_device_timestamps 0` now, and the Delay goes back to 0. To be confirmed with the next .zip, also with the camera of
+  the Windows 10 PC. What the camera really needs (less than 0.1 s as a rule) is no longer corrected by itself.
 - Not done: the same for X11 on Linux with ffmpeg 8, which loses pictures in the same way when a source is late (`SCREEN_APART = True` in `systems/linux.py`; try it with the
   screen cases on Zorin). A Wayland screen has its own program already.
 - Found, not corrected: "Raw to disk" with only a screen, without sound and in its full size, cannot work on Windows (`-c:v copy` of `ddagrab`: "No bmp codec tag found").

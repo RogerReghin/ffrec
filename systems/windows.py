@@ -221,9 +221,9 @@ def _input(seg, src, clocked):
     if kind == "pulse":
         return seg + ["-f", "dshow", "-rtbufsize", "20M", "-audio_buffer_size", "50", "-i", "audio=" + _microphone(src)]
     fmt, size, rate = take("-input_format"), take("-video_size"), take("-framerate")
-    how = ["-f", "dshow", "-rtbufsize", "300M"]
-    if src.startswith("@device_sw_"):            # a camera made by a program (OBS) can have times that mean nothing
-        how += ["-use_video_device_timestamps", "0"]
+    # The time at which a picture arrives, not the one that the camera gives it: that of a real webcam was half a second too early, all the
+    # time, and so was its picture beside the sound. A camera made by a program (OBS) can have times that mean nothing.
+    how = ["-f", "dshow", "-rtbufsize", "300M", "-use_video_device_timestamps", "0"]
     if fmt:
         how += ["-pixel_format", fmt] if fmt in RAW_FORMATS else ["-vcodec", fmt]
     if size:

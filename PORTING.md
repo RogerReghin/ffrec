@@ -52,8 +52,8 @@ How the common code stays common:
 
 ### Windows: what was found out
 
-- Every DirectShow input has the clock of Windows since it was started. `clock_shift()` makes it the time of day. A camera made by a program (OBS) can
-  have other times: those are replaced by the time of arrival.
+- Every DirectShow input has the clock of Windows since it was started. `clock_shift()` makes it the time of day. The times that
+  cameras give are not used, but the time of arrival: OBS has other ones, and those of a real webcam were 510 ms too early, all the time.
 - `ddagrab` (light) reaches only the screens of the first graphics card, one at a time, and did not work on every PC: `gdigrab` is used then. The
   ffmpeg from gyan.dev tells Windows that it knows scaled screens, so sizes are real pixels.
 - A hardware encoder that does not work can crash ffmpeg (seen with Media Foundation and an old Intel driver).

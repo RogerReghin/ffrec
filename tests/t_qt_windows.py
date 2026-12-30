@@ -86,13 +86,13 @@ SHIFT = 1_700_000_000.0                          # what the clock of DirectShow 
 windows.clock_shift = lambda new=False: SHIFT
 cam = ["-thread_queue_size", "1024", "-f", "v4l2", "-ts", "mono2abs", "-input_format", "mjpeg", "-video_size", "1280x720", "-framerate", "30"]
 got = windows.native(["ffmpeg", "-nostdin", *cam, "-i", CAM, "-f", "pulse", "-i", "default", "-c", "copy", "o.mkv"], keys=True)
-check("2a camera and microphone", got == ["ffmpeg", "-thread_queue_size", "1024", "-f", "dshow", "-rtbufsize", "300M", "-vcodec", "mjpeg", "-video_size", "1280x720",
+check("2a camera and microphone", got == ["ffmpeg", "-thread_queue_size", "1024", "-f", "dshow", "-rtbufsize", "300M", "-use_video_device_timestamps", "0", "-vcodec", "mjpeg", "-video_size", "1280x720",
       "-framerate", "30", "-i", "video=" + CAM, "-f", "dshow", "-rtbufsize", "20M", "-audio_buffer_size", "50", "-i", "audio=" + MIC, "-c", "copy", "o.mkv"], str(got))
 got = windows.native(["ffmpeg", *cam[:2], "-f", "v4l2", "-input_format", "yuyv422", "-video_size", "640x480", "-framerate", "30", "-i", cams["Desk Camera (2)"], "o"])
 check("2b the own format and exact rate of a camera", got[got.index("-pixel_format") + 1] == "yuyv422" and got[got.index("-framerate") + 1] == "29.97", str(got))
 got = windows.native(["ffmpeg", "-nostdin", "-copyts", "-itsoffset", "-1700000100.5", *cam, "-i", cams["Made by a program"], "o"])
 check("2c its clock becomes the time of day", float(got[got.index("-itsoffset") + 1]) == -100.5 and got[1] == "-nostdin", str(got))
-check("2d a camera that is a program: the time of arrival", "-use_video_device_timestamps" in got)
+check("2d its pictures have the time of arrival", got[got.index("-use_video_device_timestamps") + 1] == "0")
 screen = lambda size, at: windows.native(["ffmpeg", "-thread_queue_size", "16", "-f", "x11grab", "-framerate", "30", "-video_size", size, "-draw_mouse", "1", "-i", f":0+{at}", "o"])
 got = screen("800x600", "100,50")
 check("2e a part of the first screen", "ddagrab=output_idx=0:framerate=30:offset_x=100:offset_y=50:video_size=800x600:draw_mouse=1," in got[got.index("-i") + 1], str(got))
