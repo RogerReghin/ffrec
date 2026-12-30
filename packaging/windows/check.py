@@ -50,7 +50,7 @@ if exe:
     for name in ("LICENSE.txt", "README.txt", "ffprobe.exe"):
         check(f"ffmpeg has {name}", (home / "ffmpeg" / name).exists())
     r = subprocess.run([home / "ffmpeg/ffmpeg.exe", "-hide_banner", "-encoders"], capture_output=True, text=True, env=env)
-    missing = [e for e in ("libx264", "libx265", "libvpx-vp9", "libopus", "libmp3lame", "h264_amf", "h264_qsv", "h264_nvenc", "h264_mf") if f" {e} " not in r.stdout]
+    missing = [e for e in ("libx264", "libx265", "libvpx-vp9", "libopus", "libmp3lame", "h264_amf", "h264_qsv", "h264_nvenc", "h264_mf", "hevc_amf", "hevc_qsv", "hevc_nvenc", "hevc_mf") if f" {e} " not in r.stdout]
     check("ffmpeg has the encoders", not missing, str(missing))
 # (on a desktop the pictures have the letters of Windows; "offscreen" has none there)
 env["QT_QPA_PLATFORM"] = "windows" if exe else "offscreen"

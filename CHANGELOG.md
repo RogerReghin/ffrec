@@ -8,7 +8,7 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
   effects, layouts, presets, network cameras and video files. Not there yet: the controls of the camera itself (zoom,
   focus, image), the tray icon and the virtual webcam; their fields are not shown,
   and a preset from Linux that uses them records without them.
-- Hardware encoding on Windows, H.264: AMD, Intel, NVIDIA and Media Foundation. Each one is tried when ffrec starts, and only those that
+- Hardware encoding on Windows, H.264 and H.265: AMD, Intel, NVIDIA and Media Foundation. Each one is tried when ffrec starts, and only those that
   work are offered. "Automatic" takes the first of them, or the processor when there is none.
 - GitHub makes `ffrec.vX.Y.Z.windows.zip`, with its own Python, Qt and ffmpeg.
 - For this, how ffrec is connected with the programs it starts, how their text is read, the list of

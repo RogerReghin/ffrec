@@ -135,7 +135,8 @@ Decided by the user on 2026-12-30:
 
 - The port becomes **v1.66.0, for Linux and Windows together**, and both keep the same version from then on: one tag, one release with both AppImages and the .zip.
 - Only a .zip for Windows, no installer for now. It has to be easy to use.
-- To do for it, in this order: H.265 on the graphics card (AMD, Intel, Media Foundation), the tray icon (hide the windows while recording), the zoom and focus of the
+- H.265 on the graphics card is done; to be tried on the Windows 11 PC (its card can do it).
+- To do for it, in this order: the tray icon (hide the windows while recording), the zoom and focus of the
   camera itself, the release with the .zip.
 - The license is MIT (`LICENSE`, also in both packages). It can be another one for later versions.
 

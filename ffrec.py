@@ -297,7 +297,7 @@ VAAPI_ENCODERS = {"H.264": "h264_vaapi", "H.265 (HEVC)": "hevc_vaapi", "AV1": "a
                   "VP9": "vp9_vaapi"}
 NVENC_ENCODERS = {"H.264": "h264_nvenc", "H.265 (HEVC)": "hevc_nvenc", "AV1": "av1_nvenc"}
 HW_ENCODERS = {"vaapi": VAAPI_ENCODERS, "nvenc": NVENC_ENCODERS,       # one for each of HW_APIS, by the name of its engine
-               "amf": {"H.264": "h264_amf"}, "qsv": {"H.264": "h264_qsv"}, "mf": {"H.264": "h264_mf"}}
+               **{e: {"H.264": f"h264_{e}", "H.265 (HEVC)": f"hevc_{e}"} for e in ("amf", "qsv", "mf")}}
 HW_ENGINES = {"VAAPI": "vaapi", "NVENC": "nvenc", "AMD (AMF)": "amf", "Intel (Quick Sync)": "qsv", "NVIDIA (NVENC)": "nvenc",
               "Windows (Media Foundation)": "mf"}
 HW_AUTO = "Automatic"                            # as one of HW_APIS: the first of the others that works
@@ -377,8 +377,8 @@ def test_encoders():
     """Find out which hardware encoders really work, all at the same time in the background: that ffmpeg has them says nothing about the
     computer, and one that does not work can even crash ffmpeg."""
     def work(engine, found):
-        for codec, name in HW_ENCODERS[engine].items():
-            if codec != "H.264" or not have_encoder(name):
+        for codec, name in list(HW_ENCODERS[engine].items())[:2]:                # (AV1: no computer to try it on)
+            if not have_encoder(name) or not found.get("H.264", codec == "H.264"):         # a card without H.264 has no H.265 either
                 continue
             cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:duration=0.5"] + video_encoder_args(
                 {}, codec=codec, engine=engine) + ["-f", "null", "-"]

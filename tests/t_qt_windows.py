@@ -479,6 +479,9 @@ if PART == "":
     check("5b Intel, a steady bitrate", args(eng="qsv", rc=core.RATE_MODES[2]) == ["-c:v", "h264_qsv", "-preset", "veryfast", "-b:v", "5000k", "-maxrate", "5000k", "-bufsize", "10000k", "-pix_fmt", "nv12"])
     got = core.video_encoder_args({"stream_kbps": 3000, "fps": 30}, "live", engine="mf")
     check("5c Media Foundation, live", got == ["-c:v", "h264_mf", "-hw_encoding", "1", "-rate_control", "cbr", "-b:v", "3000k", "-maxrate", "3000k", "-g", "60", "-pix_fmt", "nv12"], str(got))
+    got = [args(eng=e, codec="H.265 (HEVC)")[:2] for e in ("amf", "qsv", "mf")]
+    check("5c2 H.265 has the same options, with its own encoder", got == [["-c:v", f"hevc_{e}"] for e in ("amf", "qsv", "mf")]
+          and args(eng="amf", codec="H.265 (HEVC)")[2:] == args(eng="amf")[2:], str(got))
     works = core.tested_codecs("amf")
     check("5d a card that this computer does not have is not offered", works == set(), str(works))
     core._TESTS.clear()
@@ -489,6 +492,14 @@ if PART == "":
         v = dict(core.DEFAULTS, hw=True)
         check("5e Automatic takes the one that works, also after another one crashed", core.effective_engine(v) == "mf" and core.effective_engine(dict(v, hwapi="AMD (AMF)")) == "sw")
         check("5f and the processor does the other codecs", core.effective_engine(dict(v, codec="H.265 (HEVC)")) == "sw")
+        # a card that also has H.265, beside one whose driver crashes
+        asked, core._CAPS["encoders"] = [], {f"{c}_{e}" for c in ("h264", "hevc") for e in ("amf", "qsv", "mf")} | {"h264_nvenc", "hevc_nvenc", "av1_nvenc"}
+        core._TESTS.clear()
+        subprocess.run = lambda cmd, **k: (asked.append(cmd[cmd.index("-c:v") + 1]), subprocess.CompletedProcess(cmd, 0 if "amf" in asked[-1] else 1, "", "frame=   15 fps=0.0"))[1]
+        hevc = dict(v, codec="H.265 (HEVC)")
+        check("5f2 a card with H.265 does it", core.effective_engine(hevc) == "amf" and core.effective_engine(dict(v, codec="AV1")) == "sw"
+              and core.hw_codecs("AMD (AMF)", v) == {"H.264", "H.265 (HEVC)"}, str(asked))
+        check("5f3 H.265 is only tried where H.264 works", sorted(asked) == ["h264_amf", "h264_mf", "h264_nvenc", "h264_qsv", "hevc_amf"], str(asked))
     finally:
         subprocess.run = run
     check("5g what goes wrong is explained", "Privacy" in core.explain_error("[in#0 @ 1] Could not run graph (sometimes caused by a device already in use by other application)", True)
