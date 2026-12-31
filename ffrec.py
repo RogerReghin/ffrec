@@ -47,7 +47,7 @@ from systems import (  # noqa: E402,F401         (the tests replace some of thes
     DEFAULT_MIC, audio_play, audio_stream, CAM_FORMAT, config_dir, current_modes, DEFAULT_CAMERA, default_monitor, default_videos_dir,
     desktop_modes, detect_caps, detect_modes, feeder_cmd, feeder_started, find_font, find_fonts, gpu_present, grab_zoom_frame, HIDDEN_CAMS, host_env,
     HW_APIS, HW_FLIP_CTRL_ALL, HW_PAN_CTRL_ALL, HW_TESTED, INSTALL_FFMPEG, kernel_modes, KNOWN_ERRORS, LACKS, Link, links_for, list_ctrls, list_loopbacks, list_microphones, list_screens, list_speakers,
-    _list_v4l2_cameras, MENU_ENTRY, mic_stream, native, notify, open_path, probe_stream, PROGRAM, read_camera_control, real_size, SCREEN_APART, CAMERAS_UNEVEN, MAXIMIZE_AGAIN, ScreenPortal, session_type,
+    _list_v4l2_cameras, MENU_ENTRY, mic_stream, native, notify, open_path, probe_stream, PROGRAM, read_camera_control, real_size, SCREEN_APART, CAMERAS_UNEVEN, ScreenPortal, session_type,
     set_camera_control, show_in_folder, source_info, source_start, started, start_tray, STDIN, stop_ffmpeg, TEXT, TRAY_CODE, user_temp_dir)
 
 CONFIG_FILE = config_dir() + ".json"   # the single settings file of v31 and older

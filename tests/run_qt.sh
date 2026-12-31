@@ -82,6 +82,7 @@ run windowsrec 120 "$PY $ROOT/t_qt_windows.py record"
 run windowsfiles 120 "$PY $ROOT/t_qt_windows.py files"
 # (with xvfb it records a real screen of X11, without it a made-up one)
 if [ -n "$XV" ]; then run x11 200 "$XV $PY $ROOT/t_qt_x11.py real"; else run x11 200 "$PY $ROOT/t_qt_x11.py"; fi
+run windowsdesktop 60 "$PY $ROOT/t_qt_windows.py desktop"
 run windowsagain 200 "$PY $ROOT/t_qt_windows.py again"
 wait
 JOBS=1                                           # the screen cases one by one: they watch the clock

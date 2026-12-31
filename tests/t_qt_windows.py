@@ -24,8 +24,10 @@ from pathlib import Path
 REAL = os.name == "nt"
 for stream in (sys.stdout, sys.stderr):
     stream.reconfigure(encoding="utf-8", errors="replace")
+if sys.argv[1:] == ["desktop"] and os.name == "nt":
+    os.environ["QT_QPA_PLATFORM"] = "windows"                        # real windows, on the screen
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-PART = sys.argv[1] if len(sys.argv) > 1 else ""                     # "": what is quick; "record", "files": real recordings; "again": one of them several times; "real": what Windows itself says
+PART = sys.argv[1] if len(sys.argv) > 1 else ""                     # "": what is quick; "record", "files": real recordings; "again": one of them several times; "desktop": windows on the screen; "real": what Windows itself says
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "qt")]
 tmp = Path(tempfile.mkdtemp(prefix="ffrec windows, it's "))         # (a folder name that needs care)
@@ -410,7 +412,7 @@ def record(w, seconds=4, during=lambda: None):
     return (probe(e.last_saved).get("streams", []) if e.last_saved else []), log
 
 
-if PART in ("", "record", "again"):
+if PART in ("", "record", "again", "desktop"):
     w = window()
     check("4a0 every tab is there", list(w.pages) == [k for k, _t, _f in w.TABS], str(list(w.pages)))
     check("4a no problem while the window is made", not [x for pg in w.pages.values() for x in pg.problems], str([pg.problems for pg in w.pages.values()]))
@@ -457,29 +459,6 @@ if PART == "record":
     got, log = record(w, 1)
     check("4i3 Windows shows no tray icons: the windows are minimized, and come back", len(got) == 2 and "no tray icons" in log and w.isVisible() and not w.isMinimized(), log[-600:])
     QSystemTrayIcon.isSystemTrayAvailable = there
-    w.close()
-    # a maximized window that is hidden and comes back: its contents fill it, as before
-    w = window()
-    w.showMaximized()
-    pump(1)
-
-    def sizes():
-        """(maximized, the size inside the window for Qt, the same for Windows, the lower right corner of the contents)"""
-        inside = w.width(), w.height()
-        if REAL:
-            from ctypes import wintypes
-            box = wintypes.RECT()
-            ctypes.WinDLL("user32").GetClientRect(wintypes.HWND(int(w.winId())), ctypes.byref(box))
-            inside = round(box.right / w.devicePixelRatio()), round(box.bottom / w.devicePixelRatio())
-        c = w.centralWidget() if hasattr(w, "centralWidget") else w
-        return w.isMaximized(), (w.width(), w.height()), inside, (c.width(), c.height())
-    was = sizes()
-    w.engine.withdraw()
-    pump(1)
-    w.engine.deiconify()
-    pump(1.5)
-    check("4i6 a maximized window that was hidden is as it was", was[0] and sizes() == was and was[1] == was[2] and w.isVisible(), f"{was} {sizes()}")
-    w.showNormal()
     w.close()
     # the zoom of the camera itself
     MadeUp.now.clear()
@@ -551,6 +530,52 @@ if PART == "record":
     if w.engine.last_saved:
         Path(w.engine.last_saved).unlink()
     w.close()
+
+if PART == "desktop":
+    # a maximized window that is hidden and comes back: its contents fill it, as before
+    from ctypes import wintypes as win_types
+    q.desktop.set_icon(app)
+    w.close()
+
+    def state(w, name):
+        """[maximized, the size inside the window for Qt, the same for Windows, the size of the contents, how much of the screen is not what the window should show (%)]"""
+        c, inside, wrong = w.centralWidget() if hasattr(w, "centralWidget") else w, (w.width(), w.height()), 0
+        if REAL:
+            box = win_types.RECT()
+            ctypes.WinDLL("user32").GetClientRect(win_types.HWND(int(w.winId())), ctypes.byref(box))
+            inside = round(box.right / w.devicePixelRatio()), round(box.bottom / w.devicePixelRatio())
+            at = w.mapToGlobal(w.rect().topLeft())
+            shown, meant = w.screen().grabWindow(0, at.x(), at.y(), w.width(), w.height()).toImage(), w.grab().toImage()
+            (ROOT / "pictures").mkdir(exist_ok=True)
+            shown.save(str(ROOT / f"pictures/{name}.png"))
+            spots = [(x, y) for x in range(4, min(shown.width(), meant.width()), 9) for y in range(4, min(shown.height(), meant.height()), 9)]
+            wrong = round(100 * sum(abs(shown.pixelColor(*p).lightness() - meant.pixelColor(*p).lightness()) > 24 for p in spots) / max(1, len(spots)), 1)
+        return [w.isMaximized(), (w.width(), w.height()), inside, (c.width(), c.height()), wrong]
+    for biggest in (True, False):
+        w = window()
+        q.desktop.show_icon(app, w)
+        if biggest:
+            w.showMaximized()
+        w.raise_()
+        w.activateWindow()
+        pump(1.5)
+        was = state(w, f"before_{biggest}")
+        w.engine.withdraw()
+        pump(1.5)
+        w.engine.deiconify()
+        w.engine.lift()
+        w.engine.focus_force()
+        pump(2)
+        now = state(w, f"after_{biggest}")
+        print(f"NOTE maximized: {biggest}; before {was}, after {now}")
+        check(f"7a a window that was hidden is as it was, maximized: {biggest}", was[0] == biggest and now[:4] == was[:4] and now[1] == now[2] and now[4] < was[4] + 3 and w.isVisible(), f"{was} {now}")
+        if REAL:
+            ask = ctypes.WinDLL("user32").SendMessageW
+            ask.argtypes, ask.restype = [win_types.HWND, win_types.UINT, win_types.WPARAM, win_types.LPARAM], ctypes.c_ssize_t
+            icons = [ask(int(w.winId()), 0x7F, size, 0) for size in (0, 1)]                                                      # WM_GETICON, small and big
+            check(f"7b the window has its icons, maximized: {biggest}", all(icons), str(icons))
+        w.showNormal()
+        w.close()
 
 if PART == "again":
     # The screen with the system sound froze once on GitHub, after 0.7 s, with ffmpeg 9.0.2. When it does so again, this says what each part is doing.

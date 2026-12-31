@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 env = dict(os.environ, PATH=str(ROOT / "build/out/ffrec/ffmpeg") + os.pathsep + os.environ["PATH"], PYTHONUTF8="1", PYTHONFAULTHANDLER="1")
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 bad = []
-for part in ("", "record", "again", "files", "real"):
+for part in ("", "record", "again", "files", "desktop", "real"):
     name, t = part or "quick", time.time()
     # (into a file: a program that stays behind would keep a pipe open)
     with tempfile.TemporaryFile() as out:
@@ -23,6 +23,9 @@ for part in ("", "record", "again", "files", "real"):
             result = "not finished after 240 s"
         out.seek(0)
         text = out.read().decode("utf-8", "replace").replace("\r\n", "\n")
+    for line in text.splitlines():               # (what is good to know also when all is well)
+        if line.startswith("NOTE ") and os.environ.get("GITHUB_ACTIONS"):
+            print(f"::notice title=Test windows {name}::{line[5:]}")
     good = result == "exit code 0"
     print(f"=== {name}: {result}, {time.time() - t:.0f} s\n{text}", flush=True)
     if not good:

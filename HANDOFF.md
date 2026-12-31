@@ -130,7 +130,8 @@ What is known:
 - Seen by the user on the Windows 11 PC, 2026-12-30, and changed; **all three to be confirmed there**:
   - The taskbar showed a generic icon until the window had been hidden and came back. `show_icon` in `qt/desktop.py` gives the icon again when the window is there, and `ffrec.exe`, which only
     had a picture of 256 pixels, has ten sizes (`icon` in `packaging/windows/build.py`; `check.py` asks Windows for them). The next thing to try would be an AppUserModelID.
-  - The maximized window came back with wrong contents until it was unmaximized and maximized: `_maximize_again` in `qt/host.py` does that now (`MAXIMIZE_AGAIN`, check 4i6).
+  - The maximized window came back with wrong contents until it was unmaximized and maximized. Qt gives a window that never got a size from the program a new one at every `show`, also when it is
+    maximized (from 796 to 533 pixels high in the test). `deiconify` in `qt/host.py` sets `WA_Resized` first (check 7a, `t_qt_windows.py desktop`: real windows on GitHub).
   - The camera seemed to have less than 30 fps. The times of arrival (see above) are uneven, and `fps=30` in a layout left out up to 7 pictures per second: `even_cameras` in `ffrec.py`
     (`CAMERAS_UNEVEN`, check 3p). In a dark room many cameras also give only 15 per second, which is not that.
 - Network cameras work on a real Windows PC (tried by the user, 2026-12-30).

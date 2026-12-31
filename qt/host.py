@@ -618,16 +618,9 @@ class Host(QObject):
                 # On Wayland a program cannot raise a minimized window, and Qt does not know that it is one: it is opened again.
                 w.hide()
                 w.setWindowState(w.windowState() & ~Qt.WindowMinimized)
+            w.setAttribute(Qt.WA_Resized)        # it has a size: without this Qt gives it a new one, also when it is maximized
             w.show()
-            if self.core.MAXIMIZE_AGAIN and w.isMaximized():
-                QTimer.singleShot(50, w, lambda w=w: self._maximize_again(w))
         self._hidden_windows = []
-
-    @staticmethod
-    def _maximize_again(w):
-        if shiboken6.isValid(w) and w.isVisible() and w.isMaximized() and not w.isMinimized():
-            w.showNormal()
-            w.showMaximized()
 
     def lift(self):
         self.window.raise_()
