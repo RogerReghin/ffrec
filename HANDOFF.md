@@ -99,7 +99,7 @@ What there is:
 
 - `systems/windows.py`: all that asks something of Windows. `packaging/windows/`: `build.py` makes the .zip (PyInstaller, ffmpeg from gyan.dev),
   `check.py` starts what was made, `start.py` is what `ffrec.exe` runs, `check_pc.cmd` and `check_pc.ps1` tell what a PC can do.
-- `.github/workflows/windows.yml`: on every push to a branch whose name begins with `v`, builds the .zip ("Artifacts", `ffrec-windows`), tests and checks it.
+- `.github/workflows/windows.yml`: only when it is asked for ("Run workflow" on the Actions page) and for a release, like the AppImages (chosen by the user, 2026-12-31), it builds the .zip ("Artifacts", `ffrec-windows`), tests and checks it.
 - `tests/t_qt_windows.py` has four parts: quick, `record`, `files` and `real`. `tests/run_qt.sh windows windowsrec windowsfiles` runs the first three on
   Linux with made-up devices; `tests/run_windows.py` runs all of them on Windows. `real` asks Windows itself and cannot pass on Linux.
 
