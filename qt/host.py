@@ -307,6 +307,7 @@ class Messages:
         if self.silent:
             return True if self.answers is None else self.answers
         box = QMessageBox(icon, tr(title), tr(text), buttons, parent if isinstance(parent, QWidget) else self.parent)
+        box.setTextInteractionFlags(Qt.TextSelectableByMouse)       # (an address in it can be copied)
         r = box.exec()
         return r in (QMessageBox.Yes, QMessageBox.Ok)
 
@@ -396,6 +397,7 @@ class Host(QObject):
         self._tray_t0 = self._tray_label_t = 0.0
         self._keepalive = False
         self._token_backup = None
+        self._still = False                       # does GNOME give no pictures of a full screen? See fullscreen_freezes in systems/
         self._whole = False                      # True while a picture of the whole screen is taken, to select an area on
         self._whole_done = self.area_win = None
         self.feed = None
@@ -814,6 +816,12 @@ class Host(QObject):
         pv = self.page("preview")
         if pv is not None:
             pv.show_result(level, text)
+
+    def _warn_still(self):
+        """Before the first recording that it can spoil, on this computer: later, the note on the Preview tab and in the log is enough."""
+        if self._still and not self.window._look().get("told_still"):
+            self.window.keep_look(told_still=True)
+            self.messagebox.showwarning("Videos in full screen", self.core.STILL_NOTE + "\n\n" + self.core.STILL_HELP + "\n\nThe recording starts when you close this message. It is shown only once.")
 
     def recorded_fps(self):
         """The rate of the recording or camera test that runs, or None. The preview has the same one, see preview_fps."""

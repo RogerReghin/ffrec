@@ -33,6 +33,8 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
   `--lang pt_BR`, `--lang pt_PT` or `--lang en_US` chooses by hand. The log and the settings in the presets file stay in English.
 - A new language is one text file in the folder `languages`; its `README.md` says how to make it.
 - US spelling everywhere: "center", "color", "stabilize". Settings saved with the old spelling are read as before.
+- GNOME before 50.5 on Wayland: ffrec warns that a video in full screen will be a still picture in the recording, on the Preview tab, in the log and once before the first
+  recording. The warning goes away with the extension "Disable unredirect fullscreen windows". `README.md` has a section about it.
 - `README.md` is new: what ffrec does, all its features, how to install and use it on Linux and Windows, and the command line options.
 
 ## v1.66.0

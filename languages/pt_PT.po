@@ -618,6 +618,15 @@ msgstr "Transmissão em direto"
 msgid "Streaming is on, but the server address is missing or does not start with rtmp://, rtmps://, srt:// or rtsp://."
 msgstr "A transmissão está ligada, mas o endereço do servidor está em falta ou não começa por rtmp://, rtmps://, srt:// ou rtsp://."
 
+msgid "Videos in full screen"
+msgstr "Vídeos em ecrã inteiro"
+
+msgid "A video in full screen will be a still picture in the recording. This is an error of GNOME before version 50.5. The extension \"Disable unredirect fullscreen windows\" prevents it."
+msgstr "Um vídeo em ecrã inteiro vai ficar como imagem parada na gravação. É um erro do GNOME anterior à versão 50.5. A extensão \"Disable unredirect fullscreen windows\" evita-o."
+
+msgid "The recording starts when you close this message. It is shown only once."
+msgstr "A gravação começa quando fechar esta mensagem. Só aparece uma vez."
+
 msgid "Recording in progress"
 msgstr "Gravação em curso"
 

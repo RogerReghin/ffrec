@@ -347,10 +347,41 @@ To back up your settings or take them to another computer, copy that folder whil
 | Echo or howling while listening | Use headphones: near speakers a microphone hears itself |
 | Windows: a camera or microphone cannot be opened | In the Windows settings, under *Privacy* (*Privacy & security* on Windows 11), allow desktop apps to use the camera and the microphone |
 | Windows: ffrec disappeared during the recording | It hides itself when that is chosen. Its icon is near the clock, maybe behind the arrow `^` |
-| GNOME on Wayland, before version 50.5: a full-screen video is recorded as a still picture | GNOME gives screen recorders nothing in that case. The extension [Disable unredirect fullscreen windows](https://extensions.gnome.org/extension/1873/disable-unredirect-fullscreen-windows/) should prevent it; full-screen games can become a little slower |
+| Linux: a full-screen video is a still picture in the recording | An error of GNOME: see [Full-screen videos on GNOME](#full-screen-videos-on-gnome) |
 
 Something else? [Open an issue](https://github.com/RogerReghin/ffrec/issues) with the text of the Log tab. Remove stream keys, passwords and private
 addresses from it first.
+
+### Full-screen videos on GNOME
+
+**What you see:** you record the screen, and a video plays in full screen. In the recording it is a still picture, while the sound goes on.
+
+**Who has it:** GNOME before version 50.5, in a Wayland session. Ubuntu 24.04 and Zorin OS 18 have GNOME 46. Windows and X11 sessions do not have this problem.
+
+**Why:** when a window fills the whole screen, GNOME sends its picture straight to the monitor to save work ("unredirection"), and gives nothing
+to screen recorders. It is an error of GNOME, so other recorders have it too.
+
+**The lasting solution:** an extension that turns this off.
+
+1. Install [Disable unredirect fullscreen windows](https://extensions.gnome.org/extension/1873/disable-unredirect-fullscreen-windows/), from that
+   page or with the app *Extension Manager*.
+2. Log out and in again.
+3. Check that it is active. This command must print a line:
+
+   ```
+   gnome-extensions list --enabled | grep -i unredirect
+   ```
+
+**Only until you log out:** press `Alt+F2`, type `lg` and press Enter. Type this line, press Enter, and close with `Esc`:
+
+```
+Meta.disable_unredirect_for_display(global.display)
+```
+
+**The price:** full-screen games can become a little slower.
+
+**How ffrec warns you:** when you share a screen and GNOME has this problem, ffrec says so on the Preview tab and in the log, and once in a message
+before the first recording. The warning goes away with the extension. ffrec cannot see the command above, so then the warning stays.
 
 ## For developers
 

@@ -289,6 +289,23 @@ check("5f after sharing, the list has the real size of what is shared", cb.findT
       str([cb.itemText(i) for i in range(cb.count())]))
 cb.setCurrentText("3840x2160")
 check("5g and choosing it records at 4K", tuple(w.engine.screen_out()) == (3840, 2160), str(w.engine.screen_out()))
+# GNOME that gives no pictures of what fills the screen
+e, note = w.engine, w.preview.get("lbl_result")
+e.messagebox.silent = True
+warned = lambda: [t for k, t, _x in e.messagebox.calls if k == "warning"]
+e._warn_still()
+check("5g2 nothing is said when all is well", "still picture" not in note.text() and not warned())
+e._feed_go = lambda: None
+e._feed_ready({"feed": {"w": 3840, "h": 2160}, "still": True})
+check("5g3 the note is on the Preview tab, and in the log with the address", "still picture" in note.text() and not note.isHidden() and any("still picture" in x and core.STILL_HELP in x for x in w.log_lines), note.text())
+e._warn_still()
+e._warn_still()
+check("5g4 the message comes before the first recording, and only once", warned() == ["Videos in full screen"] and core.STILL_HELP in e.messagebox.calls[-1][2], str(e.messagebox.calls))
+check("5g5 also after a restart", json.loads(w._look_file().read_text())["told_still"] is True)
+kind, e.src_kind = e.src_kind, lambda: "camera"
+e._with_feed(lambda: None)
+check("5g6 with a camera instead of the screen the note is gone", note.text() == "", note.text())
+e.src_kind = kind
 w.close()
 # a 4K screen at 150%: Qt says 2560x1440 with the scale rounded up to 2
 for how, kw in (("the desktop", {"desktop": {"DP-3": (3840, 2160)}}), ("the kernel", {"kernel": [(3840, 2160), (4096, 2160), (1920, 1080)]})):

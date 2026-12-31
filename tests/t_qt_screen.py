@@ -64,6 +64,7 @@ def fake_popen(cmd, *a, **k):
 
 
 core.subprocess.Popen = fake_popen
+core.fullscreen_freezes = lambda: case == "reselect"
 calls = []
 behaviour = {"cancel": False, "n": 0}
 if case not in ("x11kill", "tray"):
@@ -145,6 +146,7 @@ if case == "reselect":
     until(lambda: e.preview_proc is not None, 30)
     pump(1.0)
     check("the first preview asks the portal with the stored choice", calls and calls[0] == "OLD", str(calls))
+    check("GNOME gives no pictures of a full screen: said while the preview runs", "still picture" in pv.get("lbl_result").text(), pv.get("lbl_result").text())
     check("the new choice is remembered", e.v["portal_token"].get() == "NEW1", e.v["portal_token"].get())
     pv.get("btn_reselect").click()
     until(lambda: e.preview_proc is not None and not e._feed_job, 30)

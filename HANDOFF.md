@@ -286,6 +286,13 @@ Still open: the .zip contains an ffmpeg under the GPL (its license and the addre
 
 ## To check on the real machine
 
+- v1.67.0: the background audio with a real file (volume, "Allow preview", in a recording with a microphone), on Linux and Windows, and a preset from before v1.67.0 that has one.
+- v1.67.0: "Show detached preview" with two cameras: does it bring a covered or minimized window to the front on Wayland?
+- v1.67.0: "Test the sound" and "Learn the noise" with two real microphones.
+- v1.67.0: the AppImage with ffmpeg 8: a recording with the graphics card, and one of a shared Wayland screen with the system sound (smooth, in sync).
+- v1.67.0: the warning about full screen (`fullscreen_freezes` in `systems/linux.py`, `_note_still`, `_warn_still`): is it shown on a real GNOME 46 without the extension, and gone with
+  it? It asks GNOME Shell for `ShellVersion` and `ListExtensions`; only a stand-in answered here.
+- Done: v1.67.0 chooses the language of the system by itself (told by the user on 2026-12-31: right on all systems).
 - v1.66.0 on Windows: "Raw to disk" of only a screen, H.265 on the graphics card, and the zoom, focus and picture settings of a camera.
 - v1.66.0: the system sound on both Windows PCs: alone, with the screen, with a microphone, with nothing played for a while, and when headphones are plugged in during the recording.
 - v1.66.0 (Windows port), on Linux: a short try of everything that uses the pipes: listening, pausing, and the windows of single cameras.

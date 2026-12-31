@@ -244,5 +244,40 @@ for n in ("sh", "env", "dirname", "readlink", "mkdir", "ln", "cksum", "cut"):
 out = start(FFREC_USE_SYSTEM_TOOLS="1", PATH=f"{mine}:{tmp / 'few'}")
 check("6d without ffprobe both are of the AppImage, and the log says why", out[1:] == bundled and "does not have both" in out[0], str(out))
 
+# ------------------------------------------------------------------ 7. GNOME and what fills the screen
+UNREDIRECT = "unredirect@example.org"
+cases = {("46.0", None): True, ("46.0", 1.0): False, ("46.0", 2.0): True, ("50.4", None): True, ("50.5", None): False, ("50.10", None): False, ("51.0", None): False, ("51.alpha", None): False, ("", None): False}
+got = {k: linux.freezes(k[0], {"dock@example.org": {"state": 1.0}, **({UNREDIRECT: {"state": k[1]}} if k[1] else {})}) for k in cases}
+check("7a GNOME before 50.5, unless the extension is active", got == cases, str(got))
+
+
+class Shell:
+    """Answers like GNOME Shell on the session bus."""
+    def __init__(self, extensions):
+        self.extensions, self.asked = extensions, []
+
+    def call_sync(self, name, path, interface, method, args, *_more):
+        self.asked.append((name, path, interface, method, args))
+        answer = ("46.0",) if method == "Get" else (self.extensions,)
+        return mock.Mock(unpack=lambda: answer)
+
+
+def asked(bus):
+    repository = mock.Mock()
+    repository.GLib.Variant = lambda kind, value: value
+    repository.Gio.bus_get_sync = bus if callable(bus) else lambda *_a: bus
+    with mock.patch.dict(sys.modules, {"gi": mock.Mock(repository=repository), "gi.repository": repository}):
+        return linux.fullscreen_freezes()
+
+
+def gone(*_a):
+    raise OSError("no bus")
+
+
+bare, cured = Shell({}), Shell({UNREDIRECT: {"state": 1.0}})
+check("7b the desktop is asked", (asked(bare), asked(cured)) == (True, False) and [a[2:] for a in bare.asked] ==
+      [("org.freedesktop.DBus.Properties", "Get", ("org.gnome.Shell", "ShellVersion")), ("org.gnome.Shell.Extensions", "ListExtensions", None)], str(bare.asked))
+check("7c without an answer nothing is said", asked(gone) is False)
+
 print("\n" + ("ALL SYSTEMS PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
 sys.exit(1 if fails else 0)

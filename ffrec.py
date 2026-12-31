@@ -45,7 +45,7 @@ if _HERE not in sys.path:                        # qt/ and the tests load this f
     sys.path.append(_HERE)
 from systems import (  # noqa: E402,F401         (the tests replace some of these with made-up devices)
     DEFAULT_MIC, audio_play, audio_stream, CAM_FORMAT, config_dir, current_modes, DEFAULT_CAMERA, default_monitor, default_videos_dir,
-    desktop_modes, detect_caps, detect_modes, feeder_cmd, feeder_started, find_font, find_fonts, gpu_present, grab_zoom_frame, HIDDEN_CAMS, host_env,
+    desktop_modes, detect_caps, detect_modes, feeder_cmd, feeder_started, find_font, find_fonts, fullscreen_freezes, gpu_present, grab_zoom_frame, HIDDEN_CAMS, host_env,
     HW_APIS, HW_FLIP_CTRL_ALL, HW_PAN_CTRL_ALL, HW_TESTED, INSTALL_FFMPEG, kernel_modes, KNOWN_ERRORS, LACKS, Link, links_for, list_ctrls, list_loopbacks, list_microphones, list_screens, list_speakers,
     _list_v4l2_cameras, MENU_ENTRY, mic_stream, native, notify, open_path, probe_stream, PROGRAM, read_camera_control, real_size, SCREEN_APART, CAMERAS_UNEVEN, ScreenPortal, session_type,
     set_camera_control, show_in_folder, source_info, source_start, started, start_tray, STDIN, stop_ffmpeg, system_language, TEXT, TRAY_CODE, user_temp_dir)
@@ -2563,6 +2563,11 @@ HEAD_START = 0.5  # seconds that ffmpeg is ahead when it reads a file with -re
 READ_AHEAD = 6    # seconds. (With more, all that a live camera has is read, and at the end ffmpeg waits for its next part.)
 
 
+STILL_NOTE = ("A video in full screen will be a still picture in the recording. This is an error of GNOME before version 50.5. "
+              "The extension \"Disable unredirect fullscreen windows\" prevents it.")
+STILL_HELP = "https://extensions.gnome.org/extension/1873/disable-unredirect-fullscreen-windows/"
+
+
 class LogLine(str):
     """A message for the log that knows what it is: "error", "warning", "command", "tool" (what ffmpeg or GStreamer says) or ""."""
 
@@ -4769,6 +4774,9 @@ class Recorder:
         """Run go() now; on Wayland, first get the screen-sharing stream (it may need the user to
         answer a dialog, so this happens in a thread and go() runs when it is ready)."""
         if self.src_kind() != "wayland":
+            if self._still:                      # the note was about the screen that was shared before
+                self._still = False
+                self._set_result("info", "")
             go()
             return
         if self._feed_job:
@@ -4878,6 +4886,7 @@ class Recorder:
                 feed["w"], feed["h"] = self.screen_pixels()
             feed["w"] -= feed["w"] % 2
             feed["h"] -= feed["h"] % 2
+            job["still"] = fullscreen_freezes()
             job["feed"] = feed
         except Exception as e:
             job["error"] = str(e)
@@ -4920,9 +4929,17 @@ class Recorder:
         self.lbl_status.config(text="Idle")
         self._log(f"Screen sharing granted: {w}x{h}" + (" (window, cut out of a bigger frame)" if window else ""))
         self._log_area(area)
+        self._still = bool(job.get("still"))
         if not self._whole:
             self._detect_modes()  # the real screen size is known now
+            self._note_still()
         go()
+
+    def _note_still(self):
+        """Say that GNOME gives no pictures of a full screen, when that is so."""
+        if self._still:
+            self._log(LogLine(f"⚠ {STILL_NOTE} {STILL_HELP}", "warning"))
+            self._set_result("warn", "⚠ " + STILL_NOTE)
 
     def _spawn(self, cmd, links=(), **kw):
         """Start ffmpeg, and what it needs to get video files and network cameras (see SourceFeed). `links`: those of its command."""
@@ -5228,7 +5245,10 @@ class Recorder:
         self.frame_reader.start()
         self.btn_preview.config(text="■ Stop preview")
         self._show_placeholder("Starting camera…")
-        self._set_result("info", "")
+        if self._still:
+            self._set_result("warn", "⚠ " + STILL_NOTE)
+        else:
+            self._set_result("info", "")
 
     def _stop_preview(self):
         p, self.preview_proc = self.preview_proc, None
@@ -6403,7 +6423,11 @@ class Recorder:
             self.post_final = unique_path(os.path.join(folder, f"{name}.{pv['container']}"))
             self.out_path = unique_path(os.path.join(folder, f"{name}.raw.mkv"))
         self._stop_preview()  # release the camera before recording
-        self._with_feed(lambda: self._hide_first(self._start_go))
+
+        def go():
+            self._warn_still()
+            self._hide_first(self._start_go)
+        self._with_feed(go)
 
     # ---- system tray while recording
     HIDE_TIME = 400                              # ms: the desktop takes a moment to make a window disappear
@@ -6534,6 +6558,7 @@ class Recorder:
         self.clear_log()  # every recording starts with a fresh log
         if self.main_cam() == 0 and self.src_kind() != "camera":
             self._log_area(self.screen_area(*self.whole_screen()[:2]))
+            self._note_still()
         self._starts, self._cur_in, self._screen_t0 = {}, None, None
         self._enc_hist, self._rec_t0, self._lag_min, self._stop_target = [], time.time(), None, None
         self._noise_seen = self._noise_noted = False

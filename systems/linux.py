@@ -20,7 +20,7 @@ from . import DEFAULT_MIC
 
 __all__ = [
     "audio_play", "audio_stream", "CAM_FORMAT", "config_dir", "current_modes", "DEFAULT_CAMERA", "default_monitor",
-    "default_videos_dir", "desktop_modes", "detect_caps", "detect_modes", "feeder_cmd", "feeder_started", "find_font", "find_fonts", "gpu_present",
+    "default_videos_dir", "desktop_modes", "detect_caps", "detect_modes", "feeder_cmd", "feeder_started", "find_font", "find_fonts", "fullscreen_freezes", "gpu_present",
     "grab_zoom_frame", "HIDDEN_CAMS", "host_env", "HW_APIS", "HW_FLIP_CTRL_ALL", "HW_PAN_CTRL_ALL", "HW_TESTED", "INSTALL_FFMPEG",
     "kernel_modes", "KNOWN_ERRORS", "LACKS", "Link", "links_for", "list_ctrls", "list_loopbacks",
     "list_microphones", "list_screens", "list_speakers", "_list_v4l2_cameras", "MENU_ENTRY", "mic_stream", "native", "notify", "open_path", "probe_stream",
@@ -555,6 +555,27 @@ def desktop_modes():
                                            None, Gio.DBusCallFlags.NO_AUTO_START, 2000, None).unpack())
     except Exception:
         return {}
+
+
+def freezes(version, extensions):
+    """Does this GNOME stop giving pictures of a screen that a window fills? `extensions` is its answer to ListExtensions. Up to 50.4 it does
+    ("unredirection"), unless an extension for that is active (state 1)."""
+    number = [int(x) for x in re.findall(r"\d+", version)[:2]]
+    return bool(number) and number < [50, 5] and not any("unredirect" in name.lower() and info.get("state") == 1 for name, info in extensions.items())
+
+
+def fullscreen_freezes():
+    """Would a video in full screen be a still picture in the recording of a Wayland screen? False when GNOME does not answer."""
+    try:
+        from gi.repository import Gio, GLib
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+
+        def ask(interface, method, args=None):
+            return bus.call_sync("org.gnome.Shell", "/org/gnome/Shell", interface, method, args, None, Gio.DBusCallFlags.NO_AUTO_START, 2000, None).unpack()[0]
+        return freezes(ask("org.freedesktop.DBus.Properties", "Get", GLib.Variant("(ss)", ("org.gnome.Shell", "ShellVersion"))),
+                       ask("org.gnome.Shell.Extensions", "ListExtensions"))
+    except Exception:
+        return False
 
 
 def kernel_modes(connector):
