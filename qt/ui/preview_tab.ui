@@ -200,7 +200,6 @@
       <item row="1" column="0" colspan="3">
        <widget class="QGroupBox" name="grp_zoom">
         <property name="title"><string>Zoom and pan</string></property>
-        <property name="collapsible" stdset="0"><bool>true</bool></property>
         <layout class="QGridLayout" name="grid_zoom" columnstretch="0,1,0">
           <item row="0" column="0">
            <widget class="QLabel" name="label_zoom_mode">
@@ -360,7 +359,6 @@
       <item row="2" column="0" colspan="3">
        <widget class="QGroupBox" name="grp_flip">
         <property name="title"><string>Flip</string></property>
-        <property name="collapsible" stdset="0"><bool>true</bool></property>
         <layout class="QGridLayout" name="grid_flip" columnstretch="0,1,0">
           <item row="0" column="0" colspan="3">
            <layout class="QHBoxLayout" name="row_flip">
@@ -392,7 +390,6 @@
       <item row="3" column="0" colspan="3">
        <widget class="QGroupBox" name="grp_focus">
         <property name="title"><string>Focus</string></property>
-        <property name="collapsible" stdset="0"><bool>true</bool></property>
         <layout class="QGridLayout" name="grid_focus" columnstretch="0,1,0">
           <item row="0" column="0" colspan="3">
            <widget class="QCheckBox" name="cfg_autofocus">

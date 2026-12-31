@@ -12,6 +12,9 @@ import sys
 
 from copy_program import copy_program
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import languages  # noqa: E402
+
 VERSION, AD, PYSIDE = sys.argv[1], os.path.abspath(sys.argv[2]), os.path.abspath(sys.argv[3])
 FROM = sys.argv[4:5] + ["/usr/lib/x86_64-linux-gnu"]
 PROJECT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -75,10 +78,8 @@ for p in taken.values():
 # ---- the texts of Qt itself (buttons, the windows that choose files) in the languages of ffrec
 os.makedirs(f"{SITE}/PySide6/Qt/translations", exist_ok=True)
 for po in glob.glob(f"{PROJECT}/languages/*.po"):
-    code = os.path.basename(po)[:-3]
-    for name in (f"qtbase_{code}.qm", f"qtbase_{code.split('_')[0]}.qm"):
-        if os.path.exists(f"{PYSIDE}/Qt/translations/{name}"):
-            shutil.copy2(f"{PYSIDE}/Qt/translations/{name}", f"{SITE}/PySide6/Qt/translations")
+    for name in languages.qt_files(os.path.basename(po)[:-3], f"{PYSIDE}/Qt/translations")[:1]:
+        shutil.copy2(f"{PYSIDE}/Qt/translations/{name}", f"{SITE}/PySide6/Qt/translations")
 
 # ---- a shared window or a selected area is cut out by this part of GStreamer, which an older AppImage does not have
 crop = f"{LIB}/gstreamer-1.0/libgstvideocrop.so"

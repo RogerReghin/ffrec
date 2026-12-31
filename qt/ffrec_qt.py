@@ -47,9 +47,11 @@ import style
 class OutputPage(SettingsPage):
     """The Output tab."""
 
-    def __init__(self, core, cfg, preset, ui_path=DEFAULT_UI, parent=None):
+    def __init__(self, core, cfg, preset, ui_path=DEFAULT_UI, parent=None, host=None):
+        self.host = host
         self.vcam_map = {}
         super().__init__(core, cfg, preset, ui_path, parent)
+        self.remember_folds()
 
     def choices(self):
         sres = self.bound.get("stream_res")
@@ -904,7 +906,7 @@ class Window(QMainWindow):
         if key == "effects":
             return EffectsPage(self.core, self.cfg, self.preset, path, host=self)
         if key == "output":
-            return OutputPage(self.core, self.cfg, self.preset, path)
+            return OutputPage(self.core, self.cfg, self.preset, path, host=self)
         if key == "log":
             return LogPage(self.core, self, path)
         return PresetsPage(self.core, self, path)
@@ -1035,11 +1037,11 @@ def main(argv=None):
     # The window is hidden while a screen is recorded. Closing a preview window or a message then must not end
     # the program and leave ffmpeg running: only closing the main window ends it.
     app.setQuitOnLastWindowClosed(False)
-    for name in ("qtbase_" + languages.current, "qtbase_" + languages.current.split("_")[0]):       # the windows and buttons of Qt itself
-        words = QTranslator(app)
-        if languages.current != languages.ENGLISH and words.load(name, QLibraryInfo.path(QLibraryInfo.TranslationsPath)):
+    folder = QLibraryInfo.path(QLibraryInfo.TranslationsPath)
+    for name in languages.qt_files(languages.current, folder)[:1] if languages.current != languages.ENGLISH else ():
+        words = QTranslator(app)                 # the windows and buttons of Qt itself
+        if words.load(name, folder):
             app.installTranslator(words)
-            break
     desktop.set_icon(app)
     if core.MENU_ENTRY and app.platformName() != "offscreen":
         desktop.write_menu_entry()

@@ -405,20 +405,29 @@ def least_width(w):
     return w.minimumSizeHint().width()
 
 
-def make_collapsible(box):
-    """A click on the title of this group box shows or hides what is in it. In the .ui file it is a QGroupBox with the property "collapsible".
-    Returns the title: a button that is checked while the group is open."""
-    head, body = QPushButton(box.title()), QWidget()
+def is_collapsible(box):
+    """Every group can be closed, except when its property "collapsible" (in the .ui file) is false."""
+    return box.property("collapsible") is not False
+
+
+def dress_group(box):
+    """Give this group box the title of ffrec, inside the frame. A click on it shows or hides what is in the group, when that is allowed (see
+    is_collapsible): otherwise its arrow is gray. Returns the title, a button that is checked while the group is open."""
+    head, body = QPushButton(), QWidget()
     head.setObjectName("fold_" + box.objectName().removeprefix("grp_"))
     head.setProperty("fold", True)
+    box.setProperty("dressed", True)
     head.setCheckable(True)
     head.setChecked(True)
-    head.setAccessibleName(box.title())
     head.setFocusPolicy(Qt.TabFocus)             # (a click does not leave it marked)
+    if not is_collapsible(box):
+        head.setProperty("fixed", True)
+        head.setEnabled(False)
     body.setLayout(box.layout())                 # (what is in it moves along)
     margins = body.layout().contentsMargins()
     margins.setTop(2)
     body.layout().setContentsMargins(margins)
+    head.title, head.holds = box.title(), ""
     box.setTitle("")
     col = QVBoxLayout(box)
     col.setContentsMargins(0, 0, 0, 0)
@@ -426,17 +435,24 @@ def make_collapsible(box):
     col.addWidget(head)
     col.addWidget(body)
 
+    def tell():                                  # a closed group says what is in it, see tell_fold
+        head.setAccessibleName(head.title)
+        head.setText((head.title if head.isChecked() or not head.holds else f"{head.title}: {head.holds}").replace("&", "&&"))
+
+    def rename(title):
+        head.title = title
+        tell()
+    head.tell, head.rename = tell, rename
+    tell()
+
     def keep_width():                            # closed, it is as wide as when it is open: nothing else moves
-        width = 0 if head.isChecked() else least_width(body) + box.width() - box.contentsRect().width()
+        write = head.fontMetrics().horizontalAdvance
+        name = least_width(head) - write(head.text().replace("&&", "&")) + write(head.title)     # (without what a closed group says)
+        width = 0 if head.isChecked() else max(name, least_width(body)) + box.width() - box.contentsRect().width()
         if box.minimumWidth() != width:
             box.setMinimumWidth(width)
     head.keep_width = keep_width
     head.toggled.connect(lambda on: (body.setVisible(on), keep_width(), tell()))
-    title, head.holds = box.title() or head.text(), ""
-
-    def tell():                                  # a closed group says what is in it, see tell_fold
-        head.setText(title if head.isChecked() or not head.holds else title + ": " + head.holds.replace("&", "&&"))
-    head.tell = tell
     return head
 
 
@@ -455,7 +471,9 @@ class UiPage(QObject):
         self.ui_path = Path(ui_path)
         self.problems = []           # things wrong in the .ui file, shown to whoever edits it
         self.widget = self._load()
-        self.folds = {b.objectName(): make_collapsible(b) for b in self.widget.findChildren(QGroupBox) if b.property("collapsible") and b.layout()}
+        boxes = [b for b in self.widget.findChildren(QGroupBox) if b.layout()]
+        self.heads = {b.objectName(): dress_group(b) for b in boxes}             # the titles of all groups
+        self.folds = {b.objectName(): self.heads[b.objectName()] for b in boxes if is_collapsible(b)}        # and of those that can be closed
         self.w = {o.objectName(): o for o in self.widget.findChildren(QWidget) if o.objectName()}
         self.absent = {n for what in core.LACKS for n in ABSENT.get(what, ()) if n in self.w}
         if "cfg_vcam_on" in self.absent and "btn_rescan" in self.w:
@@ -604,18 +622,18 @@ class SettingsPage(UiPage):
     def mic_label(self, i):
         return ("Background audio" if i == "bg" else f"Microphone {i + 1}") + f" – {self.mic_name(i)}"
 
-    # ---- the groups that can be closed (make_collapsible)
+    # ---- the groups that can be closed (dress_group)
     def remember_folds(self):
         """The groups that were closed are closed again. The window keeps one list for all tabs."""
         host = getattr(self, "host", None)
-        closed = host._look().get("folded") if host is not None else None
+        closed = host._look().get("folded") if hasattr(host, "_look") else None
         for name, head in self.folds.items():
             head.setChecked(not (isinstance(closed, list) and name in closed))
             head.toggled.connect(lambda _on: self.keep_folds())
 
     def keep_folds(self):
         host = getattr(self, "host", None)
-        if host is None:
+        if not hasattr(host, "keep_look"):
             return
         old = host._look().get("folded")
         others = [n for n in old if n not in self.folds] if isinstance(old, list) else []

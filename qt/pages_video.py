@@ -723,9 +723,9 @@ class VideoPage(EnginePage):
         for n in (1, 2, 3, 4):
             self.show(f"host_pos{n}", pip)
             self.show(f"label_pos{n}", pip)
-        grp = self.get("grp_pip")
-        if grp is not None:
-            grp.setTitle(tr("Picture-in-picture places / position inside the cell" if pip
+        title = self.heads.get("grp_pip")
+        if title is not None:
+            title.rename(tr("Picture-in-picture places / position inside the cell" if pip
                             else "Position inside the cell"))
         self.say("lbl_pip_note", (
             "One camera can fill the picture; the others sit on it as small insets. Two cameras cannot "

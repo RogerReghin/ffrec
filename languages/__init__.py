@@ -59,6 +59,14 @@ def choose(code):
     return next((c for c in (code, code.split("_")[0]) if c in available()), ENGLISH)
 
 
+def qt_files(code, folder):
+    """The files with the texts of Qt itself (buttons, choosing a file) for a language, the best first: Qt does not have every one. For
+    Portuguese of Portugal it is the one of Brazil, which is closer than English."""
+    short = code.split("_")[0]
+    there = sorted(f for f in os.listdir(folder) if re.fullmatch(rf"qtbase_{short}(_\w+)?\.qm", f)) if os.path.isdir(folder) else []
+    return sorted(there, key=lambda f: (f != f"qtbase_{code}.qm", f != f"qtbase_{short}.qm"))
+
+
 def use(code):
     """Show ffrec in this language from now on. Returns the one that is used: English when there is no good file for it."""
     global current, _texts, _patterns

@@ -5,8 +5,9 @@ Last updated 2026-12-31. Update this file when something here changes.
 ## Versions
 
 - **v1.67.0**, begun on 2026-12-31 on the branch `v1.67.0`, so that `main` stays what v1.66.0 was made from. Buttons with a menu: `btn_detach` is a
-  `QToolButton` with `MenuButtonPopup` (`btn_detach_more` is gone; its menu has only the cameras, and is taken away when there is one: `refresh` in `qt/pages_video.py`), "Add" and "Presets" of the effects are `QPushButton`s with `setMenu`. Groups that can be closed: `make_collapsible` in
-  `qt/qtbase.py`, for every `QGroupBox` with the property `collapsible` in a `.ui` file (it opens and closes without an animation). `keep_room` in `qt/pages_video.py` keeps the window wide enough for the camera
+  `QToolButton` with `MenuButtonPopup` (`btn_detach_more` is gone; its menu has only the cameras, and is taken away when there is one: `refresh` in `qt/pages_video.py`), "Add" and "Presets" of the effects are `QPushButton`s with `setMenu`. Groups: `dress_group` in
+  `qt/qtbase.py` gives every `QGroupBox` the same title inside the frame. It can be closed, unless its property `collapsible` in the `.ui` file is false: then its arrow is gray (the default is true, chosen by the
+  user; it opens and closes without an animation). `heads` of a page has all titles, `folds` those that can be closed. Change a title with `heads[name].rename()`, not `setTitle`. `keep_room` in `qt/pages_video.py` keeps the window wide enough for the camera
   controls while they are hidden or closed (chosen by the user: showing them must not change the width of the window). The single AppImage is planned for it too, see below.
 - **v1.67.0, background audio and Other Sources** (asked for by the user, 2026-12-31). `SourcesPage` (`qt/sources.py`, `sources_tab.ui`) is a tab. `is_audio_file` tells the type
   of a source by the ending of its name; such a source is in no camera list. The background audio (`bg_on`, `bg_src`, `bg_gain`, `bg_delay`, `bg_hear`) is still the sound `bg` of
@@ -19,7 +20,8 @@ Last updated 2026-12-31. Update this file when something here changes.
   sentence, because many messages are put together in `ffrec.py`. Those are translated where the window shows them (`say`, `host.py`), so `ffrec.py` stays in
   English and so does the log. The lists of the window (`ComboBox` in `qt/qtbase.py`) show the translation, but `currentText`, `setCurrentText`, `findText`... give and take
   the English text: that is what the presets hold. `US_SPELLING` in `ffrec.py` reads the values that older presets have with "centre" and "colour".
-  Decided without asking the user: Portuguese of Portugal gets English too, there is no list to choose the language in the window, and command-line help is English.
+  `pt_PT` was added at the wish of the user; Qt has no texts for it, so it takes those of `pt_BR` (`qt_files`). Its texts are not checked by a speaker from Portugal.
+  Decided without asking the user: other kinds of Portuguese (`pt_AO`...) get English, there is no list to choose the language in the window, and command-line help is English.
 - **v1.66.0 is published** (2026-12-31), the first release for Linux and Windows together: `main` and the tag v1.66.0 are the same commit, and `windows-port` is part of it. The user tried earlier builds
   on both Windows PCs and on the Mac mini of 2011, not the final files, and chose to publish without the tests that were left (see "To check on the real machine").
 - **v1.66.0**, step 2b of `PORTING.md`, the first version for Windows. `native()` in `systems/` turns a finished

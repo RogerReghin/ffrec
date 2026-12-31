@@ -201,6 +201,26 @@ if sys.platform.startswith("linux"):
     check("5b the language of the system", system == br)
     check("5c English for a system in another language", other == us)
 
+    check("5d Portuguese of Portugal is another language", picture("pt", LANG="pt_PT.UTF-8") not in (us, br))
+
+# ------------------------------------------------------------------ 5e. the other languages
+for code in languages.available():
+    if code in ("en_US", "pt_BR"):
+        continue
+    languages.use(code)
+    left = set()
+    for preset in STORE:
+        w = make(preset)
+        if preset == "Background":
+            wide = w.minimumSizeHint().width()
+        for tab in w.pages:
+            w.show_tab(tab)
+        left |= set(english(w))
+        w.close()
+    check(f"5e {code}: nothing stays in English", not left, str(sorted(left)[:12]))
+    check(f"5f {code}: the window does not get wider", wide <= width["en_US"] + 10, f"{wide} {width}")
+languages.use("en_US")
+
 # ------------------------------------------------------------------ 6. British spelling in older presets
 fxs = [{"f": "text", "on": True, "p": {"pos": "Top centre"}}, {"f": "key", "on": True, "p": {"bg": "Colour"}}, {"f": "logo", "on": True, "p": {"pos": "Centre"}}]
 got = [it["p"] for it in core.fx_clean(core.VFX, fxs)]

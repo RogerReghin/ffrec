@@ -12,7 +12,7 @@ from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QMenu, QPushButton, QSlider,
                                QVBoxLayout, QWidget)
-from qtbase import EFFECTS_UI, ComboBox, SettingsPage, even_out, file_kinds, guard_wheel, regional, tr, widget_set
+from qtbase import EFFECTS_UI, ComboBox, SettingsPage, dress_group, even_out, file_kinds, guard_wheel, regional, tr, widget_set
 
 
 class EffectStackWidget(QWidget):
@@ -71,6 +71,7 @@ class EffectStackWidget(QWidget):
         self.grp = QGroupBox(tr("Settings of the selected effect"))
         self.grp.setObjectName("grp_fx_params")
         self.form = QFormLayout(self.grp)
+        self.head = dress_group(self.grp)
         col.addWidget(self.grp)
         self.lbl_note = QLabel("")
         self.lbl_note.setObjectName("lbl_fx_note")
@@ -166,8 +167,11 @@ class EffectStackWidget(QWidget):
         while self.form.rowCount():
             self.form.removeRow(0)
         i = self.index()
+        self.head.holds = "" if i is None else tr(self.catalog[self.stack[i]["f"]]["label"])     # (closed, the group says which effect it is)
+        self.head.tell()
         if i is None:
             self.form.addRow(QLabel(tr("Add an effect, or pick a preset.")))
+            self._settle()
             return
         it = self.stack[i]
         spec = self.catalog[it["f"]]
@@ -270,6 +274,19 @@ class EffectStackWidget(QWidget):
             self.form.addRow(note)
         even_out(self.grp)
         guard_wheel(self.grp)
+        self._settle()
+
+    def _settle(self):
+        """What was put into the group while it is closed counts as shown there. Qt would only do that when it opens, and until then the group
+        would be as narrow as if it were empty."""
+        body = self.form.parentWidget()
+        if self.head.isChecked():
+            return
+        for w in body.findChildren(QWidget, options=Qt.FindDirectChildrenOnly):
+            for part in [w, *(w.findChildren(QWidget, options=Qt.FindDirectChildrenOnly) if type(w) is QWidget else ())]:
+                if not part.testAttribute(Qt.WA_WState_ExplicitShowHide):
+                    part.show()                  # (nothing appears: the group is closed)
+        self.head.keep_width()
 
     def open_link(self, address):
         try:
@@ -371,6 +388,7 @@ class EffectsPage(SettingsPage):
         self.player = self.playing = None        # the sound that plays, and the button that started it
         self.record_fn, self.apply_fn, self.play_fn = None, None, None   # replaced by the tests
         super().__init__(core, cfg, preset, ui_path, parent)
+        self.remember_folds()
 
     # ---- stored lists
     def vfx_dict(self):
@@ -432,6 +450,8 @@ class EffectsPage(SettingsPage):
         self.fx_sound = EffectStackWidget(core, core.AFX, core.AFX_PRESETS, self.afx_load, self.afx_save, learn=self.on_learn)
         self._put("host_fx_video", self.fx_video)
         self._put("host_fx_sound", self.fx_sound)
+        for name, stack in (("grp_fx_video", self.fx_video), ("grp_fx_sound", self.fx_sound)):
+            self.heads[name] = self.folds[name] = stack.head
         self.fx_video.changed.connect(self.changed.emit)
         self.fx_sound.changed.connect(self.changed.emit)
         self.refresh_targets()

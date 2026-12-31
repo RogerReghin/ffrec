@@ -94,7 +94,7 @@ More names for the `.ui` files:
 | Object name | What it does |
 |---|---|
 | `btn_start`, `btn_stop`, `btn_open`, `btn_open_more` | **Controls bar.** Start, Stop, Open video, Open folder. `cfg_stop_delay`: the extra seconds after Stop. `lbl_state` is the status line, `lbl_saved` the last file. |
-| `lbl_picture` | **Preview tab.** The live picture (any QLabel). The program sets its height to what the picture needs for its width. `split_preview` is the `QSplitter` with the picture on the left and `grp_ctl` on the right; `btn_ctl_panel` hides `grp_ctl`. `grp_zoom`, `grp_flip` and `grp_focus` can be closed with a click on their title: a `QGroupBox` with a dynamic property `collapsible` (bool, true) and a layout does that in every tab. The cameras and all groups of the Audio tab have it too. `remember_folds` keeps which ones are closed, and `tell_fold` writes in the title of a closed one what it holds. `lbl_result` shows the verdict of the camera test and the zoom check. |
+| `lbl_picture` | **Preview tab.** The live picture (any QLabel). The program sets its height to what the picture needs for its width. `split_preview` is the `QSplitter` with the picture on the left and `grp_ctl` on the right; `btn_ctl_panel` hides `grp_ctl`. `grp_zoom`, `grp_flip`, `grp_focus` and every other `QGroupBox` with a layout, in every tab, can be closed with a click on their title. To keep one open, give it a dynamic property `collapsible` (bool) that is false in Designer: its arrow is gray then. `remember_folds` keeps which ones are closed, and `tell_fold` writes in the title of a closed one what it holds. `lbl_result` shows the verdict of the camera test and the zoom check. |
 | `btn_preview`, `btn_detach`, `btn_test`, `btn_zcheck`, `btn_zreset`, `btn_image`, `btn_reselect` | Live preview, detach (a `QToolButton` with the popupMode `MenuButtonPopup`: its arrow lists each camera), camera test, Check zoom, Reset zoom, Image adjustments, Choose what to share (Wayland). |
 | `btn_pause1` … `btn_pause4` | Pause or resume that camera. Only shown for network cameras and video files. |
 | `btn_area`, `lbl_area_note` | Select area (a screen as Camera 1), and the area that is captured. |
@@ -132,7 +132,7 @@ runs these, several at the same time (needs PySide6 and ffmpeg; with `xvfb-run` 
 | `t_qt_sizes.py` | Controls of one group have the same height and width, with a normal and a bigger font; the flat style, light and dark. |
 | `t_qt_navbar.py` | The bar on the left: every entry shows its tab, icons only or with names, remembered, keyboard, low window. |
 | `t_language.py` | The choice of the language, how texts are found, and whether every text of the program has a translation. |
-| `t_qt_language.py` | The window in Brazilian Portuguese: nothing is left in English, its width, and that presets and log stay English. |
+| `t_qt_language.py` | The window in Brazilian Portuguese and every other language: nothing is left in English, its width, and that presets and log stay English. |
 | `t_qt_systems.py` | The modules in `systems/`: what they give to `ffrec.py`, the programs they start, the files of a package. |
 | `t_qt_area.py` | Select area: the rectangle, its window with mouse and numbers, and what a real recording and the preview show, with a simulated share. |
 | `t_qt_previewsync.py` | The sync of screen and camera in the live preview and in the detached windows, measured with simulated devices. |

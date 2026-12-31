@@ -12,7 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "qt"))
 try:
-    from PySide6.QtWidgets import QApplication, QComboBox, QPushButton
+    from PySide6.QtWidgets import QApplication, QComboBox, QGroupBox, QPushButton, QWidget
 except ImportError:
     print("SKIP: PySide6 is not installed")
     sys.exit(0)
@@ -282,7 +282,59 @@ check("8c every cfg_ name is a setting of ffrec", not unknown, str(unknown))
 store()
 w3 = window()
 CAMS, SOUNDS = [f"grp_cam{n}" for n in (1, 2, 3, 4)], ["grp_audio", "grp_sys", "grp_mic1", "grp_mic2", "grp_mic3", "grp_mic4", "grp_bg_audio"]
-check("10a every camera, and every group of the Audio tab", sorted(w3.video.folds) == CAMS and sorted(w3.audio.folds) == sorted(SOUNDS), f"{list(w3.video.folds)} {list(w3.audio.folds)}")
+check("10a every camera, and every group of the Audio tab", [n for n in sorted(w3.video.folds) if n in CAMS] == CAMS and sorted(w3.audio.folds) == sorted(SOUNDS), f"{list(w3.video.folds)} {list(w3.audio.folds)}")
+heads = [h for p in w3.pages.values() for h in getattr(p, "heads", {}).values()]
+boxes = [b for p in w3.pages.values() for b in p.widget.findChildren(QGroupBox)]
+check("10a2 every group of every tab has the same title and the same frame", len(heads) == len(boxes) > 20 and all(b.property("dressed") and not b.title() for b in boxes), f"{len(heads)} {len(boxes)}")
+fixed = [h for h in heads if h.property("fixed")]
+high = lambda h: max(h.sizeHint().height(), h.minimumHeight())
+check("10a3 all can be closed, but for those with collapsible = false", sorted(h.objectName() for h in fixed) == ["fold_pictures"] and not fixed[0].isEnabled() and fixed[0].isChecked(), str([h.objectName() for h in fixed]))
+check("10a4 the titles are as high with an arrow as without", max(map(high, heads)) - min(map(high, heads)) <= 2, str({h.objectName(): high(h) for h in heads}))
+w3.pages["output"].folds["grp_stream"].click()
+check("10a5 a group of the Output tab closes and opens", w3.pages["output"].get("cfg_stream_on").isHidden() is False and not w3.pages["output"].folds["grp_stream"].isChecked() and w3._look()["folded"] == ["grp_stream"], str(w3._look()))
+w3.pages["output"].folds["grp_stream"].click()
+def pump(seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        app.processEvents()
+        time.sleep(0.005)
+
+
+# the settings of the selected effect: closed, it stays closed whatever is selected
+w3.show_tab("effects")
+fx, head = w3.effects.fx_video, w3.effects.folds["grp_fx_video"]
+fx.stack = [{"f": f, "on": True, "p": w3.core.fx_defaults(w3.core.VFX, f)} for f in w3.core.VFX]
+fx.fill(0)
+pump(0.1)
+def look_at(row):
+    fx.lst.setCurrentRow(row)
+    pump(0.02)
+    return head.text(), fx.grp.minimumSizeHint().width(), max(fx.grp.minimumWidth(), fx.grp.minimumSizeHint().width()), fx.grp.height(), fx.minimumSizeHint().width()
+
+
+names = [w3.core.VFX[it["f"]]["label"] for it in fx.stack]
+opened = [look_at(k) for k in range(len(names))]
+seen = [(look_at(k), fx.grp.grab().toImage())[1] for k in range(len(names))]
+head.click()
+closed = [look_at(k) for k in range(len(names))]
+check("10a6 closed, it says which effect is selected", [x[0] for x in closed] == ["Settings of the selected effect: " + n.replace("&", "&&") for n in names] and opened[3][0] == "Settings of the selected effect", str(closed[:3]))
+check("10a7 it stays closed and as low as its title", not head.isChecked() and len({x[3] for x in closed}) == 1 and closed[0][3] < 40, str({x[3] for x in closed}))
+wrong = [(n, a[4], b[4]) for n, a, b in zip(names, opened, closed) if abs(a[4] - b[4]) > 2]
+check("10a8 and as wide as when it is open: nothing moves", not wrong, str(wrong[:6]))
+wrong = []
+for k, name in enumerate(names):
+    look_at(k)
+    head.click()                                 # opened after the selection: it is the same as if it had always been open
+    pump(0.05)
+    if fx.grp.grab().toImage() != seen[k]:
+        wrong.append(name)
+    head.click()
+check("10a9 opened again, every effect has its settings, as always", not wrong, str(wrong))
+fx.clear()
+pump(0.05)
+check("10a10 without an effect", head.text() == "Settings of the selected effect" and not head.isChecked())
+check("10a11 the sound effects have a group of their own", w3.effects.folds["grp_fx_sound"].isChecked() and w3._look()["folded"] == ["grp_fx_video"], str(w3._look()))
+head.click()
 check("10b all are open at first", all(h.isChecked() for p in (w3.video, w3.audio) for h in p.folds.values()))
 w3.show_tab("audio")
 app.processEvents()

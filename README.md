@@ -138,7 +138,7 @@ start from a preset.
 
 ### Convenience
 
-- The window is in **US English or Brazilian Portuguese**, by the language of your system (other languages get English).
+- The window is in **US English, Brazilian Portuguese or European Portuguese**, by the language of your system (other languages get English).
   [Adding a language](languages/README.md) means translating one text file.
 - **Presets** keep a complete set of settings under a name. You can clone and rename them.
 - ffrec can hide all its windows during a recording. Its icon in the system tray stops the recording and brings them back.
@@ -283,7 +283,7 @@ The options choose how the window opens. **A recording cannot be started from th
 | `--preset NAME` | Open with this preset. If there is none with that name, the current one is used |
 | `--tab TAB` | Open on this tab: `preview`, `video`, `audio`, `sources`, `effects`, `output`, `presets` or `log` |
 | `--presets FILE` | Use this presets file instead of your own, for example to try something without changing your presets |
-| `--lang CODE` | Show the window in this language, `en_US` or `pt_BR`, whatever the language of the system is |
+| `--lang CODE` | Show the window in this language, `en_US`, `pt_BR` or `pt_PT`, whatever the language of the system is |
 | `--screenshot PNG` | Save a picture of the window, with the tab chosen by `--tab`, and quit |
 | `-h`, `--help` | List the options. `ffrec.exe` shows nothing, because it has no console |
 

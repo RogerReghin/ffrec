@@ -110,9 +110,10 @@ QTabBar::tab:selected { color: @link@; border-bottom: 2px solid @accent@; }
 
 QGroupBox { border: 1px solid @border@; border-radius: 5px; margin-top: 1.4em; padding-top: 2px; }
 QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left; left: 2px; color: @muted@; }
-QGroupBox[collapsible="true"] { margin-top: 0; padding-top: 0; }
+QGroupBox[dressed="true"] { margin-top: 0; padding-top: 0; }
 QPushButton[fold="true"] { background: transparent; text-align: left; padding: 5px 7px; icon: url(@icons@/right.png); }
 QPushButton[fold="true"]:checked { icon: url(@icons@/down.png); }
+QPushButton[fixed="true"]:disabled { background: transparent; color: @text@; icon: url(@icons@/down_off.png); }
 QPushButton[fold="true"]:hover, QPushButton[fold="true"]:focus { background: @btn@; border: none; padding: 5px 7px; }
 
 QListView, QTreeView, QPlainTextEdit { background: @field@; color: @text@; border: 1px solid @border@; border-radius: 4px; outline: none; }

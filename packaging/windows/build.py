@@ -126,9 +126,9 @@ def main():
                     *(x for m in hidden for x in ("--hidden-import", m)), str(ROOT / "packaging/windows/start.py")], check=True)
     folder = out / "ffrec"
     for po in (ROOT / "languages").glob("*.po"):                                 # (the texts of Qt itself; PyInstaller takes them along)
-        names = [f"qtbase_{po.stem}.qm", f"qtbase_{po.stem.split('_')[0]}.qm"]
         import PySide6
-        if any(any(Path(PySide6.__file__).parent.rglob(n)) for n in names) and not any(any(folder.rglob(n)) for n in names):
+        names = f"qtbase_{po.stem.split('_')[0]}*.qm"
+        if any(Path(PySide6.__file__).parent.rglob(names)) and not any(folder.rglob(names)):
             raise SystemExit(f"The package has no Qt texts for {po.stem}")
     if args.ffmpeg:
         shutil.copytree(args.ffmpeg, folder / "ffmpeg")

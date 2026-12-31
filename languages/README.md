@@ -1,6 +1,7 @@
 # The languages of ffrec
 
-ffrec is written in US English. Every other language is one text file in this folder: `pt_BR.po` is Brazilian Portuguese.
+ffrec is written in US English. Every other language is one text file in this folder: `pt_BR.po` is Brazilian Portuguese and `pt_PT.po`
+is European Portuguese.
 ffrec starts in the language of the system when there is a file for it, and in US English when there is none.
 
 ## Add a language
@@ -39,7 +40,8 @@ A translation needs the same places as the English text.
 - Keep the texts short, above all the names of the tabs and the labels beside a field: long ones make the window wider.
 - The log, the names of files and tracks, and the command line stay in English. So do the settings in the presets file: a preset works in
   every language.
-- The buttons and windows that Qt brings (*Cancel*, choosing a file) are translated by Qt, for the languages that it knows.
+- The buttons and windows that Qt brings (*Cancel*, choosing a file) are translated by Qt, for the languages that it knows. When it does not
+  have yours, it uses the same language of another country: European Portuguese gets the Brazilian texts of Qt.
 
 ## For new texts in the program
 

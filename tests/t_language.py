@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -24,7 +25,7 @@ def check(name, cond, extra=""):
 
 
 # ------------------------------------------------------------------ 1. which language
-for code, want in (("pt_BR", "pt_BR"), ("pt-BR", "pt_BR"), ("en_US", "en_US"), ("de_DE", "en_US"), ("pt_PT", "en_US"), ("en_GB", "en_US"), ("", "en_US"), (None, "en_US")):
+for code, want in (("pt_BR", "pt_BR"), ("pt-BR", "pt_BR"), ("en_US", "en_US"), ("de_DE", "en_US"), ("pt_PT", "pt_PT"), ("pt-PT", "pt_PT"), ("pt_AO", "en_US"), ("en_GB", "en_US"), ("", "en_US"), (None, "en_US")):
     check(f"1a system language {code}: {want}", languages.choose(code) == want, languages.choose(code))
 if sys.platform.startswith("linux"):
     def desktop(**env):
@@ -39,6 +40,16 @@ check("1c this system has a language", re.fullmatch(r"[a-z]{2,3}(_\w+)*", system
 # ------------------------------------------------------------------ 2. how a text is found
 languages._texts, languages.current = {}, "xx"
 check("2a a text without translation stays", languages.tr("Nothing here") == "Nothing here")
+for code, there, want in (("pt_PT", ["qtbase_pt_BR.qm", "qtbase_es.qm"], ["qtbase_pt_BR.qm"]), ("de_DE", ["qtbase_de.qm", "qtbase_de_AT.qm"], ["qtbase_de.qm", "qtbase_de_AT.qm"]),
+                          ("pt_BR", ["qtbase_pt.qm", "qtbase_pt_BR.qm"], ["qtbase_pt_BR.qm", "qtbase_pt.qm"]), ("xx_XX", ["qtbase_pt_BR.qm"], [])):
+    with tempfile.TemporaryDirectory() as folder:
+        for name in there:
+            open(os.path.join(folder, name), "w").close()
+        check(f"1d the texts of Qt itself for {code}", languages.qt_files(code, folder) == want, str(languages.qt_files(code, folder)))
+languages.use("pt_PT")
+brazil = re.compile(r"\b(arquivos?|tela|telas|aba|abas|usuário|salvar|salvo|você|câmeras?|controles?|compartilhar|\w+ando…|mixagem|excluir|gerenciar)\b", re.I)
+wrong = [x for x in languages._texts.values() if brazil.search(x)]
+check("1e Portuguese of Portugal has its own words", not wrong and languages.tr("Presets") == "Predefinições" and languages.tr("Camera {}", 2) == "Câmara 2", str(wrong[:5]))
 languages.use("pt_BR")
 tr = languages.tr
 check("2b a whole text", tr("Preview") == "Prévia")

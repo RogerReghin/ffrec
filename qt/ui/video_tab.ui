@@ -29,7 +29,6 @@
        <item>
         <widget class="QGroupBox" name="grp_cam1">
          <property name="title"><string>Camera 1</string></property>
-         <property name="collapsible" stdset="0"><bool>true</bool></property>
          <layout class="QGridLayout" name="grid_cam1" columnstretch="0,1,0,1">
           <item row="0" column="0">
            <widget class="QCheckBox" name="chk_cam1_use">
@@ -115,7 +114,6 @@
        <item>
         <widget class="QGroupBox" name="grp_cam2">
          <property name="title"><string>Camera 2</string></property>
-         <property name="collapsible" stdset="0"><bool>true</bool></property>
          <layout class="QGridLayout" name="grid_cam2" columnstretch="0,1,0,1">
           <item row="0" column="0">
            <widget class="QCheckBox" name="cfg_cam2_on">
@@ -200,7 +198,6 @@
        <item>
         <widget class="QGroupBox" name="grp_cam3">
          <property name="title"><string>Camera 3</string></property>
-         <property name="collapsible" stdset="0"><bool>true</bool></property>
          <layout class="QGridLayout" name="grid_cam3" columnstretch="0,1,0,1">
           <item row="0" column="0">
            <widget class="QCheckBox" name="cfg_cam3_on">
@@ -285,7 +282,6 @@
        <item>
         <widget class="QGroupBox" name="grp_cam4">
          <property name="title"><string>Camera 4</string></property>
-         <property name="collapsible" stdset="0"><bool>true</bool></property>
          <layout class="QGridLayout" name="grid_cam4" columnstretch="0,1,0,1">
           <item row="0" column="0">
            <widget class="QCheckBox" name="cfg_cam4_on">
@@ -870,6 +866,7 @@
       <layout class="QVBoxLayout" name="layout_appearance">
        <item>
         <widget class="QGroupBox" name="grp_pictures">
+         <property name="collapsible" stdset="0"><bool>false</bool></property>
          <property name="title"><string>Pictures</string></property>
          <layout class="QGridLayout" name="grid_pictures" columnstretch="0,1,1,1,1,1">
           <item row="0" column="0">
