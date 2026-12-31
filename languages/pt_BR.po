@@ -2180,7 +2180,7 @@ msgid "Border (px)"
 msgstr "Borda (px)"
 
 msgid "1 (main)"
-msgstr "1 (principal)"
+msgstr "1 (princ.)"
 
 msgid "Rectangle"
 msgstr "Retângulo"

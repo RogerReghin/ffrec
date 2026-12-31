@@ -90,7 +90,7 @@ msgid "Attach camera {}"
 msgstr "Encaixar câmara {}"
 
 msgid "Preview FPS"
-msgstr "FPS da antevisão"
+msgstr "FPS"
 
 msgid "Pictures per second of the preview, not of the recording. A higher number is smoother and uses more CPU. While recording, the preview has the FPS of the recording."
 msgstr "Imagens por segundo da antevisão, não da gravação. Um número maior é mais fluido e usa mais CPU. Durante a gravação, a antevisão tem o FPS da gravação."
@@ -2180,7 +2180,7 @@ msgid "Border (px)"
 msgstr "Borda (px)"
 
 msgid "1 (main)"
-msgstr "1 (principal)"
+msgstr "1 (princ.)"
 
 msgid "Rectangle"
 msgstr "Retângulo"

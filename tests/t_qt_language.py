@@ -18,6 +18,7 @@ except ImportError:
     print("SKIP: PySide6 is not installed")
     sys.exit(0)
 import ffrec_qt as q
+from PySide6.QtGui import QFontDatabase
 import languages
 from languages import tr
 
@@ -219,6 +220,22 @@ for code in languages.available():
         w.close()
     check(f"5e {code}: nothing stays in English", not left, str(sorted(left)[:12]))
     check(f"5f {code}: the window does not get wider", wide <= width["en_US"] + 10, f"{wide} {width}")
+
+# the same with other fonts: which text is the longer one differs between them
+own = app.font()
+for family in [n for n in ("Inter", "Liberation Sans", "Ubuntu", "Noto Sans", "Carlito", "DejaVu Sans") if n in QFontDatabase.families() and n != own.family()][:4]:
+    f = app.font()
+    f.setFamily(family)
+    app.setFont(f)
+    wide = {}
+    for code in ("en_US", *(c for c in languages.available() if c != "en_US")):
+        languages.use(code)
+        w = make("Background")
+        wide[code] = w.minimumSizeHint().width()
+        tabs = {k: p.widget.minimumSizeHint().width() for k, p in w.pages.items()}
+        w.close()
+        check(f"5g {family}, {code}: the window does not get wider", wide[code] <= wide["en_US"] + 10, f"{wide} {tabs}")
+app.setFont(own)
 languages.use("en_US")
 
 # ------------------------------------------------------------------ 6. British spelling in older presets
