@@ -1,15 +1,16 @@
 # Where things stand
 
-Last updated 2026-12-30. Update this file when something here changes.
+Last updated 2026-12-31. Update this file when something here changes.
 
 ## Versions
 
-- **v1.66.0 is the next release**, for Linux and Windows together (chosen by the user on 2026-12-30). It is on `windows-port`; not released yet: see the next section.
+- **v1.66.0 is the next release**, for Linux and Windows together (chosen by the user on 2026-12-30). The user tried it on both Windows PCs and on the Mac mini of 2011 and
+  decided on 2026-12-31 to release it: `windows-port` goes into `main`, with the tag v1.66.0. Whether the draft was published is not noted here yet.
 - **v1.66.0**, step 2b of `PORTING.md`, the first version for Windows. `native()` in `systems/` turns a finished
   command (v4l2, pulse, x11grab) into the one for the system; on Linux it changes nothing. Tested on Linux with made-up DirectShow devices
   (`t_qt_windows.py`). The user tried it with real cameras, microphones and network
-  cameras on Windows 10 and 11, up to the noise reductions. **Not tried on a real Windows PC yet**: what came after that, namely the system sound, "Raw to disk" of only
-  a screen, H.265 on the graphics card, the tray icon, and the zoom, focus and picture settings of a camera.
+  cameras on Windows 10 and 11, up to the noise reductions. **Not tried on a real Windows PC yet**: "Raw to disk" of only
+  a screen, H.265 on the graphics card, and the zoom, focus and picture settings of a camera.
 - **v1.66.0, the noise reductions** (Linux too). `learn_noise` in `ffrec.py`: `afftdn` prints its noise profile (`bn=`) after the commands `sn start` and `sn stop`; that
   goes into the preset as `nt=custom:bn=...`, so the silence is recorded once and not in every recording. The noise floor is the lowest `nf` with which that silence is
   reduced by 18 of 20 dB, found by trying. The noise is learned behind the effects before it (`learn_input`, `on_learn` in `qt/pages_fx.py`); the final mix takes the source
@@ -124,7 +125,8 @@ What is known:
   it did not happen in 24 recordings on Linux with 6.1 and 8.1 and 24 with 9.1. Check 4m (`t_qt_windows.py again`) makes that recording six times, and says what each thread does if it freezes.
 - ffmpeg 9.1 no longer takes `-thread_queue_size` for an input: it stops with an error. ffrec gives that option to most inputs.
 - **The same for X11 on Linux, from ffmpeg 7 on** (`SCREEN_APART = 7` in `systems/linux.py`, `ffmpeg_number`), 2026-12-30: with 6.1 nothing changes. Simulated with a camera that is 0.5 s
-  late: 30 fps instead of 3.3 (`t_qt_x11.py`; on GitHub it records a real X11 screen from xvfb). **To be confirmed on the Mac mini of 2011.** Only the first X11 screen of a command gets an
+  late: 30 fps instead of 3.3 (`t_qt_x11.py`; on GitHub it records a real X11 screen from xvfb). Confirmed by the user on the Mac mini of 2011, 2026-12-31: 30 to 33 fps in 1080p. In 720p it showed 22; not explained. (The
+  number is the average since the start, so it is too low in the first seconds; making the picture smaller costs no more than what 1080p needs, measured on another computer.) Only the first X11 screen of a command gets an
   ffmpeg of its own. A Wayland screen has its own program already. "Raw to disk" of an X11 screen in its full size never worked: an mkv cannot hold its pixels.
 - Corrected: "Raw to disk" with only a full-size screen, without sound. A screen of Windows cannot be copied into a file (`_raw_copy`), so it is written as `rawvideo` (check 4l8).
 - Seen by the user on the Windows 11 PC, 2026-12-30, and changed. The first two are confirmed there; the camera itself is slow:
@@ -138,6 +140,8 @@ What is known:
     likely because of weak light (not confirmed). Its FPS list had only "Auto" because it belongs to the chosen resolution. "Auto" could take a size with few fps, though: `pick_mode_for`
     prefers a quick one now (check 1g). An idea for later: the exposure of a camera among its controls (`_CONTROLS`), to trade brightness for fps.
 - Network cameras work on a real Windows PC (tried by the user, 2026-12-30).
+- Confirmed by the user on the Windows 10 PC, 2026-12-31: the icon in the taskbar, the maximized window that comes back, and the system sound. The fps were a little lower than
+  before (22 at the lowest, 25 to 35 before); the user wants to leave that for now. Not looked into: the ffmpeg of the .zip (8.1.2 instead of 9.0.2) and the system sound are new since then.
 - `check_pc.cmd` again there, each graphics card on its own: neither can help. ffmpeg cannot open the first one; the second one has no screen for `ddagrab`, and its encoder does
   not start. So `gdigrab` and the processor; Media Foundation crashes ffmpeg. On the Windows 11 PC `ddagrab` and the AMD encoder work (`check_pc.cmd` only: no recording with ffrec there yet).
 - **The system sound** (`SystemSound` in `systems/windows.py`): ffmpeg cannot record what Windows plays, not even its newest version. ffrec records it with WASAPI loopback
@@ -260,7 +264,7 @@ Still open: the .zip contains an ffmpeg under the GPL (its license and the addre
   microphone keeps its pictures with ffmpeg 8 since v1.66.0; the user tries that on the Mac mini of 2011. ffrec itself keeps working with
   6.1, and one job keeps testing it: who starts it from the source code on Ubuntu 24.04 has that one. v1.66.0 still has both AppImages.
   Tried by the user on the Mac mini of 2011 (X11), 2026-12-30, with v1.66.0: with ffmpeg 6.1 more than 30 fps in 1080p with the screen, the system sound, a camera and a microphone, in perfect sync;
-  with ffmpeg 8 at most 15 fps in 720p, before that change. The single AppImage has to wait until ffmpeg 8 is as good there.
+  with ffmpeg 8 at most 15 fps in 720p, before that change. Since 2026-12-31 ffmpeg 8 is as good there in 1080p; look at 720p (22 fps) before 6.1 is dropped.
 - Qt (`.github/actions/setup/action.yml`) and the tools (`packaging/get_tools.sh`) have fixed versions.
 - A tag also runs `windows.yml` (the job `windows` of `appimage.yml`), and the draft gets the .zip too: only when everything passed on both systems. Not run yet with a tag.
 - For macOS: a `build` job, whose files the `release` job also takes.
