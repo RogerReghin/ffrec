@@ -116,7 +116,7 @@ grabs = [c for c in cmds if "x11grab" in c]
 check("1a a screen beside a slow camera keeps its pictures", rate > (22 if REAL else 26) and gap < 0.3, f"{rate:.1f} {gap:.2f} " + log[-900:])
 check("1b picture and sound, on one clock", [s["codec_type"] for s in got] == ["video", "audio"] and "on one clock" in log, f"{got} " + log[-900:])
 check("1c with a new ffmpeg the screen has one of its own, with an old one it is as before", len(cmds) == 1 + new and len(grabs) == 1 and "/dev/video0" in cmds[0]
-      and ("libx264" in grabs[0]) != new and (not new or "scale=854:480:flags=bilinear,format=yuv420p" in grabs[0]), str(cmds))
+      and ("libx264" in grabs[0]) != new and (not new or REAL or "scale=854:480:flags=bilinear,format=yuv420p" in grabs[0]), str(cmds))                          # (the screen of xvfb is not offered in that size)
 m = re.search(r"started after: (.*)", log)
 check("1d the log knows when each of them started", bool(m) and "screen" in m.group(1), log[-900:])
 
