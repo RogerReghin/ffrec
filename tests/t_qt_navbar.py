@@ -88,7 +88,7 @@ core.subprocess.Popen = real
 check("1n a click on it opens the project page in the desktop's browser", len(started) == 1 and
       started[0][0] == ["xdg-open", "https://github.com/RogerReghin/ffrec"] and "env" in started[0][1], str(started))
 check("1b the old tabs at the top are gone", not w.tabs.tabBar().isVisible())
-check("1c the tabs inside the Video tab are still tabs", w.video.widget.findChildren(QTabWidget)[0].tabBar().count() == 5)
+check("1c the tabs inside the Video tab are still tabs", w.video.widget.findChildren(QTabWidget)[0].tabBar().count() == 4)
 check("1d the first tab is marked at the start", nav.selected() == "preview" == shown(w))
 check("1e no button has the keyboard frame at the start", not w.btn_menu.hasFocus() and not any(b.hasFocus() for b in nav.buttons.values()))
 for key in reversed(KEYS):
@@ -107,7 +107,7 @@ check("1j and after a preset is loaded", nav.selected() == "audio" == shown(w))
 nav.buttons["audio"].setFocus()
 app.sendEvent(nav.buttons["audio"], QKeyEvent(QEvent.KeyPress, Qt.Key_Down, Qt.NoModifier))
 settle()
-check("1k the arrow keys move to the next one", shown(w) == "effects", str(shown(w)))
+check("1k the arrow keys move to the next one", shown(w) == "sources", str(shown(w)))
 
 # 2. names or only icons
 wide = nav.width()
@@ -121,7 +121,7 @@ check("2m the version still fits", nav.version.fontMetrics().horizontalAdvance(n
 check("2d the tab gets the space", w.tabs.width() == page + wide - nav.width(), f"{page} {w.tabs.width()}")
 check("2e the icons stay in their place", nav.buttons["video"].mapTo(w, QPoint(0, 0)).x() == x == w.btn_menu.mapTo(w, QPoint(0, 0)).x())
 check("2f the names are tool tips now", [b.toolTip() for b in nav.buttons.values()] == [t for _k, t, _f in w.TABS])
-check("2g the tab stays the same", shown(w) == "effects")
+check("2g the tab stays the same", shown(w) == "sources")
 click(nav.buttons["log"])
 check("2h the icons select too", shown(w) == "log")
 check("2i the choice is saved, not in the presets", json.loads((tmp / "presets.window.json").read_text()) == {"icons_only": True} and

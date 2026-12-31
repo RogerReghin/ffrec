@@ -219,9 +219,11 @@ DEFAULTS = {
     "bg_size": "1920x1080",  # background layout: the size of the recorded video
     "bg_margin": 4,     # % of the width: space between the table and the edge of the picture
     "bg_gap": 1,        # % of the width: space between the cells of the table
-    "bg_audio": "No background audio",  # see BG_AUDIO
-    "bg_audio_file": "",
+    "bg_on": False,     # background audio: a file that is mixed with the other sounds, like one more microphone, in every layout
+    "bg_src": "",       # its name in the list of other sources, or BG_CLIP
     "bg_gain": 100,     # percent
+    "bg_delay": 0,      # ms
+    "bg_hear": True,    # "Allow preview", as for the microphones
     "camcfg": "{}",     # JSON: zoom, pan, flip, focus, image settings of cameras 2-4
     "xcams": "[]",      # JSON: the additional cameras [{"on": bool, "dev": label}]
     "xmics": "[]",      # JSON: the additional microphones [{"on": bool, "src": label, "gain": %, "delay": ms, "hear": bool}]
@@ -242,10 +244,12 @@ BG_SIZES = ("3840x2160", "3440x1440", "2560x1600", "2560x1440", "2560x1080", "20
             "1280x720", "1152x864", "1024x768", "1024x600", "960x540", "854x480", "800x600",
             "800x480", "720x576", "640x480")  # 4K down to VGA, every common screen size between
 BG_SIZES = tuple(sorted(BG_SIZES, key=lambda z: -int(z.split("x")[0]) * int(z.split("x")[1])))
-BG_AUDIO = ("No background audio", "Use movie clip's audio", "Use alternative audio file")
+BG_AUDIO = ("No background audio", "Use movie clip's audio", "Use alternative audio file")       # the choices up to v1.66.0, see old_background
+BG_CLIP = "Sound of the background video"        # as the background audio (bg_src)
 # what the file dialog shows; everything else that ffmpeg can read is under "All files"
 SOUND_FILES = ("aac ac3 aif aifc aiff alac amr ape au caf dff dsf dts eac3 flac gsm m4a m4b mka mlp mp1 mp2 mp3 mpc oga ogg oma opus qcp ra rf64 "
                "shn snd spx tak thd tta voc w64 wav weba wma wv 3gp asf avi f4v flv m2ts m4v mkv mov mp4 mpeg mpg mts ogv rm ts vob webm wmv").split()
+AUDIO_ONLY = SOUND_FILES[:SOUND_FILES.index("3gp")]      # the others can have a picture
 BG_KEYS = ("bg_image", "bg_arr", "bg_margin", "bg_gap", "bg_size")
 
 
@@ -1216,14 +1220,15 @@ def fx_clean(catalog, stack):
 
 
 def mic_stacks(text):
-    """The sound effects of the microphones 1 to 4: {"0": stack, ... "3": stack}. Presets from before v1.65.14 have one list for all."""
+    """The sound effects of the microphones 1 to 4 and of the background audio: {"0": stack, ... "3": stack, "bg": stack}. Presets from
+    before v1.65.14 have one list for all microphones."""
     try:
         d = json.loads(text or "{}")
     except ValueError:
         d = {}
     if isinstance(d, list):
-        return {str(i): copy.deepcopy(d) for i in range(4)}
-    return {str(i): d.get(str(i), []) if isinstance(d, dict) else [] for i in range(4)}
+        return {**{str(i): copy.deepcopy(d) for i in range(4)}, "bg": []}
+    return {k: d.get(k, []) if isinstance(d, dict) else [] for k in ("0", "1", "2", "3", "bg")}
 
 
 def fx_chain(catalog, stack, ctx=None):
@@ -1283,9 +1288,9 @@ AUD_MICS = "Mix of selected microphones"                          # these two fo
 AUD_MICS_SYS = "Mix of selected microphones + system sounds"
 AUD_OWN = "Sound of this source"                                  # of a video file or a network camera
 AUDIO_CHOICES = ("None", "Mix of all sources", AUD_MICS, AUD_MICS_SYS, "Microphone 1", "Microphone 2", "Microphone 3",
-                 "Microphone 4", "System sound", AUD_OWN)
+                 "Microphone 4", "System sound", "Background audio", AUD_OWN)
 AUDIO_KEYMAP = {"None": None, "Mix of all sources": "mix", AUD_MICS: "mics", AUD_MICS_SYS: "mix", "Microphone 1": "mic", "Microphone 2": "x0",
-                "Microphone 3": "x1", "Microphone 4": "x2", "System sound": "sys", AUD_OWN: "own"}
+                "Microphone 3": "x1", "Microphone 4": "x2", "System sound": "sys", "Background audio": "bg", AUD_OWN: "own"}
 
 
 def is_mic(key):
@@ -1354,6 +1359,27 @@ def old_layout(preset):
     is a setting of its own: {setting: value} for a preset that has one of them."""
     save = OLD_LAYOUTS.get(preset.get("layout"))
     return {"layout": LAYOUT_SIDE, "save_sources": save} if save else {}
+
+
+def old_background(preset):
+    """Up to v1.66.0 the background audio was a part of the background layout, with a file that was chosen there. Now it is a source like
+    a microphone: {setting: value} for a preset from before that has one."""
+    if "bg_on" in preset or preset.get("bg_audio") not in BG_AUDIO[1:]:
+        return {}
+    on, path = preset.get("layout") == LAYOUT_BG, os.path.expanduser(str(preset.get("bg_audio_file") or "").strip())
+    if preset["bg_audio"] == BG_AUDIO[1]:
+        return {"bg_on": on, "bg_src": BG_CLIP}
+    if not path:
+        return {"bg_on": False, "bg_src": ""}
+    return {"bg_on": on, "bg_src": next((x["label"] for x in load_custom_inputs() if x["url"] == path), "url:" + path)}
+
+
+def list_old_backgrounds(presets):
+    """The files that old presets have as their background audio go into the list of other sources, where they are chosen now."""
+    for preset in presets.values():
+        src = old_background(preset).get("bg_src", "")
+        if is_source(src) and os.path.isfile(src[4:]):
+            add_source(src[4:])
 
 
 POS_KEYS = ("pos1", "pos2", "pos3", "pos4")
@@ -1453,6 +1479,11 @@ def is_network(url):
     return bool(re.match(r"\w+://", url))
 
 
+def is_audio_file(url):
+    """Is this source a file with only sound? (Its name tells.) It is for the background audio, not a camera."""
+    return not is_network(url) and os.path.splitext(str(url))[1][1:].lower() in AUDIO_ONLY
+
+
 def hide_password(url):
     """An address to show: rtsp://user:•••@host/stream."""
     return re.sub(r"^(\w+://[^/:@]*):[^/]*@", r"\1:•••@", url)
@@ -1463,7 +1494,7 @@ def source_label(url, taken=()):
     if is_network(url):
         base = "Network: " + re.sub(r"//[^/]*@", "//", url)[:48]
     else:
-        base = "File: " + shorten(os.path.basename(url) or url, 60)
+        base = ("Audio: " if is_audio_file(url) else "File: ") + shorten(os.path.basename(url) or url, 60)
     label, n = base, 2
     while label in taken:
         label, n = f"{base} ({n})", n + 1
@@ -1471,7 +1502,7 @@ def source_label(url, taken=()):
 
 
 def add_source(url):
-    """Save a network camera or a video file. Returns its name in the camera lists."""
+    """Save a network camera, a video file or an audio file. Returns its name in the lists."""
     items = load_custom_inputs()
     label = source_label(url, {x["label"] for x in items})
     save_custom_inputs(items + [{"label": label, "url": url}])
@@ -1496,7 +1527,7 @@ def source_error(text, url):
     for words, reason in (("Name or service not known|name resolution|No address associated|resolve hostname", "Unknown host"),
                           ("Connection refused", "Connection refused"), ("timed out", "No answer"),
                           ("No route to host|Network is unreachable", "Network unreachable"), ("Permission denied", "Permission denied"),
-                          ("Protocol not found", "Unknown protocol"), ("Invalid data found", "Not a video")):
+                          ("Protocol not found", "Unknown protocol"), ("Invalid data found|Failed to read frame size", "Not a video")):
         if re.search(words, text):
             return reason
     lines = text.strip().splitlines()
@@ -1524,7 +1555,11 @@ def probe_source(url):
         got = json.loads(run.stdout)
         kinds = got["streams"]
     except (ValueError, KeyError):
-        raise SourceError(source_error(run.stderr, url)) from None
+        raise SourceError(source_error(run.stderr, url).replace("Not a video", "Not a sound" if is_audio_file(url) else "Not a video")) from None
+    if is_audio_file(url) and not any(x.get("codec_type") == "audio" for x in kinds):
+        raise SourceError("No sound")
+    if is_audio_file(url):                       # (the size is that of a source without a picture, which is never used)
+        return {"w": 1280, "h": 720, "fps": 30.0, "exact": False, "sar": 1.0, "audio": True, "start": (sound_info(url) or {"start": 0})["start"], "mono": False, "blocks": False, "still": True}
     try:
         st = next(x for x in kinds if x.get("codec_type") == "video" and not x.get("disposition", {}).get("attached_pic"))
         w, h = int(st["width"]), int(st["height"])
@@ -1644,17 +1679,23 @@ def sound_info(path):
     return _SOUNDS[path][1]
 
 
-def bg_sound(choice, clip, file):
-    """(the file whose sound is behind the recording, why there is none) for the settings bg_audio, bg_image and bg_audio_file."""
-    if choice not in BG_AUDIO[1:]:
-        return None, ""
-    path = os.path.expanduser(str(clip if choice == BG_AUDIO[1] else file).strip())
-    what = "background video" if choice == BG_AUDIO[1] else "audio file"
+def bg_sound(src, layout, clip):
+    """(the file that is the background audio, why there is none) for the settings bg_src, layout and bg_image."""
+    if src == BG_CLIP:
+        path, what = os.path.expanduser(str(clip).strip()), "background video"
+        if layout != LAYOUT_BG:
+            return None, "The sound of the background video is only there with the layout \"Background image\" (Video tab)."
+    else:
+        path, what = named_source(str(src)).removeprefix("url:"), "file"
+        if path and not is_network(path) and path == src and not os.path.isabs(path):
+            return None, "This source is not in the list of Other Sources any more."
     if not path:
         return None, f"No {what} is chosen."
+    if is_network(path):
+        return None, "A network camera cannot be the background audio."
     if not os.path.isfile(path):
         return None, f"The {what} was not found."
-    if choice == BG_AUDIO[1] and (media_info("url:" + path) or {"still": True})["still"]:
+    if src == BG_CLIP and (media_info("url:" + path) or {"still": True})["still"]:
         return None, "The background is a picture: it has no sound."
     return (path, "") if sound_info(path) else (None, f"The {what} has no sound.")
 
@@ -1716,11 +1757,17 @@ def change_source(old, new, name=None):
 
 
 def follow_source(settings, names, new, change=True):
-    """The cameras (1 to 4) of one preset that use an extra source, known by its `names` (name and path). With `change`
-    they use the source under its new name; when it was deleted (None), cameras 2 to 4 are switched off."""
-    used = []
+    """What uses an extra source in one preset: the cameras (1 to 4) and "bg", the background audio. The source is known by its `names`
+    (name and path). With `change` they use it under its new name; when it was deleted (None), cameras 2 to 4 and the background audio
+    are switched off."""
+    used, sound = [], {**settings, **old_background(settings)}
+    if sound.get("bg_src") and sound["bg_src"] in names:
+        if sound.get("bg_on"):
+            used.append("bg")
+        if change:
+            settings.update({"bg_on": bool(sound.get("bg_on")), "bg_src": new} if new else {"bg_on": False, "bg_src": ""})
     if settings.get("device") in names:
-        used.append(1)
+        used.insert(0, 1)
         if change and new:
             settings["device"] = new
     try:
@@ -1731,7 +1778,7 @@ def follow_source(settings, names, new, change=True):
         return used
     for i in mine:
         if rows[i].get("on"):
-            used.append(i + 2)
+            used.insert(len(used) - ("bg" in used), i + 2)
         if change:
             rows[i].update({"dev": new} if new else {"on": False, "dev": ""})
     if mine and change:
@@ -1759,7 +1806,7 @@ def list_extra_inputs():
     """Everything that is not a /dev/video camera: test pictures, capture cards, saved network
     cameras and files."""
     out = list(TEST_SOURCES) + detect_ffmpeg_sources()
-    out += [(x["label"], "url:" + x["url"]) for x in load_custom_inputs()]
+    out += [(x["label"], "url:" + x["url"]) for x in load_custom_inputs() if not is_audio_file(x["url"])]
     return out
 
 
@@ -2167,6 +2214,7 @@ class SoundPlayer:
         self.steady, self.since = steady, since
         self.device, self.volume, self.on, self.log = device, volume, True, log or (lambda text: None)
         self.delay, self.room = max(0.0, delay), room
+        self.behind = False                                      # is it the background audio?
         self.gain = 1.0                                          # the volume of a microphone, which can be over 100%
         self.source, self.proc, self.ended, self.dropped = source, None, False, 0
         self.parts, self.size, self.ready = [], 0, threading.Condition()
@@ -3453,23 +3501,31 @@ class Recorder:
             f"x{i}" for i, r in enumerate(self.xmic) if r["on"].get()]
 
     def sounds_in_use(self):
-        """The selected sounds that are recorded: those that the Sound box of a camera in use asks for. All of them
-        when only sound is recorded, because there is no Sound box then."""
-        keys, ids = self.sounds_ticked(), self._ctl_ids()
+        """The selected sounds that are recorded: those that the Sound box of a camera in use asks for, and the background audio,
+        which is always in the mix. All of them when only sound is recorded, because there is no Sound box then."""
+        keys, ids, behind = self.sounds_ticked(), self._ctl_ids(), ["bg"] if self._bg_sound() else []
         if not ids:
-            return keys
+            return keys + behind
         want = {AUDIO_KEYMAP.get(self.v[AUD_KEYS[min(i, 3)]].get()) for i in ids}
         return [k for k in keys if k in want or "mix" in want or ("mics" in want and k != "sys")] + [
-            f"c{i}" for i in ids if self._own_sound(i)] + (["bg"] if self._bg_sound() else [])
+            f"c{i}" for i in ids if self._own_sound(i)] + behind
 
     def _bg_sound(self):
-        """The file whose sound is behind a recording with the background layout, or None."""
-        if self._solo is not None or self.v["layout"].get() != LAYOUT_BG:
-            return None
-        return bg_sound(*(self.v[k].get() for k in ("bg_audio", "bg_image", "bg_audio_file")))[0]
+        """The file that is the background audio of the recording, or None."""
+        return self._bg_found()[0]
+
+    def _bg_found(self):
+        """(the file, why there is none) of the background audio; (None, "") when it is not used."""
+        if self._solo is not None or not self.v["bg_on"].get():
+            return None, ""
+        return bg_sound(*(self.v[k].get() for k in ("bg_src", "layout", "bg_image")))
 
     def _bg_gain(self):
         return max(0, min(200, int(self.v["bg_gain"].get()))) / 100
+
+    def _bg_delay(self):
+        """Seconds that the background audio is held back."""
+        return self._mic_delay_s({"bg_delay": self.v["bg_delay"].get()}, "bg_delay")
 
     @staticmethod
     def _bg_sound_input(path):
@@ -3697,7 +3753,7 @@ class Recorder:
 
     def _audio_title(self, cam, key):
         what = {"mix": "mix of all sources", "chosen": "mix of all sources", "mics": "mix of the microphones", "mic": "microphone 1",
-                "sys": "system sound", "x0": "microphone 2", "x1": "microphone 3", "x2": "microphone 4"}
+                "sys": "system sound", "x0": "microphone 2", "x1": "microphone 3", "x2": "microphone 4", "bg": "background audio"}
         return f"Camera {cam + 1} sound ({'its own' if is_own(key) else what.get(key, key)})"
 
     def _with_own_tracks(self, outs, akeys):
@@ -3965,8 +4021,8 @@ class Recorder:
         return [x.replace("[m0]", "[m0pre]") for x in fc] + [f"[m0pre]{fx}[m0]"] if fx else fc
 
     def _mic_fx(self, key="mic"):
-        """Filters of the sound effects of a microphone: 'mic' is number 1, 'x0' is number 2..."""
-        return fx_chain(AFX, mic_stacks(self.v["afx_mic"].get())["0" if key == "mic" else str(int(key[1:]) + 1)])
+        """Filters of the sound effects of a microphone ('mic' is number 1, 'x0' is number 2...) or of the background audio."""
+        return fx_chain(AFX, mic_stacks(self.v["afx_mic"].get())["0" if key == "mic" else "bg" if key == "bg" else str(int(key[1:]) + 1)])
 
     def _master_fx(self):
         try:
@@ -4993,7 +5049,7 @@ class Recorder:
     def _add_players(self, cmd, multi, recording=False):
         """The command with one more output for each video file or network camera that is used with its own sound; see
         _start_players. `multi`: the command holds the sources back by their Delay."""
-        self._player_room, self._player_file = {}, None
+        self._player_room, self._player_file, self._player_bg = {}, None, None
         self._player_links, n, ids, more = [], -1, self._ctl_ids(), []
         held = max(0, -int(self._values()["audio_delay"])) / 1000.0 if recording else 0      # the pictures are later: see _build_multi
         for k in [k for k, a in enumerate(cmd) if a == "-i"]:
@@ -5019,11 +5075,12 @@ class Recorder:
         path = self._bg_sound()
         if path:
             n = max((n for n, k in enumerate(k for k, a in enumerate(cmd) if a == "-i") if cmd[k + 1] == path), default=None)
-            if n is None or self.v["bg_audio"].get() != BG_AUDIO[1]:         # it belongs to no picture: see play_file
-                self._player_file, path = (path, held, recording), None
+            if n is None or self.v["bg_src"].get() != BG_CLIP:         # it belongs to no picture: see play_file
+                self._player_file, path = (path, held + self._bg_delay(), recording), None
         if path:
             link = Link()
-            self._player_links.append((link, held))
+            self._player_links.append((link, held + self._bg_delay()))
+            self._player_bg = link
             # What comes ahead must wait in the player: it is what is played while ffmpeg is busy with something else for a moment.
             self._player_room[link] = READ_AHEAD + 1 if "-readrate_initial_burst" in cmd else HEAD_START
             cmd = cmd + ["-map", f"{n}:a:0", "-af", f"volume={self._bg_gain():.2f},aresample=async=1:min_hard_comp=0.005,{AHEAD}", "-ac", "2", "-ar", str(SoundPlayer.RATE),
@@ -5039,6 +5096,7 @@ class Recorder:
             if started:
                 self._players.append(SoundPlayer(link.open(0), self.v["listen_dev"].get(), self.v["listen_vol"].get(), delay, self.lines.put,
                                                  self._player_room.get(link, 0)))
+                self._players[-1].behind = link is self._player_bg
             else:
                 link.close()
         self._player_links, more, self._player_file = [], self._player_file, None
@@ -5046,7 +5104,19 @@ class Recorder:
             path, delay, recording = more
             p = play_file(path, self._bg_gain(), started, self._clock_t0 if recording else None, device=self.v["listen_dev"].get(),
                           volume=self.v["listen_vol"].get(), delay=delay, log=self.lines.put)
-            self._players += [p] if p else []
+            if p:
+                p.behind = True
+                self._players.append(p)
+        self._mute_background()
+
+    def _mute_background(self):
+        """The background audio is only heard with its "Allow preview", which can be changed while it plays."""
+        for p in self._players:
+            p.on = bool(self.v["listen"].get() and (self.v["bg_hear"].get() or not p.behind))
+
+    def files_to_hear(self):
+        """Is there a sound of a video file, of a network camera or behind the recording that "listen" plays?"""
+        return any(is_own(k) or (k == "bg" and self.v["bg_hear"].get()) for k in self.sounds_in_use())
 
     def mics_to_hear(self):
         """{key: (source, gain 0..2, seconds of delay)} of the microphones that "listen" plays: allowed on the Audio tab, and used."""
@@ -5110,7 +5180,7 @@ class Recorder:
     def heard_twice(self):
         """Is the played sound also recorded as part of the system sound?"""
         dev = self.v["listen_dev"].get()
-        return "sys" in self.sounds_in_use() and (any(is_own(k) or k == "bg" for k in self.sounds_in_use()) or self.mics_to_hear()) and (
+        return "sys" in self.sounds_in_use() and (self.files_to_hear() or self.mics_to_hear()) and (
             dev == "default" or dev + ".monitor" == default_monitor())
 
     def _start_preview(self):
@@ -5717,9 +5787,10 @@ class Recorder:
                     chain.insert(-1, f"asetpts=PTS+({moved:.3f})/TB")
             if akeys[j] == "bg":
                 chain[-1] += ":min_hard_comp=0.005"               # (it starts again too)
-                if int(v["audio_delay"]) > 0:
-                    chain.insert(-1, f"asetpts=PTS+({min(5000, int(v['audio_delay'])) / 1000.0:.3f})/TB")
-            if is_mic(akeys[j]) and self._mic_fx(akeys[j]):
+                late = max(0, min(5000, int(v["audio_delay"]))) / 1000.0 + self._bg_delay()
+                if late:
+                    chain.insert(-1, f"asetpts=PTS+({late:.3f})/TB")
+            if (is_mic(akeys[j]) or akeys[j] == "bg") and self._mic_fx(akeys[j]):
                 chain.append(self._mic_fx(akeys[j]))
             if own:                           # its own track is taken before the ducking
                 fc.append(f"[{nums[j]}:a]{','.join(chain)},asplit={own + 1}[i{j}]" + "".join(f"[own{j}_{t}]" for t in range(own)))
@@ -5777,10 +5848,10 @@ class Recorder:
         asrc, adel, akeys = self._sound_sources(v)
         cmd = ["ffmpeg", "-hide_banner", "-nostdin"]
         for (src, _g), d in zip(asrc, adel):
-            cmd += (["-thread_queue_size", "1024"] + (["-itsoffset", f"{d:.3f}"] if d > 0 else [])
-                    + ["-f", "pulse", "-i", src])
+            cmd += self._bg_sound_input(self._bg_sound()) if src is None else (
+                ["-thread_queue_size", "1024"] + (["-itsoffset", f"{d:.3f}"] if d > 0 else []) + ["-f", "pulse", "-i", src])
         outs = self._with_own_tracks(["mix"], akeys) if v["sound_tracks"] else ["mix"]
-        fc, labels = self._sound_graph(v, asrc, akeys, range(len(asrc)), [outs])
+        fc, labels = self._sound_graph({**v, "audio_delay": 0}, asrc, akeys, range(len(asrc)), [outs])      # (that one is for recordings with a picture)
         enc = audio_encoder_args({"acodec": self.v["acodec"].get(), "abitrate": v["abitrate"]})
         cmd += ["-filter_complex", ";".join(fc)]
         base_path, ext = os.path.splitext(out_path)
@@ -5790,7 +5861,7 @@ class Recorder:
             target = out_path
             if key != "mix":
                 k = key.removeprefix("own:")
-                target = unique_path(f"{base_path}_{'system' if k == 'sys' else 'mic1' if k == 'mic' else f'mic{int(k[1:]) + 2}'}{ext}")
+                target = unique_path(f"{base_path}_{'system' if k == 'sys' else 'background' if k == 'bg' else 'mic1' if k == 'mic' else f'mic{int(k[1:]) + 2}'}{ext}")
                 self._out_extras.append(target)
             cmd += ["-map", f"[{labels[key][0]}]"] + enc + [target]
         return cmd
@@ -5854,7 +5925,7 @@ class Recorder:
         # ---- audio inputs
         base = n + (1 if bg_idx is not None else 0)
         behind = bg_idx                               # the background audio: of the clip that is an input already, or of another file
-        if "bg" in akeys and v["bg_audio"] != BG_AUDIO[1]:
+        if "bg" in akeys and v["bg_src"] != BG_CLIP:
             behind, base = base, base + 1
             cmd += self._bg_sound_input(self._bg_sound())
         for (src, _g), d in zip(asrc, adel):
@@ -6035,7 +6106,7 @@ class Recorder:
         self._sync_plan = []
         if self.main_cam() is None:
             return self._build_audio_only(v, out_path)
-        if (self.extra_cams() or self.extra_mics() or v["layout"] == LAYOUT_BG
+        if (self.extra_cams() or self.extra_mics() or v["layout"] == LAYOUT_BG or self._bg_sound()
                 or self._deco_on(self.main_cam() or 0) or any(is_own(k) for k in self.sounds_in_use())
                 or (v["sound_tracks"] and not test and len(self.sounds_in_use()) > 1) or (not test and (
                     self._stream_target(v) or v["hls_on"] or v["dash_on"] or v["whip_on"]
@@ -6778,10 +6849,8 @@ class Recorder:
                 self._log("Sound: " + self._sound_name(key) + ", its own sound.")
             elif key == "bg":
                 self._log(f"Sound: background audio: {os.path.basename(self._bg_sound())}, volume {self._bg_gain() * 100:.0f}%.")
-        if self.v["layout"].get() == LAYOUT_BG:
-            why = bg_sound(*(self.v[k].get() for k in ("bg_audio", "bg_image", "bg_audio_file")))[1]
-            if why:
-                self._log("⚠ No background audio: " + why)
+        if self._bg_found()[1]:
+            self._log("⚠ No background audio: " + self._bg_found()[1])
         for who, label in labels:
             src = self.mic_map.get(label, label)
             info = source_info(src)
@@ -6959,7 +7028,7 @@ class Recorder:
         self._log("Sync: all sources are on one clock. They started after: " + ", ".join(parts) + ".")
         v = self._values()
         held = [(f"Camera {i + 1}", self._vdelay(i)) for i in ids]
-        held += [(n, self._mic_delay_s(v, k)) for n, k, on in (("Microphone 1", "mic_delay", "audio"), ("System sound", "mon_delay", "monitor")) if v[on]]
+        held += [(n, self._mic_delay_s(v, k)) for n, k, on in (("Microphone 1", "mic_delay", "audio"), ("System sound", "mon_delay", "monitor"), ("Background audio", "bg_delay", "bg_on")) if v[on]]
         held += [(f"sound of camera {i + 1}", self._sdelay(i)) for i in ids if self._own_sound(i)]
         held = [f"{n} {s * 1000:.0f} ms" for n, s in held if s]
         if held:

@@ -9,7 +9,6 @@ from PySide6.QtGui import QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import QCheckBox, QLabel, QMenu, QSizePolicy, QSplitter, QToolButton
 from qtbase import (QComboBox, QFileDialog, QGridLayout, QPushButton, QSlider, QVBoxLayout, control_height,
                     QWidget, SettingsPage, VIDEO_UI, PREVIEW_UI, OpenFilter, least_width, widget_get, widget_set)
-from sources import SourceList
 
 
 def fill_combo(cb, items, data=None):
@@ -33,9 +32,10 @@ class EnginePage(SettingsPage):
         return getattr(self.host, "engine", None) if self.host is not None else None
 
 
-class VideoPage(SourceList, EnginePage):
-    """Sources, Other Sources (sources.py), Layout, Appearance and Encoding."""
-    STATIC = (("layout", "LAYOUTS"), ("save_sources", "SAVE_SOURCES"), ("bg_arr", "BG_ARRANGEMENTS"), ("bg_size", "BG_SIZES"), ("bg_audio", "BG_AUDIO"),
+class VideoPage(EnginePage):
+    """Sources, Layout, Appearance and Encoding."""
+    NO_BG = "No background audio"
+    STATIC = (("layout", "LAYOUTS"), ("save_sources", "SAVE_SOURCES"), ("bg_arr", "BG_ARRANGEMENTS"), ("bg_size", "BG_SIZES"),
               ("pip_grid", "PIP_GRIDS"), ("capture", "CAPTURE_MODES"), ("codec", "VIDEO_CODECS"),
               ("preset", "ENC_PRESETS"), ("hwapi", "HW_APIS"), ("rc", "RATE_MODES"),
               ("container", "CONTAINERS"))
@@ -99,7 +99,10 @@ class VideoPage(SourceList, EnginePage):
         self._pip_prev = self.pip_n()
         self.build_pos_grids()
         self.settle()
-        self.connect_sources()
+        cb = self.get("cb_bg_sound")
+        if isinstance(cb, QComboBox):
+            cb.currentIndexChanged.connect(lambda _i: self.pick_bg_sound())
+        self.remember_folds()
         self._filters = []
         for n in (2, 3, 4):                       # the modes of an additional camera are read when its list opens
             for part in ("res", "fps"):
@@ -306,10 +309,12 @@ class VideoPage(SourceList, EnginePage):
         if self.cfg.get("audio"):
             out.append("Microphone 1")
         out += [f"Microphone {i + 2}" for i, r in enumerate(self.extras("mic")) if r["on"]]
-        return out + (["System sound"] if system else [])
+        return out + (["System sound"] if system else []) + (["Background audio"] if self.cfg.get("bg_on") else [])
 
     def sound_label(self, choice):
         m = re.fullmatch(r"Microphone (\d)", choice)
+        if choice == "Background audio" and self.cfg.get("bg_src"):
+            return f"Background audio: {self.mic_name('bg')}"
         if not m:
             return choice
         n = int(m.group(1))
@@ -603,12 +608,32 @@ class VideoPage(SourceList, EnginePage):
         if "bg_image" in self.bound:
             self.bound["bg_image"].setText("")
 
-    def on_bg_audio_browse(self):
-        kinds = " ".join(f"*.{x} *.{x.upper()}" for x in self.core.SOUND_FILES)
-        path, _f = QFileDialog.getOpenFileName(self.widget, "Background audio", self.cfg.get("bg_audio_file") or self.cfg.get("bg_image", ""),
-                                               f"Audio files, and videos with sound ({kinds});;All files (*)", options=QFileDialog.HideNameFilterDetails)
-        if path and "bg_audio_file" in self.bound:
-            self.bound["bg_audio_file"].setText(path)
+    def on_manage_src(self):
+        if self.host is not None:
+            self.host.show_tab("sources")
+
+    def fill_bg_sound(self):
+        """The background audio on the Layout page: the same setting as the one on the Audio tab."""
+        cb = self.get("cb_bg_sound")
+        if not isinstance(cb, QComboBox):
+            return
+        names = self.bg_choices()
+        cb.blockSignals(True)
+        if items_of(cb) != [self.NO_BG] + names:
+            fill_combo(cb, [self.NO_BG] + names, [""] + names)
+        cb.setCurrentIndex(max(0, cb.findData(self.cfg.get("bg_src"))) if self.cfg.get("bg_on") else 0)
+        cb.blockSignals(False)
+        cb.setEnabled(not getattr(self.host, "busy", False))
+
+    def pick_bg_sound(self):
+        name, page = self.get("cb_bg_sound").currentData(), getattr(self.host, "audio", None)
+        for key, value in ([("bg_src", name)] if name else []) + [("bg_on", bool(name))]:
+            self.put_setting(key, value)
+            if page is not None and key in page.bound:
+                widget_set(page.bound[key], value)
+        self.settle()
+        self.refresh()
+        self.changed.emit()
 
     def _centre(self, n):
         for key in (f"mx{n}", f"my{n}"):
@@ -644,6 +669,8 @@ class VideoPage(SourceList, EnginePage):
     def refresh(self):
         super().refresh()
         self.fill_sound()
+        for n in (1, 2, 3, 4):
+            self.tell_fold(f"grp_cam{n}", self.get_setting(f"cam{n}_on"), self.get_setting(f"cam{n}_dev" if n > 1 else "device"))
         core, cfg = self.core, self.cfg
         rows = self.extras("cam")
         ids = self.camera_ids()
@@ -708,14 +735,8 @@ class VideoPage(SourceList, EnginePage):
         for name in ("cfg_bg_image", "btn_bg_browse", "btn_bg_clear", "cfg_bg_margin", "cfg_bg_gap",
                      "cfg_bg_arr", "cfg_bg_size"):
             self.enable(name, bg_on)
-        sound = cfg.get("bg_audio")
-        for name in ("label_bg_gain", "cfg_bg_gain", "val_bg_gain"):
-            self.show(name, sound != core.BG_AUDIO[0])
-        for name in ("label_bg_audio_file", "cfg_bg_audio_file", "btn_bg_audio_browse"):
-            self.show(name, sound == core.BG_AUDIO[2])
-        why = core.bg_sound(sound, cfg.get("bg_image"), cfg.get("bg_audio_file"))[1] if bg_on else ""
-        self.say("lbl_bg_audio_note", why)
-        self.show("lbl_bg_audio_note", bool(why))
+        self.fill_bg_sound()
+        self.say("lbl_bg_audio_note", self.bg_note() or "Its volume, delay and effects are on the Audio and Effects tabs, as for a microphone." if bg_on and cfg.get("bg_on") else "")
         self.enable("cfg_pip_grid", pip and any_cam)
         self.refresh_pos_buttons(pip and any_cam)
         # notes
@@ -723,7 +744,6 @@ class VideoPage(SourceList, EnginePage):
         self.enable("cfg_container", not tracks)
         self.say("lbl_multi_note", self.multi_note(lay, any_cam))
         self.refresh_encoding(tracks)
-        self.refresh_sources()
 
     def save_note(self, saving):
         """What is written besides the joined picture."""
@@ -948,7 +968,7 @@ class PreviewPage(EnginePage):
         if on and mics:
             notes.append("A microphone is played too. Use headphones: near speakers it hears itself, and it echoes or howls. "
                          "If it does, untick its \"Allow preview\" on the Audio tab.")
-        elif on and ready and not any(self.core.is_own(k) or k == "bg" for k in eng.sounds_in_use()):
+        elif on and ready and not eng.files_to_hear():
             allowed = any(r["on"] and r["hear"] for r in eng.mic_rows())
             notes.append("There is nothing to play: no camera has this microphone in its Sound box (Video tab, Sources)." if allowed else
                          "There is nothing to play. For a microphone or a capture card, tick \"Allow preview\" on the Audio tab.")
@@ -987,10 +1007,7 @@ class PreviewPage(EnginePage):
             self.get("grp_ctl").installEventFilter(self)
             split.widget(0).installEventFilter(self)
             self.show_controls(not self.look_of_window().get("controls_hidden"))
-        folded = self.look_of_window().get("folded")
-        for name, head in self.folds.items():
-            head.setChecked(not (isinstance(folded, list) and name in folded))
-            head.toggled.connect(lambda _on: self.keep_look(folded=[n for n, h in self.folds.items() if not h.isChecked()]))
+        self.remember_folds()
 
     def refresh_ctl_list(self):
         cb = self.get("cb_ctl")
@@ -1270,8 +1287,9 @@ class PreviewPage(EnginePage):
             eng._restart_preview()
         elif key in ("listen", "listen_vol", "listen_dev"):
             for p in eng._players:                    # at once; the preview starts again when "listen" is ticked
-                p.on, p.volume = self.cfg["listen"], self.cfg["listen_vol"]
+                p.volume = self.cfg["listen_vol"]
                 p.set_device(self.cfg["listen_dev"])
+            eng._mute_background()
 
     def refresh(self):
         lbl = self.picture()

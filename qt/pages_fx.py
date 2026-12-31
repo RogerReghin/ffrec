@@ -361,11 +361,12 @@ class EffectsPage(SettingsPage):
     WHOLE = "Whole video (the complete layout)"
     MIX = "Everything recorded (final mix)"
     SYSTEM = "System sound (what the computer is playing)"
+    BACK = "Background audio"
 
     def __init__(self, core, cfg, preset, ui_path=EFFECTS_UI, host=None, parent=None):
         self.host = host
         self.fx_target = 0               # a camera number (0..3) or "all"
-        self.mic_target = 0              # a microphone number (0..3) or "all": the final mix
+        self.mic_target = 0              # a microphone number (0..3), "bg": the background audio, or "all": the final mix
         self.job = {}
         self.player = self.playing = None        # the sound that plays, and the button that started it
         self.record_fn, self.apply_fn, self.play_fn = None, None, None   # replaced by the tests
@@ -448,7 +449,7 @@ class EffectsPage(SettingsPage):
         return [("all", self.WHOLE)] + [(i, self.camera_label(i)) for i in self.camera_ids()]
 
     def mic_targets(self):
-        return [("all", self.MIX)] + [(i, self.mic_label(i)) for i in self.mic_ids()]
+        return [("all", self.MIX)] + [(i, self.mic_label(i)) for i in self.mic_ids() + (["bg"] if self.cfg.get("bg_on") else [])]
 
     def refresh_targets(self):
         """The two "Apply to" lists: they follow what is ticked on the Video and the Audio tab."""
@@ -491,8 +492,10 @@ class EffectsPage(SettingsPage):
         self.mic_target = t
         self.fx_sound.reload()
         src = self.get("cb_atest_src")
-        if t != "all" and isinstance(src, QComboBox) and src.findText(self.mic_name(t)) >= 0:
-            src.setCurrentText(self.mic_name(t))     # the sound test follows
+        self.fill_test_sources()
+        name = self.BACK if t == "bg" else self.mic_name(t) if t != "all" else ""
+        if name and isinstance(src, QComboBox) and src.findText(name) >= 0:
+            src.setCurrentText(name)                 # the sound test follows
 
     # ---- the sound test: record once, listen to the original and to the processed sound
     def mic_map(self):
@@ -503,16 +506,28 @@ class EffectsPage(SettingsPage):
         if not isinstance(cb, QComboBox):
             return
         cur = cb.currentText() or self.cfg.get("asource", "")
-        names = list(self.mic_map()) + ([] if "system sound" in self.core.LACKS else [self.SYSTEM])
+        names = list(self.mic_map()) + ([] if "system sound" in self.core.LACKS else [self.SYSTEM]) + ([self.BACK] if self.bg_file() else [])
         cb.blockSignals(True)
         cb.clear()
         cb.addItems(names)
         cb.setCurrentText(cur if cur in names else (self.cfg.get("asource") if self.cfg.get("asource") in names else names[0]))
         cb.blockSignals(False)
 
+    def bg_file(self):
+        """The file that is the background audio, or None."""
+        return self.core.bg_sound(self.cfg.get("bg_src"), self.cfg.get("layout"), self.cfg.get("bg_image"))[0] if self.cfg.get("bg_on") else None
+
+    def bg_input(self):
+        """The same as sound_input for the background audio: a part of its file."""
+        gain = max(0, min(200, int(self.cfg.get("bg_gain", 100))))
+        return ["-stream_loop", "-1", "-i", str(self.bg_file() or ""), "-map", "0:a:0", "-af", f"volume={gain / 100:.2f}"], "the background audio" + (
+            f" (volume {gain}%)" if gain != 100 else "")
+
     def test_input(self):
         """(ffmpeg input with the volume set on the Audio tab, what it is called)."""
         label = self.get("cb_atest_src").currentText()
+        if label == self.BACK:
+            return self.bg_input()
         if label.startswith("System sound"):
             src, shown, gain = self.core.default_monitor(), "the system sound", self.cfg.get("mon_gain", 100)
         else:
@@ -538,10 +553,12 @@ class EffectsPage(SettingsPage):
         """[(whose effects, the list)] for the recording of the sound test, as in a real recording: those of its microphone,
         then those of the final mix. The system sound has only the last ones."""
         label, out = self.job.get("label", ""), []
-        if not label.startswith("System sound"):
+        if label == self.BACK:
+            out = [(self.BACK, self.afx_stack("bg"))]
+        elif not label.startswith("System sound"):
             same = [i for i in self.mic_ids() if self.mic_name(i) == label]
             if self.mic_target in same or not same:  # (the same microphone twice, or one that is not in use: the chosen one)
-                same = [self.mic_target] if self.mic_target != "all" else []
+                same = [self.mic_target] if self.mic_target not in ("all", "bg") else []
             out = [(f"Microphone {i + 1}", self.afx_stack(i)) for i in same[:1]]
         return out + [("Final mix", self.afx_stack("all"))]
 
@@ -565,11 +582,15 @@ class EffectsPage(SettingsPage):
     def learn_input(self):
         """(ffmpeg input, what it is called, filters before the final mix) for the sound that the effects are for. The final mix has no
         microphone of its own: the source of the sound test is taken for it, with the effects of that microphone."""
+        if self.mic_target == "bg":
+            return (*self.bg_input(), [])
         if self.mic_target != "all":
             name = self.mic_name(self.mic_target)
             row = {"src": self.cfg.get("asource"), "gain": self.cfg.get("mic_gain", 100)} if self.mic_target == 0 else self.extras("mic")[self.mic_target - 1]
             return (*self.sound_input(name, self.mic_map().get(name, "default"), row["gain"]), [])
         label = self.get("cb_atest_src").currentText()
+        if label == self.BACK:
+            return (*self.test_input(), self.afx_stack("bg"))
         mics = [] if label == self.SYSTEM else [i for i in self.mic_ids() if self.mic_name(i) == label]
         return (*self.test_input(), self.afx_stack(mics[0]) if mics else [])
 

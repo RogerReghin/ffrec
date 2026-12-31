@@ -18,6 +18,7 @@
    <item>
     <widget class="QGroupBox" name="grp_audio">
      <property name="title"><string>Audio</string></property>
+     <property name="collapsible" stdset="0"><bool>true</bool></property>
      <layout class="QGridLayout" name="gridLayout_audio" columnstretch="0,1,0,0">
       <item row="0" column="0">
        <widget class="QLabel" name="label_codec">
@@ -76,6 +77,7 @@
    <item>
     <widget class="QGroupBox" name="grp_sys">
      <property name="title"><string>System sound</string></property>
+     <property name="collapsible" stdset="0"><bool>true</bool></property>
      <layout class="QGridLayout" name="grid_sys" columnstretch="0,1,0,0">
       <item row="0" column="0">
        <widget class="QLabel" name="label_mon_gain">
@@ -119,6 +121,7 @@
    <item>
     <widget class="QGroupBox" name="grp_mic1">
      <property name="title"><string>Microphone 1</string></property>
+     <property name="collapsible" stdset="0"><bool>true</bool></property>
      <layout class="QGridLayout" name="grid_mic1" columnstretch="0,1,0,0">
       <item row="0" column="0">
        <widget class="QCheckBox" name="cfg_audio">
@@ -178,6 +181,7 @@
    <item>
     <widget class="QGroupBox" name="grp_mic2">
      <property name="title"><string>Microphone 2</string></property>
+     <property name="collapsible" stdset="0"><bool>true</bool></property>
      <layout class="QGridLayout" name="grid_mic2" columnstretch="0,1,0,0">
       <item row="0" column="0">
        <widget class="QCheckBox" name="cfg_mic2_on">
@@ -237,6 +241,7 @@
    <item>
     <widget class="QGroupBox" name="grp_mic3">
      <property name="title"><string>Microphone 3</string></property>
+     <property name="collapsible" stdset="0"><bool>true</bool></property>
      <layout class="QGridLayout" name="grid_mic3" columnstretch="0,1,0,0">
       <item row="0" column="0">
        <widget class="QCheckBox" name="cfg_mic3_on">
@@ -296,6 +301,7 @@
    <item>
     <widget class="QGroupBox" name="grp_mic4">
      <property name="title"><string>Microphone 4</string></property>
+     <property name="collapsible" stdset="0"><bool>true</bool></property>
      <layout class="QGridLayout" name="grid_mic4" columnstretch="0,1,0,0">
       <item row="0" column="0">
        <widget class="QCheckBox" name="cfg_mic4_on">
@@ -348,6 +354,89 @@
          </widget>
         </item>
        </layout>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QGroupBox" name="grp_bg_audio">
+     <property name="title"><string>Background audio</string></property>
+     <property name="collapsible" stdset="0"><bool>true</bool></property>
+     <layout class="QGridLayout" name="grid_bg_audio" columnstretch="0,1,0,0">
+      <item row="0" column="0">
+       <widget class="QCheckBox" name="cfg_bg_on">
+        <property name="text"><string>Use</string></property>
+       </widget>
+      </item>
+      <item row="0" column="1" colspan="2">
+       <widget class="QComboBox" name="cfg_bg_src">
+        <property name="editable"><bool>false</bool></property>
+       </widget>
+      </item>
+      <item row="0" column="3">
+       <widget class="QCheckBox" name="cfg_bg_hear">
+        <property name="text"><string>Allow preview</string></property>
+        <property name="toolTip"><string>The checkbox Listen on the Preview tab then plays it</string></property>
+       </widget>
+      </item>
+      <item row="1" column="0">
+       <widget class="QLabel" name="label_vol_5">
+        <property name="text"><string>Volume</string></property>
+       </widget>
+      </item>
+      <item row="1" column="1">
+       <widget class="QSlider" name="cfg_bg_gain">
+        <property name="minimum"><number>0</number></property>
+        <property name="maximum"><number>200</number></property>
+        <property name="singleStep"><number>5</number></property>
+        <property name="pageStep"><number>5</number></property>
+        <property name="value"><number>100</number></property>
+        <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       </widget>
+      </item>
+      <item row="1" column="2">
+       <widget class="QLabel" name="val_bg_gain">
+        <property name="text"><string>100%</string></property>
+       </widget>
+      </item>
+      <item row="1" column="3">
+       <layout class="QHBoxLayout" name="row_delay_5">
+        <item>
+         <widget class="QLabel" name="label_delay_5">
+          <property name="text"><string>Delay (ms)</string></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QSpinBox" name="cfg_bg_delay">
+          <property name="minimum"><number>0</number></property>
+          <property name="maximum"><number>5000</number></property>
+          <property name="singleStep"><number>50</number></property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+      <item row="2" column="0" colspan="4">
+       <layout class="QHBoxLayout" name="hbox_bg_note" stretch="1,0">
+        <item>
+         <widget class="QLabel" name="lbl_bg_help">
+          <property name="text"><string>A file from Other Sources that is mixed with the other sounds and starts again at its end.</string></property>
+          <property name="wordWrap"><bool>true</bool></property>
+          <property name="styleSheet"><string notr="true">color: gray;</string></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QPushButton" name="btn_manage_src">
+          <property name="text"><string>Manage extra sources…</string></property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+      <item row="3" column="0" colspan="4">
+       <widget class="QLabel" name="lbl_bg_note">
+        <property name="text"><string/></property>
+        <property name="wordWrap"><bool>true</bool></property>
+        <property name="styleSheet"><string notr="true">color: #b45309;</string></property>
+       </widget>
       </item>
      </layout>
     </widget>

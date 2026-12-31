@@ -412,7 +412,7 @@ w.effects.fx_sound.clear()
 each, _mix = sounds(w)
 check("2p a change for one leaves the others", "highpass" in each["srcB"] and "highpass" not in each["srcC"], str(each))
 w.close()
-check("2q broken lists do no harm", all(core.mic_stacks(t) == {str(i): [] for i in range(4)} for t in ("", None, "{", "3", '"x"', "{}")))
+check("2q broken lists do no harm", all(core.mic_stacks(t) == {k: [] for k in ("0", "1", "2", "3", "bg")} for t in ("", None, "{", "3", '"x"', "{}")))
 
 # ------------------------------------------------------------------ 3. the noise reductions
 def afx(f, **p):

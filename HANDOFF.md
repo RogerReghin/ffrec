@@ -8,6 +8,12 @@ Last updated 2026-12-31. Update this file when something here changes.
   `QToolButton` with `MenuButtonPopup` (`btn_detach_more` is gone; its menu has only the cameras, and is taken away when there is one: `refresh` in `qt/pages_video.py`), "Add" and "Presets" of the effects are `QPushButton`s with `setMenu`. Groups that can be closed: `make_collapsible` in
   `qt/qtbase.py`, for every `QGroupBox` with the property `collapsible` in a `.ui` file (it opens and closes without an animation). `keep_room` in `qt/pages_video.py` keeps the window wide enough for the camera
   controls while they are hidden or closed (chosen by the user: showing them must not change the width of the window). The single AppImage is planned for it too, see below.
+- **v1.67.0, background audio and Other Sources** (asked for by the user, 2026-12-31). `SourcesPage` (`qt/sources.py`, `sources_tab.ui`) is a tab. `is_audio_file` tells the type
+  of a source by the ending of its name; such a source is in no camera list. The background audio (`bg_on`, `bg_src`, `bg_gain`, `bg_delay`, `bg_hear`) is still the sound `bg` of
+  `sounds_in_use`, always the last one and always in the mix, whatever the Sound boxes say. Its effects are `"bg"` in `afx_mic`. `old_background` translates the settings
+  `bg_audio` and `bg_audio_file` of older presets, and `list_old_backgrounds` puts their files into the list. Network cameras cannot be the background audio (ffrec would need a
+  `SourceFeed` for them). The background picture or video itself is still chosen with Browse on the Layout page. The name "Other Sources" makes the bar on the left, and with it the
+  smallest window, 38 pixels wider.
 - **v1.66.0 is published** (2026-12-31), the first release for Linux and Windows together: `main` and the tag v1.66.0 are the same commit, and `windows-port` is part of it. The user tried earlier builds
   on both Windows PCs and on the Mac mini of 2011, not the final files, and chose to publish without the tests that were left (see "To check on the real machine").
 - **v1.66.0**, step 2b of `PORTING.md`, the first version for Windows. `native()` in `systems/` turns a finished

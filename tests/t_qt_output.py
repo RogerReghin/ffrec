@@ -187,8 +187,8 @@ write_store()
 win = q.Window(core, UI.parent, "Work", watch=True)
 win.show()
 app.processEvents()
-check("7a window shows the seven tabs", [win.tabs.tabText(i) for i in range(win.tabs.count())] ==
-      ["Preview", "Video", "Audio", "Effects", "Output", "Presets", "Log"] and win.page is not None)
+check("7a window shows the eight tabs", [win.tabs.tabText(i) for i in range(win.tabs.count())] ==
+      ["Preview", "Video", "Audio", "Other Sources", "Effects", "Output", "Presets", "Log"] and win.page is not None)
 check("7b the window title is only ffrec; the bar names the preset", win.windowTitle() == "ffrec" and "Work" in win.lbl_preset.text())
 win.page.get("cfg_template").setText("typed_but_not_saved")
 livedir = tmp / "livedir"
@@ -529,18 +529,20 @@ check("11q an extra microphone that is ticked is usable, the others are not",
       ap.get("cfg_mic2_src").isEnabled() and ap.get("cfg_mic2_gain").isEnabled()
       and not ap.get("cfg_mic3_src").isEnabled() and not ap.get("cfg_mic4_delay").isEnabled())
 ap.get("cfg_mic3_on").setChecked(True)
-groups = [ap.get(n) for n in ("grp_audio", "grp_sys", "grp_mic1", "grp_mic2", "grp_mic3", "grp_mic4")]
-check("11q2 a group for the system sound, above one for each microphone", [g.title() for g in groups] ==
-      ["Audio", "System sound", "Microphone 1", "Microphone 2", "Microphone 3", "Microphone 4"])
+groups = [ap.get(n) for n in ("grp_audio", "grp_sys", "grp_mic1", "grp_mic2", "grp_mic3", "grp_mic4", "grp_bg_audio")]
+check("11q2 a group for the system sound, one for each microphone and one for the background audio", [ap.folds[g.objectName()].text() for g in groups] ==
+      ["Audio", "System sound", "Microphone 1", "Microphone 2", "Microphone 3", "Microphone 4", "Background audio"],
+      str([ap.folds[g.objectName()].text() for g in groups]))
 ap.widget.resize(1000, 900)
 ap.widget.show()
 for key, vol in (("mon", 200), ("mic", 5), ("mic2", 100)):
     ap.get(f"cfg_{key}_gain").setValue(vol)
 app.processEvents()
 check("11q3 in this order", [g.y() for g in groups] == sorted({g.y() for g in groups}))
-check("11q4 each holds its own controls", all(ap.get(w).parentWidget() is g for g, names in zip(groups[1:], (
+check("11q4 each holds its own controls", all(g.isAncestorOf(ap.get(w)) for g, names in zip(groups[1:], (
       ("cfg_mon_gain", "cfg_mon_delay"), ("cfg_audio", "cfg_asource", "cfg_mic_hear", "cfg_mic_gain", "cfg_mic_delay"),
-      *([f"cfg_mic{n}_{f}" for f in ("on", "src", "hear", "gain", "delay")] for n in (2, 3, 4)))) for w in names))
+      *([f"cfg_mic{n}_{f}" for f in ("on", "src", "hear", "gain", "delay")] for n in (2, 3, 4)),
+      ("cfg_bg_on", "cfg_bg_src", "cfg_bg_hear", "cfg_bg_gain", "cfg_bg_delay"))) for w in names))
 sliders = [ap.get(f"cfg_{k}_gain").geometry() for k in ("mon", "mic", "mic2", "mic3", "mic4")]
 check("11q5 the sliders line up with any volume", max(r.x() for r in sliders) - min(r.x() for r in sliders) <= 1
       and max(r.right() for r in sliders) - min(r.right() for r in sliders) <= 1, str([(r.x(), r.right()) for r in sliders]))
@@ -553,6 +555,10 @@ class H:
         self.lines = []
     def log(self, t):
         self.lines.append(t)
+    def _look(self):
+        return {}
+    def keep_look(self, **new):
+        pass
 
 h = H()
 ap = apage(host=h)

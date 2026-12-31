@@ -16,6 +16,8 @@ ICONS = {
     "video": '<rect x="2.5" y="6" width="13" height="12" rx="2"/><path d="M15.5 10.7l6-3.2v9l-6-3.2"/>',
     # a microphone
     "audio": '<rect x="9" y="2.5" width="6" height="11.5" rx="3"/><path d="M5.5 11v.5a6.5 6.5 0 0 0 13 0V11M12 18v3.5M8.5 21.5h7"/>',
+    # a globe: the network, and files
+    "sources": '<circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4.2" ry="9.5"/><path d="M2.5 12h19"/>',
     # a magic wand with sparks
     "effects": '<path d="M3.5 20.5L14 10M11.8 7.8l4.4 4.4M16.5 2.5v3.5M14.75 4.25h3.5M20 8.5v3M18.5 10h3M8 3.5v3M6.5 5h3"/>',
     # an arrow that leaves a tray: the file and the streams

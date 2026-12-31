@@ -87,8 +87,9 @@ def fake(cmd):
                 size = seg[seg.index("-video_size") + 1] if "-video_size" in seg else ""
                 rate = seg[seg.index("-framerate") + 1] if "-framerate" in seg else ""
                 keep = [x for k in ("-thread_queue_size", "-itsoffset") if k in seg for x in (k, seg[seg.index(k) + 1])]
-                src = f"color=0x808080:s={size}:r={rate},realtime" if fmt == "v4l2" else "sine=f=300,arealtime"
-                seg = [x for x in seg if x in ("-nostdin", "-copyts")] + keep + ["-use_wallclock_as_timestamps", "1", "-f", "lavfi", "-i", src]
+                # (the sound has even times from its start on: by the clock at each reading, a late one of 0.1 s was a hole in the recording)
+                src = f"color=0x808080:s={size}:r={rate},realtime" if fmt == "v4l2" else "sine=f=300,arealtime,asetpts=PTS+RTCSTART/(TB*1000000)"
+                seg = [x for x in seg if x in ("-nostdin", "-copyts")] + keep + (["-use_wallclock_as_timestamps", "1"] if fmt == "v4l2" else []) + ["-f", "lavfi", "-i", src]
             out += seg
             seg = []
     return cmd[:start] + out + seg
@@ -383,33 +384,101 @@ def background_sound():
     pic = tmp / "pic.png"
     ff("-f", "lavfi", "-i", "color=blue:s=640x360", "-frames:v", 1, pic)
 
-    # the fields
+    # the fields: one setting, on the Layout page and on the Audio tab
+    song = tmp / "tune.mp3"
+    ff("-f", "lavfi", "-i", "sine=f=880:d=1.5:r=48000", "-c:a", "libmp3lame", song)
+    core.save_custom_inputs([{"label": "Tune", "url": str(song)}, {"label": "Film", "url": str(clip)}, {"label": "Mute", "url": str(mute)}, {"label": "Net", "url": "http://host/x.mp3"}])
     w = make({**BG, "bg_image": str(beep)})
-    v = w.video
-    w.show_tab("video")
-    v.get("cfg_layout").window()
-    shown = lambda: [n for n in ("cfg_bg_audio_file", "btn_bg_audio_browse", "cfg_bg_gain", "val_bg_gain", "lbl_bg_audio_note") if not v.get(n).isHidden()]
-    box, note = v.get("cfg_bg_audio"), v.get("lbl_bg_audio_note")
-    check("12a no background audio by default, and nothing else to set", w.cfg["bg_audio"] == "No background audio" and shown() == [] and [box.itemText(i) for i in range(box.count())] == list(core.BG_AUDIO), str(shown()))
-    box.setCurrentText("Use movie clip's audio")
-    check("12b the clip: a volume", shown() == ["cfg_bg_gain", "val_bg_gain"], f"{shown()} {note.text()}")
+    v, au = w.video, w.audio
+    box, note = v.get("cb_bg_sound"), v.get("lbl_bg_audio_note")
+    items = lambda cb: [cb.itemText(i) for i in range(cb.count())]
+    usable = lambda: [n for n in ("cfg_bg_src", "cfg_bg_hear", "cfg_bg_gain", "cfg_bg_delay") if au.get(n).isEnabled()]
+    check("12a no background audio by default, and nothing else to set", not w.cfg["bg_on"] and box.currentIndex() == 0 and note.isHidden() and usable() == [] and "bg" not in w.engine.sounds_in_use())
+    check("12b the files of Other Sources, audio first, and the sound of the background video", items(box) == ["No background audio", "Tune", "Film", "Mute", core.BG_CLIP] and items(au.get("cfg_bg_src")) == items(box)[1:], f"{items(box)} {items(au.get('cfg_bg_src'))}")
+    check("12b2 an audio file is no camera", "Tune" not in [x for x, _p in core.list_extra_inputs()] and "Film" in [x for x, _p in core.list_extra_inputs()])
+    au.get("cfg_bg_on").setChecked(True)
+    check("12b3 Use takes the first one, like a microphone; the Layout page follows", w.cfg["bg_src"] == "Tune" == box.currentText() == au.get("cfg_bg_src").currentText() and len(usable()) == 4 and w.engine._bg_sound() == str(song), f"{w.cfg['bg_src']} {box.currentText()} {usable()}")
+    box.setCurrentText(core.BG_CLIP)
+    check("12b4 and the other way round", w.cfg["bg_src"] == core.BG_CLIP == au.get("cfg_bg_src").currentText() and w.engine._bg_sound() == str(beep))
     for path, text in ((mute, "has no sound"), (pic, "is a picture"), ("", "No background video"), (tmp / "gone.mp4", "not found")):
         v.get("cfg_bg_image").setText(str(path))
-        check(f"12c it is said that it cannot be used: {text}", text in note.text() and not note.isHidden() and "bg" not in w.engine.sounds_in_use(), note.text())
-    box.setCurrentText("Use alternative audio file")
-    check("12d another file: also a file and a button", shown()[:4] == ["cfg_bg_audio_file", "btn_bg_audio_browse", "cfg_bg_gain", "val_bg_gain"] and "No audio file" in note.text(), f"{shown()} {note.text()}")
-    asked = []
-    old, pages_video.QFileDialog = pages_video.QFileDialog, type("D", (), {"HideNameFilterDetails": 1, "getOpenFileName": staticmethod(lambda *a, **k: (asked.append(a), (str(beep), ""))[1])})
-    v.get("btn_bg_audio_browse").click()
-    pages_video.QFileDialog = old
-    check("12e the file is chosen in a window", w.cfg["bg_audio_file"] == str(beep) and note.isHidden() and all(f"*.{x} " in asked[0][3] for x in ("mp3", "MP3", "flac", "ogg", "wav", "opus", "m4a")) and "All files (*)" in asked[0][3])
-    v.get("cfg_bg_gain").setValue(60)
+        check(f"12c it is said that it cannot be used: {text}", text in note.text() and text in au.get("lbl_bg_note").text() and not note.isHidden() and "bg" not in w.engine.sounds_in_use(), note.text())
+    v.get("cfg_layout").setCurrentText(core.LAYOUT_SIDE)
+    check("12c2 the sound of the background video only with its layout", "Background image" in au.get("lbl_bg_note").text() and "bg" not in w.engine.sounds_in_use(), au.get("lbl_bg_note").text())
+    au.get("cfg_bg_src").setCurrentText("Tune")
+    check("12d a file with every layout", au.get("lbl_bg_note").isHidden() and "bg" in w.engine.sounds_in_use() and str(song) in w.engine.build_command(str(tmp / "o.mp4")))
+    au.get("cfg_bg_gain").setValue(60)
+    au.get("cfg_bg_delay").setValue(400)
+    au.get("cfg_bg_hear").setChecked(False)
     w.save_current()
     kept = json.loads(PRES.read_text())["presets"]["P"]
-    check("12f it is saved", (kept["bg_audio"], kept["bg_audio_file"], kept["bg_gain"]) == ("Use alternative audio file", str(beep), 60) and v.get("val_bg_gain").text() == "60%")
-    v.get("cfg_layout").setCurrentText(core.LAYOUT_SIDE)
-    check("12g only with this layout", "bg" not in w.engine.sounds_in_use())
+    check("12f it is saved", [kept[k] for k in ("bg_on", "bg_src", "bg_gain", "bg_delay", "bg_hear")] == [True, "Tune", 60, 400, False] and au.get("val_bg_gain").text() == "60%", str(kept))
+    fx = w.effects
+    fx.refresh()
+    cb = fx.get("cb_fxmic")
+    check("12f2 it can have effects of its own", cb.findText("Background audio – Tune") > 0, str(items(cb)))
+    cb.setCurrentIndex(cb.findText("Background audio – Tune"))
+    fx.fx_sound.add("volume")
+    graph = " ".join(w.engine.build_command(str(tmp / "o.mp4")))
+    stacks = core.mic_stacks(w.cfg["afx_mic"])
+    check("12f3 they are its own, and in the recording", [bool(stacks[k]) for k in ("0", "bg")] == [False, True] and graph.count(core.fx_chain(core.AFX, stacks["bg"])) == 1, graph)
+    check("12f4 the sound test takes it too", fx.get("cb_atest_src").currentText() == fx.BACK and core.audio_record(fx.test_input()[0], 1)[0] and fx.learn_input()[0] == fx.test_input()[0], str(fx.test_input()))
+    v.get("cfg_aud1").setCurrentIndex(v.get("cfg_aud1").findData("Background audio"))
+    check("12f5 and the Sound of a camera", w.cfg["aud1"] == "Background audio" and w.engine._camera_sound(0, w.engine.sounds_in_use()) == "bg", w.cfg["aud1"])
+    au.get("cfg_bg_on").setChecked(False)
+    check("12g not used: gone everywhere", "bg" not in w.engine.sounds_in_use() and box.currentIndex() == 0 and w.cfg["aud1"] == "None" and cb.findText("Background audio – Tune") < 0 and str(song) not in w.engine.build_command(str(tmp / "o.mp4")))
+
+    # renamed, and deleted
+    au.get("cfg_bg_on").setChecked(True)
+    src = w.sources
+    src.notify, src.confirm = lambda *a: None, lambda *a: True
+    used = lambda: {src.sources().topLevelItem(i).text(0): (src.sources().topLevelItem(i).text(1), src.sources().topLevelItem(i).text(4)) for i in range(src.sources().topLevelItemCount())}
+    w.show_tab("sources")
+    src.refresh_sources()
+    check("12r the list tells the type and the use", used().get("Tune") == ("Audio file", "Background audio") and used()["Film"][0] == "Video file", str(used()))
+    src.rename_source(str(song), "My tune")
+    check("12s it follows a new name", w.cfg["bg_src"] == "My tune" == au.get("cfg_bg_src").currentText() == box.currentText() and w.cfg["bg_on"], w.cfg["bg_src"])
+    check("12s2 an audio file cannot become a camera, or a camera an audio file", "no picture" in src.wrong_source(str(clip), str(song)) and "no picture" in src.wrong_source(str(song), str(clip)))
+    src.refresh_sources(select=str(song))
+    src.on_src_delete()
+    check("12t deleted: not used any more, and it stays like that", (w.cfg["bg_on"], w.cfg["bg_src"]) == (False, "") and not au.get("cfg_bg_on").isChecked() and song.exists() and "My tune" not in items(box), f"{w.cfg['bg_on']} {w.cfg['bg_src']} {items(box)}")
+    src.ask_audio = lambda *a: str(song)
+    src.get("btn_addaudio").click()
+    check("12u added again with its button", used().get("Audio: tune.mp3", ("",))[0] == "Audio file", str(used()))
     close(w)
+
+    # presets from before v1.67.0
+    old = {"bg_audio": core.BG_AUDIO[2], "bg_audio_file": str(song), "bg_gain": 70}
+    core.save_custom_inputs([])
+    w = make({**BG, **old})
+    check("12v an old preset: its file is in Other Sources and in use", [x["url"] for x in core.load_custom_inputs()] == [str(song)] and w.cfg["bg_on"] and w.cfg["bg_src"] == "Audio: tune.mp3" and w.cfg["bg_gain"] == 70 and w.engine._bg_sound() == str(song), w.cfg["bg_src"])
+    close(w)
+    check("12v2 not with another layout, where it was not heard", core.old_background({**old, "layout": core.LAYOUT_SIDE})["bg_on"] is False and core.old_background({**old, "bg_on": True}) == {} == core.old_background({"bg_audio": core.BG_AUDIO[0]})
+          and core.old_background({"layout": core.LAYOUT_BG, "bg_audio": core.BG_AUDIO[1]}) == {"bg_on": True, "bg_src": core.BG_CLIP})
+    preset = {**old, "layout": core.LAYOUT_BG}
+    core.save_custom_inputs([])
+    check("12v3 one that is not loaded follows a deletion, and does not bring the file back", core.follow_source(preset, {"url:" + str(song)}, None) == ["bg"] and preset["bg_on"] is False and core.old_background(preset) == {}, str(preset))
+
+    # with any layout, and without a picture
+    core.save_custom_inputs([{"label": "Tune", "url": str(song)}])
+    TUNE = {"layout": core.LAYOUT_SIDE, "xcams": "[]", "bg_on": True, "bg_src": "Tune"}
+    w = make({**TUNE, **MIC, "sound_tracks": True, "template": "side"})
+    out = record(w, 3)
+    check("12w one camera, a microphone and a file, each in its track", tones(out, 0) == {300, 880} and tones(out, 1) == {300} and tones(out, 2) == {880}, f"{[tones(out, i) for i in range(3)]}")
+    close(w)
+    w = make({**TUNE, "audio": False, "bg_delay": 1500, "template": "late"})
+    out = record(w, 4)
+    a = audio(out)
+    begins = next((i for i, x in enumerate(a) if abs(x) > 1000), 0) / (len(a) / float(info(out)["format"]["duration"]))
+    check("12x its Delay", 1.2 < begins < 1.9, f"{begins:.2f}")
+    close(w)
+    for codec, name in (("AAC", "m4a"), ("FLAC", "flac")):
+        w = make({**TUNE, **MIC, "cam1_on": False, "acodec": codec, "sound_tracks": True, "template": "only_" + name})
+        out = record(w, 3)
+        alone = out.with_name(out.stem + "_background" + out.suffix)
+        check(f"12y only sound, {name}: the mix, and the file by itself", out.suffix == "." + name and tones(out) == {300, 880} and (tones(out, 2) if codec == "AAC" else tones(alone)) == {880}, f"{out} {tones(out)} {w.log_lines[-3:]}")
+        close(w)
+    core.save_custom_inputs([])
 
     # recordings
     for name, cfg, want in (("the clip and a microphone", {**CLIP, **MIC}, {300, 880}), ("only the clip", CLIP, {880}), ("the clip, two cameras and a microphone", {**CLIP, **CAM2, **MIC}, {300, 880})):
@@ -497,6 +566,15 @@ def background_listening():
                 late = max([b for t, b in heard[0].late if t > t0] or [9])
                 lost = [x.dropped for x in w.engine._players]
                 check(f"12p {name}, {'recording' if rec else 'preview'}: {'nothing is left out' if cfg is CLIP else 'the sound goes on'} while ffmpeg is held up", (late < 0.1 or cfg is CLIP) and lost == [0], f"{late:.2f} {lost}")
+            if heard and cfg is not CLIP:
+                w.audio.get("cfg_bg_hear").setChecked(False)
+                pump(1.2)
+                n = len(heard[-1].data)
+                pump(2.2)
+                quiet = max((x for _t, x in heard[-1].data[n:]), default=0)
+                w.audio.get("cfg_bg_hear").setChecked(True)
+                pump(3)
+                check(f"12p2 {name}, {'recording' if rec else 'preview'}: \"Allow preview\" works at once", quiet == 0 and max((x for _t, x in heard[-1].data[n + 20:]), default=0) > 9000, f"{quiet} {len(heard)}")
             if rec:
                 w.engine.stop()
                 pump(20, lambda: w.engine.proc is None and not w.engine.fixing)

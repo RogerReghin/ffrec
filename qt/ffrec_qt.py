@@ -12,13 +12,13 @@ Designer without touching this code. A few naming rules connect the file to ffre
   lbl_<name>      labels that this code fills in: lbl_preview, lbl_one_note, lbl_serve, lbl_whip,
                   lbl_vcam. Any of them (or any other widget) can be deleted in Designer.
   lst_presets     the list of presets (Presets tab; a QListWidget the code cannot work without).
-  lst_sources     the network cameras and video files (Video tab, Other Sources; a QTreeWidget, see sources.py).
+  lst_sources     the network cameras, video files and audio files (Other Sources tab; a QTreeWidget, see sources.py).
 
   cfg_mic<N>_on|src|gain|delay|hear   (N = 2..4) fields of the extra microphones (kept by ffrec in "xmics").
   val_<setting>   label that shows a slider's value (as a percentage).
   txt_log         the log (a QPlainTextEdit; Log tab, required).
 
-Tabs: ui/preview_tab.ui, video_tab.ui, audio_tab.ui, effects_tab.ui, output_tab.ui, log_tab.ui and
+Tabs: ui/preview_tab.ui, video_tab.ui, audio_tab.ui, sources_tab.ui, effects_tab.ui, output_tab.ui, log_tab.ui and
 presets_tab.ui; the bar at the bottom: ui/controls_bar.ui; the dialogs: ui/image_dialog.ui and ui/area_dialog.ui.
 Recording, preview, tests and tools are in ../ffrec.py and run through host.py.
 
@@ -37,6 +37,7 @@ from pages_video import PreviewPage, VideoPage
 from pages_fx import EffectsPage, EffectStackWidget
 from host import Host, normalise
 from navbar import MARGIN, MenuButton, NavBar
+from sources import SourcesPage
 from PySide6.QtCore import Signal
 from PySide6.QtGui import QTextCharFormat, QTextCursor
 import desktop
@@ -178,7 +179,8 @@ class OutputPage(SettingsPage):
 
 # ---------------------------------------------------------------- the Audio tab
 class AudioPage(SettingsPage):
-    """The Audio tab: sound codec, delay and sync, then a group for the system sound and one for each of the microphones 1 to 4."""
+    """The Audio tab: sound codec, delay and sync, then a group for the system sound, one for each of the microphones 1 to 4 and one for the
+    background audio."""
     MIC_COMBOS = ("asource", "mic2_src", "mic3_src", "mic4_src")
 
     def __init__(self, core, cfg, preset, ui_path=AUDIO_UI, host=None, parent=None):
@@ -192,6 +194,24 @@ class AudioPage(SettingsPage):
             if isinstance(cb, QComboBox) and cb.count() == 0:
                 cb.addItems(list(items))
         self.load_mics()
+        self.fill_background()
+
+    def fill_background(self):
+        """The list of what can be the background audio."""
+        cb = self.bound.get("bg_src")
+        if isinstance(cb, QComboBox):
+            names = self.bg_choices()
+            cb.blockSignals(True)
+            if [cb.itemText(i) for i in range(cb.count())] != names:
+                cb.clear()
+                cb.addItems(names)
+            cb.setCurrentIndex(cb.findText(str(self.cfg.get("bg_src") or "")))
+            cb.blockSignals(False)
+            cb.setToolTip(cb.currentText())
+
+    def on_manage_src(self):
+        if self.host is not None:
+            self.host.show_tab("sources")
 
     def after_fill(self):
         self.refresh_mics()                       # saved device names and paths become labels
@@ -202,12 +222,13 @@ class AudioPage(SettingsPage):
                 f = OpenFilter(self.refresh_mics, cb)
                 cb.installEventFilter(f)
                 self._filters.append(f)
+        self.remember_folds()
         self.line_up()
 
     def line_up(self):
         """The sliders of all groups begin and end at the same place, whatever their volume is."""
-        first = [self.get(n) for n in ("label_mon_gain", "cfg_audio", "cfg_mic2_on", "cfg_mic3_on", "cfg_mic4_on", *(f"label_vol_{n}" for n in range(1, 5)))]
-        shown = [self.get(f"val_{n}_gain") for n in ("mon", "mic", "mic2", "mic3", "mic4")]
+        first = [self.get(n) for n in ("label_mon_gain", "cfg_audio", "cfg_mic2_on", "cfg_mic3_on", "cfg_mic4_on", "cfg_bg_on", *(f"label_vol_{n}" for n in range(1, 6)))]
+        shown = [self.get(f"val_{n}_gain") for n in ("mon", "mic", "mic2", "mic3", "mic4", "bg")]
         for group, width in ((first, max((w.sizeHint().width() for w in first if w), default=0)),
                              (shown, max((w.fontMetrics().horizontalAdvance("200%") for w in shown if w), default=0) + 2)):
             for w in group:
@@ -244,6 +265,9 @@ class AudioPage(SettingsPage):
         self.refresh_mics(log=True)
 
     def on_changed(self, key):
+        if key == "bg_on" and self.cfg.get("bg_on") and not self.cfg.get("bg_src"):      # like a microphone: the first one of the list
+            names = [n for n in self.bg_choices() if n != self.core.BG_CLIP] or self.bg_choices()
+            self.put_setting("bg_src", names[0] if names else "")
         if key == "audio_sys" and self.host is not None and self.host.video is not None:
             self.host.video.settle()             # it decides whether the system sound is recorded
 
@@ -268,6 +292,16 @@ class AudioPage(SettingsPage):
             for f in ("src", "gain", "delay", "hear"):
                 self.enable(f"cfg_mic{n}_{f}", row["on"])
             self.enable(f"val_mic{n}_gain", row["on"])
+            self.tell_fold(f"grp_mic{n}", row["on"], row["src"])
+        self.tell_fold("grp_mic1", mic, self.cfg.get("asource"))
+        self.tell_fold("grp_bg_audio", self.cfg.get("bg_on"), self.mic_name("bg"))
+        self.fill_background()
+        for name in ("cfg_bg_src", "cfg_bg_hear", "cfg_bg_gain", "val_bg_gain", "cfg_bg_delay"):
+            self.enable(name, self.cfg.get("bg_on"))
+        note = self.bg_note()
+        if not self.bg_choices():
+            note = "Add an audio file or a video file to the Other Sources first."
+        self.say("lbl_bg_note", note)
 
 
 # ---------------------------------------------------------------- the Log tab
@@ -545,10 +579,10 @@ class ControlsPage(SettingsPage):
 class Window(QMainWindow):
     closed = Signal()                            # the person closed the window: the program ends
     TABS = (("preview", "Preview", "preview_tab.ui"), ("video", "Video", "video_tab.ui"),
-            ("audio", "Audio", "audio_tab.ui"), ("effects", "Effects", "effects_tab.ui"),
+            ("audio", "Audio", "audio_tab.ui"), ("sources", "Other Sources", "sources_tab.ui"), ("effects", "Effects", "effects_tab.ui"),
             ("output", "Output", "output_tab.ui"), ("presets", "Presets", "presets_tab.ui"),
             ("log", "Log", "log_tab.ui"))        # the last one is at the bottom of the bar on the left
-    SETTINGS_TABS = ("preview", "video", "audio", "effects", "output")   # the tabs that show settings
+    SETTINGS_TABS = ("preview", "video", "audio", "sources", "effects", "output")   # the tabs that show settings, or follow them
     CONTROLS = "controls_bar.ui"
     REPOSITORY = "https://github.com/RogerReghin/ffrec"
 
@@ -556,6 +590,10 @@ class Window(QMainWindow):
         super().__init__()
         self.core, self.ui_dir = core, Path(ui_dir)
         store = core.load_store()
+        try:
+            core.list_old_backgrounds(store["presets"])
+        except OSError:                          # (they are used with their path then)
+            pass
         self.preset = preset if preset in store["presets"] else store["current"]
         self.cfg = self._cfg_of(store, self.preset)
         self.pages = {}
@@ -639,6 +677,7 @@ class Window(QMainWindow):
         cfg.update(store["presets"][preset])
         cfg.update(self.core.new_look(store["presets"][preset]))
         cfg.update(self.core.old_layout(store["presets"][preset]))
+        cfg.update(self.core.old_background(store["presets"][preset]))
         if not cfg.get("folder"):
             cfg["folder"] = self.core.default_videos_dir()
         return normalise(self.core, cfg)
@@ -659,6 +698,10 @@ class Window(QMainWindow):
     @property
     def video(self):
         return self.pages.get("video")
+
+    @property
+    def sources(self):
+        return self.pages.get("sources")
 
     @property
     def preview(self):
@@ -769,7 +812,7 @@ class Window(QMainWindow):
     # what cannot be changed while ffmpeg runs
     LOCKED = {"video": None,                     # the whole tab
               "audio": ("mic_gain", "mic_delay", "audio", "monitor", "mon_gain", "mon_delay", "audio_delay", "auto_sync", "sound_tracks",
-                        "asource", "abitrate", "acodec", "mic2", "mic3", "mic4"),
+                        "asource", "abitrate", "acodec", "mic2", "mic3", "mic4", "bg"),
               "output": ("stream", "hls", "dash", "whip", "vcam", "serve", "one_encode", "two_pass")}
 
     def set_busy(self, on):
@@ -854,6 +897,8 @@ class Window(QMainWindow):
             return AudioPage(self.core, self.cfg, self.preset, path, host=self)
         if key == "video":
             return VideoPage(self.core, self.cfg, self.preset, path, host=self)
+        if key == "sources":
+            return SourcesPage(self.core, self.cfg, self.preset, path, host=self)
         if key == "preview":
             return PreviewPage(self.core, self.cfg, self.preset, path, host=self)
         if key == "effects":
@@ -973,7 +1018,7 @@ def main(argv=None):
     ap.add_argument("--dev", action="store_true", help="show the line about the .ui files, with Reload")
     ap.add_argument("--screenshot", metavar="PNG",
                     help="save a picture of the window and quit (of the tab chosen with --tab)")
-    ap.add_argument("--tab", default="preview", help="tab to show first: preview, video, audio, effects, output, presets or log")
+    ap.add_argument("--tab", default="preview", help="tab to show first: preview, video, audio, sources, effects, output, presets or log")
     args = ap.parse_args(argv)
     if args.screenshot:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")

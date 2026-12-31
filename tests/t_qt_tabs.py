@@ -62,7 +62,7 @@ store()
 win = window()
 check("1a all the tab pages loaded without problems", all(not p.problems for p in win.pages.values()) and not win.controls.problems,
       str({k: p.problems for k, p in win.pages.items() if p.problems}))
-check("1b seven pages and the bar", len(win.pages) == 7 and win.controls is not None)
+check("1b eight pages and the bar", len(win.pages) == 8 and win.controls is not None)
 v, pv, fx = win.video, win.preview, win.effects
 
 # ------------------------------------------------ Video: sources
@@ -185,7 +185,7 @@ fx.get("cb_fxcam").setCurrentIndex(1)
 check("6k back on camera 1 the list returns", len(st.stack) == len(d["0"]))
 sd = fx.fx_sound
 sd.add(next(iter(sd.catalog)))
-check("6l sound effects are stored per list", [len(s) for s in json.loads(win.cfg["afx_mic"]).values()] == [1, 0, 0, 0])
+check("6l sound effects are stored per list", [len(s) for s in json.loads(win.cfg["afx_mic"]).values()] == [1, 0, 0, 0, 0])
 fx.get("cb_fxmic").setCurrentIndex(0)
 check("6m the final mix list is another list", fx.mic_target == "all" and sd.stack == [])
 fx.get("cb_fxmic").setCurrentIndex(1)
@@ -277,6 +277,32 @@ for f in sorted(UIDIR.glob("*.ui")):
         if n.startswith("cfg_") and n[4:] not in known and not qtbase.EXTRA_FIELD.match(n):
             unknown.append(f"{f.name}:{n}")
 check("8c every cfg_ name is a setting of ffrec", not unknown, str(unknown))
+
+# ------------------------------------------------ groups that can be closed
+store()
+w3 = window()
+CAMS, SOUNDS = [f"grp_cam{n}" for n in (1, 2, 3, 4)], ["grp_audio", "grp_sys", "grp_mic1", "grp_mic2", "grp_mic3", "grp_mic4", "grp_bg_audio"]
+check("10a every camera, and every group of the Audio tab", sorted(w3.video.folds) == CAMS and sorted(w3.audio.folds) == sorted(SOUNDS), f"{list(w3.video.folds)} {list(w3.audio.folds)}")
+check("10b all are open at first", all(h.isChecked() for p in (w3.video, w3.audio) for h in p.folds.values()))
+w3.show_tab("audio")
+app.processEvents()
+high = w3.audio.get("grp_mic2").height()
+w3.audio.folds["grp_mic2"].click()
+app.processEvents()
+check("10c a click on the title closes one", not w3.audio.get("cfg_mic2_src").isVisible() and w3.audio.get("cfg_mic3_src").isVisible() and w3.audio.get("grp_mic2").height() < high / 2)
+check("10d its title says that it is not used", w3.audio.folds["grp_mic2"].text() == "Microphone 2: not used" and w3.audio.folds["grp_mic3"].text() == "Microphone 3")
+w3.audio.set_value("mic2_src", w3.audio.mic_labels[-1])
+w3.audio.set_value("mic2_on", True)
+check("10e or what it is", w3.audio.folds["grp_mic2"].text() == "Microphone 2: " + w3.audio.mic_labels[-1].replace("&", "&&"), w3.audio.folds["grp_mic2"].text())
+w3.video.folds["grp_cam1"].click()
+w3.preview.folds["grp_flip"].click()
+check("10f so does a camera", w3.video.folds["grp_cam1"].text() == "Camera 1: " + w3.core.shorten(w3.cfg["device"], 50), w3.video.folds["grp_cam1"].text())
+w3.close()
+w3 = window()
+closed = [n for p in (w3.preview, w3.video, w3.audio) for n, h in p.folds.items() if not h.isChecked()]
+check("10g the closed groups of all tabs are remembered", closed == ["grp_flip", "grp_cam1", "grp_mic2"], str(closed))
+check("10h settings of a closed group are kept", w3.audio.collect()["asource"] == w3.cfg["asource"] and w3.audio.extras("mic")[0]["on"])
+w3.close()
 
 # a broken video .ui is reported, the other tabs still work
 broken = tmp / "ui"

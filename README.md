@@ -32,7 +32,8 @@ don't need to know ffmpeg. It is free, open source, and needs no account.
 - Record an interview or a podcast with several cameras and microphones, and keep each one in its own file or track for editing.
 - Stream to YouTube, Twitch or your own server, and keep a recording at the same time.
 - Record a game console or another device through an HDMI capture card.
-- Record only sound, with noise reduction and an even volume.
+- Record only sound, such as a podcast or a voice-over, without any camera or screen.
+- Put music behind a recording.
 
 ## Features
 
@@ -46,6 +47,8 @@ don't need to know ffmpeg. It is free, open source, and needs no account.
 | Video files | Used like a camera; they start again at their end |
 | Test pictures | Colour bars, a moving test card, black |
 
+Network cameras, video files and audio files are kept in one list, on the *Other Sources* tab, for all presets.
+
 - Up to **four at once**. Each has its own resolution, FPS, delay and sound.
 - Network cameras and video files can be paused during a recording, while everything else goes on.
 
@@ -55,7 +58,6 @@ don't need to know ffmpeg. It is free, open source, and needs no account.
 - Picture-in-picture places from a 2x2 to a 5x5 grid, with fine positioning.
 - Shapes for each camera: rectangle, rounded rectangle, ellipse, circle, or your own picture frame (a PNG with a transparent opening), with borders and a
   colored box.
-- *Also save each source*: besides the joined video, every camera in its own file or its own track.
 
 ### Camera controls
 
@@ -66,17 +68,38 @@ don't need to know ffmpeg. It is free, open source, and needs no account.
 ### Sound
 
 - Up to **four microphones** and the **system sound**, each with its own volume and delay.
-- Background audio from a video or from another audio file.
+- **Background audio**: music or any other sound from an audio or video file. It is set up like a microphone, and starts again at its end.
 - A choice of sound for each camera: a microphone, a mix, its own sound, or none.
-- *Each sound in its own track*, after the mix, for video editors.
 - Ducking: the system sound gets lower while somebody speaks.
 - Listen to the sources while you preview or record.
-- Recordings of **only sound**: `.m4a`, `.opus`, `.flac` or `.mp3`.
 - Pictures and sounds are kept in sync automatically.
+
+### Recording only sound
+
+With no camera or screen in use, ffrec is a sound recorder:
+
+- It records the microphones, the system sound and the background audio, with their volume, delay and effects.
+- Files: `.m4a` (AAC), `.opus`, `.flac` (without loss) or `.mp3`.
+- Besides the mix, each sound can be saved by itself: as a track of the `.m4a`, or as a file of its own with the other types.
+
+### Separate files and tracks, for editing
+
+Besides the joined video, ffrec can save every source by itself in the same recording. All of them start at the same moment, so they fit together in a
+video editor.
+
+| Setting | What you get |
+|---|---|
+| *Also save each source*: **In separate files** | A folder with the joined video and one file for each camera (`_cam1`, `_cam2`…) |
+| *Also save each source*: **In separate tracks (mkv)** | One `.mkv` file. Its first tracks are the joined video and its sound, followed by those of each camera |
+| *The background too* | The background picture or video as well, with the background audio |
+| *Also record each sound in its own track* | After the mix, one track for each microphone, the system sound and the background audio |
+
+- Each camera is saved at its full size, with its zoom, flip and effects, but without shape, box and position, and with the sound chosen for it.
+- Every source is one more video to encode at the same time, so this needs a faster computer.
 
 ### Effects
 
-Picture effects work on one camera or on the whole video. Sound effects work on one microphone or on the final mix. You can put them in any order, and
+Picture effects work on one camera or on the whole video. Sound effects work on one microphone, on the background audio or on the final mix. You can put them in any order, and
 start from a preset.
 
 | Group | Effects |
@@ -202,6 +225,13 @@ python3 -m venv --system-site-packages .venv
 4. **Output tab:** choose the folder and the name of the files. Without a choice, they go to your Videos folder.
 5. Press **Start recording**, and **Stop** at the end. *Open video* plays the result.
 
+**Only sound:** untick *Use* on all cameras (Video tab), and choose the type of file under *Sound codec* (Audio tab). There you can also tick the system sound.
+
+**Separate files or tracks:** choose them at *Also save each source* (Video tab, *Layout*). For the sounds, tick *Also record each sound in its own track*
+(Audio tab).
+
+**Background music:** add the file with *Add audio file* (Other Sources tab), then tick *Use* under *Background audio* (Audio tab).
+
 On Wayland, your desktop asks which screen or window to share. *Choose what to share…* asks again.
 
 Settings are saved in the current preset. To keep several setups, create more on the **Presets** tab.
@@ -211,8 +241,9 @@ Settings are saved in the current preset. To keep several setups, create more on
 | Tab | What is there |
 |---|---|
 | Preview | Live preview, camera controls, listening |
-| Video | Cameras and other sources, layout, appearance, encoding |
-| Audio | Microphones, system sound, sound codec, sync |
+| Video | Cameras and screens, layout, appearance, encoding |
+| Audio | Microphones, system sound, background audio, sound codec, sync |
+| Other Sources | The list of network cameras, video files and audio files |
 | Effects | Picture and sound effects, noise learning, sound test |
 | Output | Folder, file name, live streaming, HLS, DASH, WHIP, virtual webcam |
 | Presets | Create, load, rename, clone and delete presets |
@@ -248,7 +279,7 @@ The options choose how the window opens. **A recording cannot be started from th
 | Option | What it does |
 |---|---|
 | `--preset NAME` | Open with this preset. If there is none with that name, the current one is used |
-| `--tab TAB` | Open on this tab: `preview`, `video`, `audio`, `effects`, `output`, `presets` or `log` |
+| `--tab TAB` | Open on this tab: `preview`, `video`, `audio`, `sources`, `effects`, `output`, `presets` or `log` |
 | `--presets FILE` | Use this presets file instead of your own, for example to try something without changing your presets |
 | `--screenshot PNG` | Save a picture of the window, with the tab chosen by `--tab`, and quit |
 | `-h`, `--help` | List the options. `ffrec.exe` shows nothing, because it has no console |

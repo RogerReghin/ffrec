@@ -56,8 +56,8 @@ def normalise(core, cfg):
     pick("acodec", core.AUDIO_CODECS, "AAC")
     pick("bg_arr", core.BG_ARRANGEMENTS)
     pick("bg_size", core.BG_SIZES)
-    pick("bg_audio", core.BG_AUDIO)
     clamp(("bg_gain",), 0, 200)
+    clamp(("bg_delay",), 0, 5000)
     pick("stream_res", core.STREAM_RES)
     pick("layout", core.LAYOUTS, core.LAYOUTS[0])
     pick("save_sources", core.SAVE_SOURCES)
@@ -365,7 +365,7 @@ class Host(QObject):
         self._pv_win = self._pv_label_d = None
         self.cam_win, self._cam_taps, self._cam_readers, self._cam_sizes = {}, {}, {}, {}
         self._players, self._player_links = [], []   # the sound that is played (SoundPlayer)
-        self._player_file = None                     # the background audio that play_file will play
+        self._player_file = self._player_bg = None   # the background audio that play_file will play, or its link with ffmpeg
         self._mics, self._mics_seen = {}, 0          # the microphones that are played, see _follow_mics
         self._enc_hist, self._rec_t0, self._lag_min, self._stop_target = [], 0.0, None, None
         self._cam_photos, self._box_after, self._modes_cache, self._out_extras = {}, None, {}, []
@@ -767,7 +767,7 @@ class Host(QObject):
                 + c.BOX_KEYS + c.BOXS_KEYS + c.POS_KEYS + c.SHAPE_KEYS + c.FRAME_KEYS + c.ROUND_KEYS + c.BSIZE_KEYS
                 + c.MX_KEYS + c.MY_KEYS)
         if self.v["listen"].get():               # also what is heard
-            keys += ("listen",) + c.AUD_KEYS + c.SDELAY_KEYS + c.VDELAY_KEYS + ("bg_audio", "bg_audio_file", "bg_gain")
+            keys += ("listen",) + c.AUD_KEYS + c.SDELAY_KEYS + c.VDELAY_KEYS + ("bg_on", "bg_src", "bg_gain", "bg_delay")
         view = ("zoom_mode", "zoom_digital", "pan_x", "pan_y", "flip_h", "flip_v")
         return ([self.v[k].get() for k in keys], [r for r in self.extras("cam") if r["on"]],
                 [[cam["cfg"][k] for k in view] for cam in self.cams])
@@ -780,6 +780,7 @@ class Host(QObject):
             if i not in ids or len(ids) < 2:
                 self._close_cam_window(i, restart=False)
         self._mics_seen = 0                      # (the microphones that are played: at the next tick)
+        self._mute_background()
         if (self.preview_proc and not self.proc and not self.test_proc
                 and self.preview_state() != self._pv_state):
             self._schedule_preview_restart()

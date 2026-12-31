@@ -110,7 +110,7 @@
          <item>
           <widget class="QCheckBox" name="cfg_listen">
            <property name="text"><string>Listen to the sound</string></property>
-           <property name="toolTip"><string>Plays, together with the preview: the microphones and capture cards with &quot;Allow preview&quot; (Audio tab), the sound of every camera whose Sound is its own (Video tab, Sources) and the background audio (Video tab, Layout)</string></property>
+           <property name="toolTip"><string>Plays, together with the preview: the microphones and capture cards with &quot;Allow preview&quot; (Audio tab), the sound of every camera whose Sound is its own (Video tab, Sources) and the background audio with &quot;Allow preview&quot; (Audio tab)</string></property>
           </widget>
          </item>
          <item>

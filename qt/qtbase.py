@@ -349,7 +349,12 @@ def make_collapsible(box):
         if box.minimumWidth() != width:
             box.setMinimumWidth(width)
     head.keep_width = keep_width
-    head.toggled.connect(lambda on: (body.setVisible(on), keep_width()))
+    head.toggled.connect(lambda on: (body.setVisible(on), keep_width(), tell()))
+    title, head.holds = box.title() or head.text(), ""
+
+    def tell():                                  # a closed group says what is in it, see tell_fold
+        head.setText(title if head.isChecked() or not head.holds else title + ": " + head.holds.replace("&", "&&"))
+    head.tell = tell
     return head
 
 
@@ -454,8 +459,8 @@ class SettingsPage(UiPage):
         self.bind_actions()
 
     def any_sound(self):
-        """Is at least one microphone, or the system sound, recorded?"""
-        return bool(self.cfg.get("audio") or self.cfg.get("monitor") or any(r["on"] for r in self.extras("mic")))
+        """Is at least one microphone, the system sound or the background audio recorded?"""
+        return bool(self.cfg.get("audio") or self.cfg.get("monitor") or any(r["on"] for r in self.extras("mic")) or self.cfg.get("bg_on"))
 
     # ---- the additional cameras and microphones live inside cfg["xcams"] / cfg["xmics"]
     def extra_defaults(self, kind):
@@ -492,10 +497,53 @@ class SettingsPage(UiPage):
         return ([0] if self.cfg.get("audio") else []) + [i + 1 for i, r in enumerate(self.extras("mic")) if r["on"]]
 
     def mic_name(self, i):
+        if i == "bg":
+            return str(self.cfg.get("bg_src", "")).removeprefix("url:")
         return self.cfg.get("asource", "") if i == 0 else self.extras("mic")[i - 1]["src"]
 
+    def bg_choices(self):
+        """What can be the background audio: the audio files and video files of Other Sources, and the sound of the background video when
+        there is one. A choice that is no longer there stays in the list, and bg_note says why it cannot be used."""
+        core, now = self.core, str(self.cfg.get("bg_src") or "")
+        items = sorted((x for x in core.load_custom_inputs() if not core.is_network(x["url"])), key=lambda x: (not core.is_audio_file(x["url"]), core.natural_key(x["label"])))
+        names = [x["label"] for x in items]
+        clip = os.path.expanduser(str(self.cfg.get("bg_image") or "").strip())
+        if now == core.BG_CLIP or (self.cfg.get("layout") == core.LAYOUT_BG and clip and not (core.media_info("url:" + clip) or {"still": True})["still"]):
+            names.append(core.BG_CLIP)
+        return names + ([now] if now and now not in names else [])
+
+    def bg_note(self):
+        """Why the background audio cannot be heard, or ""."""
+        if not self.cfg.get("bg_on"):
+            return ""
+        return self.core.bg_sound(self.cfg.get("bg_src"), self.cfg.get("layout"), self.cfg.get("bg_image"))[1]
+
     def mic_label(self, i):
-        return f"Microphone {i + 1} – {self.mic_name(i)}"
+        return ("Background audio" if i == "bg" else f"Microphone {i + 1}") + f" – {self.mic_name(i)}"
+
+    # ---- the groups that can be closed (make_collapsible)
+    def remember_folds(self):
+        """The groups that were closed are closed again. The window keeps one list for all tabs."""
+        host = getattr(self, "host", None)
+        closed = host._look().get("folded") if host is not None else None
+        for name, head in self.folds.items():
+            head.setChecked(not (isinstance(closed, list) and name in closed))
+            head.toggled.connect(lambda _on: self.keep_folds())
+
+    def keep_folds(self):
+        host = getattr(self, "host", None)
+        if host is None:
+            return
+        old = host._look().get("folded")
+        others = [n for n in old if n not in self.folds] if isinstance(old, list) else []
+        host.keep_look(folded=others + [n for n, h in self.folds.items() if not h.isChecked()])
+
+    def tell_fold(self, name, used, what):
+        """What the title of this group says while it is closed."""
+        head = self.folds.get(name)
+        if head is not None:
+            head.holds = (self.core.shorten(str(what or ""), 50) or "nothing chosen") if used else "not used"
+            head.tell()
 
     def get_setting(self, key):
         m = re.match(r"^(mic|cam)([2-4])_(\w+)$", key)

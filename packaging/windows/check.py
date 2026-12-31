@@ -103,7 +103,7 @@ if exe:
     check("ffrec.exe has its icon, the red dot, in every size", all(c and c[0] > 170 and c[1] < 90 and c[2] < 90 for c in seen.values()), str(seen))
 # (on a desktop the pictures have the letters of Windows; "offscreen" has none there)
 env["QT_QPA_PLATFORM"] = "windows" if exe else "offscreen"
-for tab in ("preview", "video", "audio", "effects", "output", "presets"):
+for tab in ("preview", "video", "audio", "sources", "effects", "output", "presets"):
     pic = pictures / f"{tab}.png"
     pic.unlink(missing_ok=True)
     try:

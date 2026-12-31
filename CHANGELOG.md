@@ -11,6 +11,16 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 - "Show camera controls": the right side of the controls was cut off until the window was resized. The window always has room for them now, also while they are hidden.
 - "Preview FPS" is at the right edge of its row.
 - "Add" and "Presets" in the Effects tab are buttons with a menu, with the same arrow as the lists.
+- "Other Sources" is a tab of its own, below Audio (it was a page of the Video tab). Every other row of its list has another color, and the columns can
+  be made wider and narrower with the mouse. ffrec remembers their widths.
+- New in "Other Sources": audio files (mp3, flac, ogg...), with the button "Add audio file". They are not cameras; they are for the background audio.
+- Background audio is like one more microphone now: a group on the Audio tab, after Microphone 4, with "Use", "Allow preview", Volume and Delay, and with sound
+  effects of its own (Effects tab, "Apply to"). Its source is an audio file or a video file from "Other Sources". It works with every layout and in recordings
+  of only sound; before, only with the "Background image" layout. There, the same setting is a list instead of two file fields; "Sound of the background
+  video" is still one of the choices. Presets keep their background audio, and its file is added to "Other Sources".
+- The cameras (Video tab, Sources) and all groups of the Audio tab can be closed with a click on their title. A closed one says what it holds, such as
+  "Microphone 2: not used". ffrec remembers which ones are closed.
+- `README.md` is new: what ffrec does, all its features, how to install and use it on Linux and Windows, and the command line options.
 
 ## v1.66.0
 - ffrec is for Linux and for Windows from now on, with the same version for both.

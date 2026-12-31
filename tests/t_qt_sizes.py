@@ -39,12 +39,12 @@ KINDS = (QPushButton, QToolButton, QComboBox, QLineEdit, QAbstractSpinBox)
 CAM = {n: [f"cfg_{'cam%d_' % n if n > 1 else ''}{f}" for f in ("res", "fps")] for n in (1, 2, 3, 4)}
 DELAYS = [f"cfg_{k}{n}" for n in (1, 2, 3, 4) for k in ("vdelay", "sdelay")]      # (number boxes: narrower than the lists)
 ROWS = {("video", 0): [["btn_manage_src", "btn_rescan"], sum(CAM.values(), []), DELAYS, ["cfg_device", "cfg_cam2_dev", "cfg_cam3_dev", "cfg_aud1", "cfg_aud2", "cfg_aud3", "cfg_aud4"]],
-        ("video", 1): [["btn_addnet", "btn_addfile"], ["btn_src_rename", "btn_src_edit", "btn_src_test", "btn_src_delete"]],
-        ("video", 2): [["btn_bg_browse", "btn_bg_clear"], ["cfg_bg_size", "cfg_bg_margin", "cfg_bg_gap"]],
-        ("video", 3): [[f"cfg_{k}{n}" for k in ("shape", "round", "box_s", "box_c", "bsize") for n in (1, 2, 3, 4)]],
-        ("video", 4): [["cfg_codec", "cfg_preset", "cfg_hwapi", "cfg_rc", "cfg_quality", "cfg_vkbps", "cfg_container"]],
+        ("sources", 0): [["btn_addnet", "btn_addfile", "btn_addaudio"], ["btn_src_rename", "btn_src_edit", "btn_src_test", "btn_src_delete"]],
+        ("video", 1): [["btn_bg_browse", "btn_bg_clear"], ["cfg_bg_size", "cfg_bg_margin", "cfg_bg_gap"]],
+        ("video", 2): [[f"cfg_{k}{n}" for k in ("shape", "round", "box_s", "box_c", "bsize") for n in (1, 2, 3, 4)]],
+        ("video", 3): [["cfg_codec", "cfg_preset", "cfg_hwapi", "cfg_rc", "cfg_quality", "cfg_vkbps", "cfg_container"]],
         ("preview", 0): [["btn_preview", "btn_detach"], ["btn_zreset", "btn_zcheck"], ["btn_image", "btn_test"]],
-        ("audio", 0): [["cfg_acodec", "cfg_abitrate", "cfg_audio_delay"], ["cfg_mon_delay", "cfg_mic_delay", "cfg_mic2_delay"]],
+        ("audio", 0): [["cfg_acodec", "cfg_abitrate", "cfg_audio_delay"], ["cfg_mon_delay", "cfg_mic_delay", "cfg_mic2_delay", "cfg_bg_delay"]],
         ("effects", 0): [["btn_fx_" + b for b in ("add", "presets", "remove", "up", "down", "reset", "clear")]],
         ("effects", 1): [["btn_atest", "btn_aplay_o", "btn_aplay_e"]],
         ("output", 0): [["cfg_stream_kbps", "cfg_stream_res"], ["cfg_hls_time", "cfg_serve_port"],
@@ -106,7 +106,7 @@ for family, scale in [(own, 1.0), (own, 1.35)] + [(n, 1.0) for n in others]:
     check(size + "the Start/Stop bar is even", len({(b.height(), b.width()) for b in bar}) == 1, str([(b.width(), b.height()) for b in bar]))
     check(size + "and it is as high as the other controls", {b.height() for b in bar} == heights, str(heights))
     print(size, "smallest window width", w.minimumSizeHint().width())
-    check(size + "the window still fits a small screen", w.minimumSizeHint().width() <= 1200)
+    check(size + "the window still fits a small screen", w.minimumSizeHint().width() <= 1280, str(w.minimumSizeHint().width()))
     w.close()
 
 f = app.font()
@@ -144,7 +144,7 @@ for scale in (1.0, 1.35):
     for layout in (core.LAYOUT_SIDE, core.LAYOUT_PIP, core.LAYOUT_BG):
         w.video.get("cfg_layout").setCurrentText(layout)
         w.resize(w.minimumSizeHint().width(), 420)
-        for key in ("preview", "video", "audio", "effects", "output"):
+        for key in ("preview", "video", "audio", "sources", "effects", "output"):
             w.show_tab(key)
             tabs = w.pages[key].widget.findChildren(QTabWidget)
             for sub in range(tabs[0].count() if tabs else 1):

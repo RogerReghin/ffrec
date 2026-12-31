@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>SourcesTab</class>
+ <widget class="QWidget" name="SourcesTab">
+  <layout class="QVBoxLayout" name="layout_root">
+   <item>
+    <layout class="QHBoxLayout" name="row_other_top" stretch="1,0,0,0">
+     <item>
+      <widget class="QLabel" name="lbl_other_help">
+       <property name="text"><string>Network cameras and video files can be used as a camera: choose them on the Video tab. Audio files, and the sound of video files, can be the background audio: choose it on the Audio tab.</string></property>
+       <property name="wordWrap"><bool>true</bool></property>
+       <property name="styleSheet"><string notr="true">color: gray;</string></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="btn_addnet">
+       <property name="text"><string>＋ Add network camera</string></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="btn_addfile">
+       <property name="text"><string>＋ Add video file</string></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="btn_addaudio">
+       <property name="text"><string>＋ Add audio file</string></property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QTreeWidget" name="lst_sources">
+     <property name="rootIsDecorated"><bool>false</bool></property>
+     <property name="alternatingRowColors"><bool>true</bool></property>
+     <property name="uniformRowHeights"><bool>true</bool></property>
+     <property name="allColumnsShowFocus"><bool>true</bool></property>
+     <column><property name="text"><string>Name</string></property></column>
+     <column><property name="text"><string>Type</string></property></column>
+     <column><property name="text"><string>Address or path</string></property></column>
+     <column><property name="text"><string>Status</string></property></column>
+     <column><property name="text"><string>In use</string></property></column>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="row_other_buttons">
+     <item>
+      <widget class="QPushButton" name="btn_src_rename">
+       <property name="text"><string>Rename</string></property>
+       <property name="toolTip"><string>Change the name of the selected source in the lists. Leave it empty for the automatic name.</string></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="btn_src_edit">
+       <property name="text"><string>Edit</string></property>
+       <property name="toolTip"><string>Change the address or path of the selected source</string></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="btn_src_test">
+       <property name="text"><string>Test connection</string></property>
+       <property name="toolTip"><string>Connect to the selected network camera, or read the selected file, and show the result under Status</string></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="btn_src_delete">
+       <property name="text"><string>Delete</string></property>
+       <property name="toolTip"><string>Take the selected source off the list. The file itself is not deleted.</string></property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="spacer_other"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QLabel" name="lbl_other_hint">
+     <property name="text"><string>Double-click (or F2) a name or an address to change it in the list; for a file, the window to choose files opens. A network camera is tested when it is added, changed or used as a camera, and with Test connection. A file is played again and again. Drag the line between two titles to change the width of a column.</string></property>
+     <property name="wordWrap"><bool>true</bool></property>
+     <property name="styleSheet"><string notr="true">color: gray;</string></property>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>
