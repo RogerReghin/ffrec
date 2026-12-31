@@ -28,6 +28,52 @@ def check(name, cond, extra=""):
             print(f"::error title=The Windows package::{name}")
 
 
+def icon_pictures(program):
+    """{what: the pixel in the middle of the icon of a program, as (red, green, blue)}: in the sizes of the taskbar, and as the desktop of Windows shows it."""
+    import ctypes
+    from ctypes import wintypes as w
+    user, gdi, shell = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32"), ctypes.WinDLL("shell32")
+
+    class Info(ctypes.Structure):                # SHFILEINFOW
+        _fields_ = [("icon", w.HICON), ("number", ctypes.c_int), ("attributes", w.DWORD), ("name", w.WCHAR * 260), ("kind", w.WCHAR * 80)]
+
+    class Header(ctypes.Structure):              # BITMAPINFOHEADER
+        _fields_ = [("size", w.DWORD), ("w", w.LONG), ("h", w.LONG), ("planes", w.WORD), ("bits", w.WORD), ("rest", w.DWORD * 6)]
+    user.PrivateExtractIconsW.argtypes = [w.LPCWSTR, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.POINTER(w.HICON), ctypes.POINTER(w.UINT), w.UINT, w.UINT]
+    user.DrawIconEx.argtypes = [w.HDC, ctypes.c_int, ctypes.c_int, w.HICON, ctypes.c_int, ctypes.c_int, w.UINT, w.HBRUSH, w.UINT]
+    user.DestroyIcon.argtypes = [w.HICON]
+    shell.SHGetFileInfoW.argtypes, shell.SHGetFileInfoW.restype = [w.LPCWSTR, w.DWORD, ctypes.POINTER(Info), w.UINT, w.UINT], ctypes.c_size_t
+    gdi.CreateCompatibleDC.argtypes, gdi.CreateCompatibleDC.restype = [w.HDC], w.HDC
+    gdi.CreateDIBSection.argtypes = [w.HDC, ctypes.POINTER(Header), w.UINT, ctypes.POINTER(ctypes.c_void_p), w.HANDLE, w.DWORD]
+    gdi.CreateDIBSection.restype = w.HBITMAP
+    gdi.SelectObject.argtypes, gdi.SelectObject.restype = [w.HDC, w.HGDIOBJ], w.HGDIOBJ
+    gdi.DeleteObject.argtypes, gdi.DeleteDC.argtypes = [w.HGDIOBJ], [w.HDC]
+
+    def middle(icon, size):
+        bits, dc = ctypes.c_void_p(), gdi.CreateCompatibleDC(None)
+        bitmap = gdi.CreateDIBSection(dc, ctypes.byref(Header(40, size, -size, 1, 32)), 0, ctypes.byref(bits), None, 0)
+        old = gdi.SelectObject(dc, bitmap)
+        user.DrawIconEx(dc, 0, 0, icon, size, size, 0, None, 3)
+        gdi.GdiFlush()
+        blue, green, red = ctypes.string_at(bits.value + (size // 2 * size + size // 2) * 4, 3)
+        gdi.SelectObject(dc, old)
+        gdi.DeleteObject(bitmap)
+        gdi.DeleteDC(dc)
+        user.DestroyIcon(icon)
+        return red, green, blue
+    out = {}
+    for size in (16, 24, 32, 48):
+        icon, number = w.HICON(), w.UINT()
+        got = user.PrivateExtractIconsW(str(program), 0, size, size, ctypes.byref(icon), ctypes.byref(number), 1, 0)
+        out[size] = middle(icon, size) if got == 1 and icon.value else None
+    ctypes.OleDLL("ole32").CoInitialize(None)
+    for what, flags, size in (("desktop, large", 0x100, 32), ("desktop, small", 0x101, 16)):                     # SHGFI_ICON, SHGFI_SMALLICON
+        info = Info()
+        got = shell.SHGetFileInfoW(str(program), 0, ctypes.byref(info), ctypes.sizeof(info), flags)
+        out[what] = middle(info.icon, size) if got and info.icon else None
+    return out
+
+
 work = Path(tempfile.mkdtemp(prefix="ffrec câmera "))
 pictures = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else work / "pictures"
 pictures.mkdir(parents=True, exist_ok=True)
@@ -52,6 +98,9 @@ if exe:
     r = subprocess.run([home / "ffmpeg/ffmpeg.exe", "-hide_banner", "-encoders"], capture_output=True, text=True, env=env)
     missing = [e for e in ("libx264", "libx265", "libvpx-vp9", "libopus", "libmp3lame", "h264_amf", "h264_qsv", "h264_nvenc", "h264_mf", "hevc_amf", "hevc_qsv", "hevc_nvenc", "hevc_mf") if f" {e} " not in r.stdout]
     check("ffmpeg has the encoders", not missing, str(missing))
+    seen = icon_pictures(home / "ffrec.exe")
+    print("      the middle of its icon:", seen)
+    check("ffrec.exe has its icon, the red dot, in every size", all(c and c[0] > 170 and c[1] < 90 and c[2] < 90 for c in seen.values()), str(seen))
 # (on a desktop the pictures have the letters of Windows; "offscreen" has none there)
 env["QT_QPA_PLATFORM"] = "windows" if exe else "offscreen"
 for tab in ("preview", "video", "audio", "effects", "output", "presets"):

@@ -127,6 +127,9 @@ What is known:
   late: 30 fps instead of 3.3 (`t_qt_x11.py`; on GitHub it records a real X11 screen from xvfb). **To be confirmed on the Mac mini of 2011.** Only the first X11 screen of a command gets an
   ffmpeg of its own. A Wayland screen has its own program already. "Raw to disk" of an X11 screen in its full size never worked: an mkv cannot hold its pixels.
 - Corrected: "Raw to disk" with only a full-size screen, without sound. A screen of Windows cannot be copied into a file (`_raw_copy`), so it is written as `rawvideo` (check 4l8).
+- The taskbar of Windows 11 showed a generic icon (seen by the user, 2026-12-30): it takes the one inside `ffrec.exe`, which only had a picture of 256 pixels. `icon` in
+  `packaging/windows/build.py` writes ten sizes now, and `check.py` asks Windows for them. **To be confirmed on the real PC.** If it is still there: Windows keeps icons
+  in a cache, so try another folder first; the next thing would be an AppUserModelID.
 - Network cameras work on a real Windows PC (tried by the user, 2026-12-30).
 - `check_pc.cmd` again there, each graphics card on its own: neither can help. ffmpeg cannot open the first one; the second one has no screen for `ddagrab`, and its encoder does
   not start. So `gdigrab` and the processor; Media Foundation crashes ffmpeg. On the Windows 11 PC `ddagrab` and the AMD encoder work (`check_pc.cmd` only: no recording with ffrec there yet).

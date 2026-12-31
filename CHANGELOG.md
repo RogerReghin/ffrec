@@ -26,6 +26,7 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 - "Noise reduction (FFT)" has all the settings of ffmpeg now, each with an explanation under the mouse pointer. A reduction of 0 dB no longer makes the recording fail.
 - "Noise reduction (RNN)" works at once: two models for voices, "bd" and "lq", are part of ffrec, and another file can still be chosen. Its Mix goes down to -1.
   A link under its settings shows where more models are.
+- Windows: `ffrec.exe` has its icon in all sizes. The taskbar of Windows 11 showed the icon of an unknown program.
 - Windows: the system sound is recorded as on Linux, without "Stereo Mix": ffrec asks Windows for what the default speakers or headphones play. It goes on when
   another device is chosen during the recording. A program that uses the sound device for itself alone cannot be heard in it.
 - "Raw to disk" also works for an X11 screen or a screen of Windows in its full size, without another picture beside it. It failed.

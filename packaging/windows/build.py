@@ -70,10 +70,22 @@ def imports(folder):
 
 
 def icon(png, ico):
-    """An .ico file with the picture as it is (Windows reads .png in it)."""
-    data = png.read_bytes()
-    w, h = struct.unpack(">II", data[16:24])
-    ico.write_bytes(struct.pack("<HHH", 0, 1, 1) + struct.pack("<BBBBHHII", w % 256, h % 256, 0, 0, 1, 32, len(data), 22) + data)
+    """An .ico file with every size that Windows asks for. (With only the large one, the taskbar of Windows 11 showed the icon of an unknown
+    program.) The small ones are written as plain pixels, which everything in Windows can read, and the large one is the .png as it is."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QImage
+    picture, parts = QImage(str(png)), []
+    for size in (16, 20, 24, 32, 40, 48, 64, 96, 128):
+        small = picture.scaled(size, size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation).convertToFormat(QImage.Format_ARGB32)
+        rows = [bytes(small.constScanLine(y))[:size * 4] for y in reversed(range(size))]
+        mask = bytes((size + 31) // 32 * 4 * size)                               # (not used: the pixels say how transparent they are)
+        parts.append((size, struct.pack("<IiiHHIIiiII", 40, size, size * 2, 1, 32, 0, size * size * 4 + len(mask), 0, 0, 0, 0) + b"".join(rows) + mask))
+    parts.append((picture.width(), png.read_bytes()))
+    head, at = struct.pack("<HHH", 0, 1, len(parts)), 6 + 16 * len(parts)
+    for size, data in parts:
+        head += struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(data), at)
+        at += len(data)
+    ico.write_bytes(head + b"".join(data for _size, data in parts))
 
 
 def get_ffmpeg(target):
