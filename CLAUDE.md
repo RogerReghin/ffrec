@@ -19,15 +19,15 @@ gets to Windows and macOS.
 - A delivery is the source code (`APP_VERSION` in `ffrec.py` is the version). Go up one version per delivery, unless told to
   stay on the current one.
 - Build the AppImage (`ffrec.v1.NN.P.appimage`) only when asked. A release is made by GitHub, from a tag with the version
-  (`.github/workflows/appimage.yml`): the user pushes the tag, tries the three files of the draft release (two AppImages, with ffmpeg 6.1 and 8, and the Windows .zip) and publishes it.
-  New system packages go into `packaging/ubuntu-packages.txt`. The tests and the build also run with ffmpeg 8 (`packaging/build_ffmpeg.sh`):
+  (`.github/workflows/appimage.yml`): the user pushes the tag, tries the two files of the draft release (the AppImage and the Windows .zip, both with ffmpeg 8) and publishes it.
+  New system packages go into `packaging/ubuntu-packages.txt`. The AppImage has the ffmpeg 8 of `packaging/build_ffmpeg.sh`; the tests run with it and with 6.1, which ffrec has when it is started from the source on Ubuntu 24.04:
   something new that ffrec asks of ffmpeg may need a library in its `configure` line.
 - The Windows .zip is made and tested by GitHub when it is asked for ("Run workflow" on the Actions page) and for a release (`.github/workflows/windows.yml`). A push starts nothing.
 - Before each delivery, run the full regression suite and add tests for what changed. Do not break what worked.
 - Say what was tested only with simulated devices, so it can be checked on the real machine.
 - Interface: flat look, system default font. Never set the main window's position. Keep camera and
   microphone lists alphabetical.
-- Target machine: Zorin OS 18 (Ubuntu 24.04 base) on Wayland, ffmpeg 6.1, VAAPI H.264 in low-power mode only
+- Target machine: Zorin OS 18 (Ubuntu 24.04 base) on Wayland, ffmpeg 8 in the AppImage and 6.1 from the source, VAAPI H.264 in low-power mode only
   (no HEVC encoding).
 - ffrec is under the MIT license (`LICENSE`), chosen by the user on 2026-12-30. What the packages contain of others keeps its own.
 - This repository is public: no personal details, local paths or stream keys in commits.

@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packaging"))
 from copy_program import copy_program  # noqa: E402
 
-# (ffmpeg 8, as in the AppImage: every test also runs with it on Linux)
+# (ffmpeg 8, as in the AppImage)
 FFMPEG = "https://github.com/GyanD/codexffmpeg/releases/download/8.1.2/ffmpeg-8.1.2-essentials_build.zip"
 FFMPEG_SHA256 = "db580001caa24ac104c8cb856cd113a87b0a443f7bdf47d8c12b1d740584a2ec"
 FFMPEG_SOURCE = "https://github.com/FFmpeg/FFmpeg/commit/38b88335f9"             # (from the README.txt of that build)

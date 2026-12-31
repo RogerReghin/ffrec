@@ -8,7 +8,7 @@ Last updated 2026-12-31. Update this file when something here changes.
   `QToolButton` with `MenuButtonPopup` (`btn_detach_more` is gone; its menu has only the cameras, and is taken away when there is one: `refresh` in `qt/pages_video.py`), "Add" and "Presets" of the effects are `QPushButton`s with `setMenu`. Groups: `dress_group` in
   `qt/qtbase.py` gives every `QGroupBox` the same title inside the frame. It can be closed, unless its property `collapsible` in the `.ui` file is false: then its arrow is gray (the default is true, chosen by the
   user; it opens and closes without an animation). `heads` of a page has all titles, `folds` those that can be closed. Change a title with `heads[name].rename()`, not `setTitle`. `keep_room` in `qt/pages_video.py` keeps the window wide enough for the camera
-  controls while they are hidden or closed (chosen by the user: showing them must not change the width of the window). The single AppImage is planned for it too, see below.
+  controls while they are hidden or closed (chosen by the user: showing them must not change the width of the window). There is one AppImage, see below.
 - **v1.67.0, background audio and Other Sources** (asked for by the user, 2026-12-31). `SourcesPage` (`qt/sources.py`, `sources_tab.ui`) is a tab. `is_audio_file` tells the type
   of a source by the ending of its name; such a source is in no camera list. The background audio (`bg_on`, `bg_src`, `bg_gain`, `bg_delay`, `bg_hear`) is still the sound `bg` of
   `sounds_in_use`, always the last one and always in the mix, whatever the Sound boxes say. Its effects are `"bg"` in `afx_mic`. `old_background` translates the settings
@@ -276,22 +276,17 @@ Still open: the .zip contains an ffmpeg under the GPL (its license and the addre
   because it records an X11 screen and GitHub has none (now it gets one from xvfb). The second run passed, and its AppImage worked on Zorin OS 18.
   What fails is said on the page of the run. Up to v1.65.8 every AppImage was made
   from the one before it, so the first ones built from scratch need a careful look on the real machine.
-- The tests and the build run twice, with the ffmpeg 6.1 of Ubuntu 24.04 and with ffmpeg 8 (`packaging/build_ffmpeg.sh` compiles
-  a fixed version with only what ffrec uses, linked with the libraries of Ubuntu; GitHub keeps the result until the script changes).
-  A release gets both AppImages, `ffrec.vX.Y.Z.appimage` and `ffrec.vX.Y.Z-ffmpeg8.appimage`, and only when everything passed with both.
-  Decided on 2026-12-29. The job that makes the draft ran for the first time with the tag v1.65.14, and worked.
-- **Plan for v1.67.0 (decided with the user, 2026-12-30): only one AppImage, with ffmpeg 8.1**, so that Linux and Windows have the same ffmpeg. The screen of X11 beside a camera or
-  microphone keeps its pictures with ffmpeg 8 since v1.66.0; the user tries that on the Mac mini of 2011. ffrec itself keeps working with
-  6.1, and one job keeps testing it: who starts it from the source code on Ubuntu 24.04 has that one. v1.66.0 still has both AppImages.
-  Tried by the user on the Mac mini of 2011 (X11), 2026-12-30, with v1.66.0: with ffmpeg 6.1 more than 30 fps in 1080p with the screen, the system sound, a camera and a microphone, in perfect sync;
-  with ffmpeg 8 at most 15 fps in 720p, before that change. Since 2026-12-31 ffmpeg 8 is as good there in 1080p; look at 720p (22 fps) before 6.1 is dropped.
+- **One AppImage since v1.67.0, with ffmpeg 8.1**, like the .zip (v1.65.14 and v1.66.0 had two, with 6.1 and 8). `packaging/build_ffmpeg.sh` compiles a fixed version with only what
+  ffrec uses, linked with the libraries of Ubuntu; GitHub keeps the result until the script changes. `build_appimage.sh` stops without an ffmpeg 8.
+  Decided by the user on 2026-12-31, after trying a computer of 2011 with X11: 30 fps in 720p with both versions.
+  The tests still run with 6.1 too: who starts ffrec from the source code on Ubuntu 24.04 has that one. A release needs both to pass.
 - Qt (`.github/actions/setup/action.yml`) and the tools (`packaging/get_tools.sh`) have fixed versions.
 - A tag also runs `windows.yml` (the job `windows` of `appimage.yml`), and the draft gets the .zip too: only when everything passed on both systems. That worked with the tag v1.66.0.
 - For macOS: a `build` job, whose files the `release` job also takes.
 
 ## To check on the real machine
 
-- v1.66.0 on Windows: "Raw to disk" of only a screen, H.265 on the graphics card, and the zoom, focus and picture settings of a camera. On the Mac mini of 2011: the fps in 720p with ffmpeg 8, after 40 s.
+- v1.66.0 on Windows: "Raw to disk" of only a screen, H.265 on the graphics card, and the zoom, focus and picture settings of a camera.
 - v1.66.0: the system sound on both Windows PCs: alone, with the screen, with a microphone, with nothing played for a while, and when headphones are plugged in during the recording.
 - v1.66.0 (Windows port), on Linux: a short try of everything that uses the pipes: listening, pausing, and the windows of single cameras.
 - v1.65.9: pause a real RTSP camera (network cameras and files were tried).
