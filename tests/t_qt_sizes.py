@@ -92,6 +92,15 @@ for family, scale in [(own, 1.0), (own, 1.35)] + [(n, 1.0) for n in others]:
             if scale == 1.0:
                 check(size + "the longest mix can be read in full", aud.fontMetrics().horizontalAdvance(core.AUD_MICS_SYS) < aud.width() - 30,
                       f"{aud.fontMetrics().horizontalAdvance(core.AUD_MICS_SYS)} in {aud.width()}")
+    w.show_tab("preview")
+    least, places, fps = w.size(), [], w.preview.get("cfg_preview_fps")
+    for wide in (least.width(), 1300, 1600):
+        w.resize(wide, 760)
+        for _ in range(5):
+            app.processEvents()
+        places.append((fps.parentWidget().width() - 1 - fps.geometry().right(), w.preview.get("label_preview_fps").x() - w.preview.get("btn_detach").geometry().right()))
+    check(size + "the preview FPS is at the right edge in every width", {a for a, _gap in places} == {0} and places[0][1] > 0 and places[2][1] > places[0][1] + 100, str(places))
+    w.resize(least)
     check(size + "every control has the same height", len(heights) == 1, str(heights))
     bar = w.controls.widget.findChildren(QPushButton)
     check(size + "the Start/Stop bar is even", len({(b.height(), b.width()) for b in bar}) == 1, str([(b.width(), b.height()) for b in bar]))

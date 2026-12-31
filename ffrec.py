@@ -6,7 +6,7 @@ qt/host.py joins the two. Started as a program, this file opens the window.
 Requirements (Ubuntu / Zorin), when it is not the AppImage: see README.md.
 """
 
-APP_VERSION = "v1.66.0"
+APP_VERSION = "v1.67.0"
 
 import functools
 import array
@@ -3546,14 +3546,10 @@ class Recorder:
 
     # ---- one preview window per camera
     def detach_menu_items(self):
-        """(key, text) of the menu of the detach button: the preview, then each camera when two or
-        more cameras are in use. key is "preview" or the camera number."""
-        items = [("preview", "Attach preview" if self._pv_win else "Detach preview")]
+        """(number of the camera, text) of the menu of the detach button: each camera when two or more cameras are in use.
+        (The preview is what the button itself is for.)"""
         ids = self._ctl_ids()
-        if len(ids) >= 2:
-            items += [(i, ("Attach" if i in self.cam_win else "Detach") + f" camera {i + 1}")
-                      for i in ids]
-        return items
+        return [(i, ("Attach" if i in self.cam_win else "Detach") + f" camera {i + 1}") for i in ids] if len(ids) >= 2 else []
 
     def _cam_box_settled(self, i):
         info = self.cam_win.get(i)

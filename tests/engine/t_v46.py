@@ -146,7 +146,7 @@ check(f"stop() adds time: _stop_extra={a._stop_extra}", a._stop_extra >= 1)
 a.after = real_after; a.proc = None; a.stopping = False; a._stop_target = None
 
 # ================= (1) a preview window for every camera
-check("detach menu: preview + 3 cameras", [k for k, _t in a.detach_menu_items()] == ["preview", 0, 1, 2])
+check("detach menu: 3 cameras", [k for k, _t in a.detach_menu_items()] == [0, 1, 2])
 a.toggle_cam_window(1); a.toggle_cam_window(2); pump(0.5)
 check("two camera windows", sorted(a.cam_win) == [1, 2])
 def pipes_run(cmd, taps, secs=3):
@@ -181,9 +181,9 @@ a._tick_cam_windows = real_tick
 a.toggle_cam_window(1); pump(0.3)
 check("window closed by the button", sorted(a.cam_win) == [2])
 a.xcam[1]["on"].set(False); pump(0.5)
-check("window closed when its camera is switched off", a.cam_win == {} and [k for k, _t in a.detach_menu_items()] == ["preview", 0, 1])
+check("window closed when its camera is switched off", a.cam_win == {} and [k for k, _t in a.detach_menu_items()] == [0, 1])
 a.xcam[0]["on"].set(False); pump(0.5)
-check("detach menu: only the preview with a single camera", [k for k, _t in a.detach_menu_items()] == ["preview"])
+check("detach menu: empty with a single camera", a.detach_menu_items() == [])
 check("no taps without windows", (a._prepare_cam_taps() or a._cam_taps == {}))
 print("not passed:", fails or "none")
 sys.exit(1 if fails else 0)

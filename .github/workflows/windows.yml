@@ -4,7 +4,7 @@ name: Windows
 
 on:
   push:
-    branches: [windows-port]
+    branches: ["v*"]                      # the branch of the next version, such as v1.67.0
   workflow_dispatch:
   workflow_call:                          # by appimage.yml, for a release
 

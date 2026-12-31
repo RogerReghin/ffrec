@@ -13,6 +13,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "qt"))
 try:
+    from PySide6.QtCore import QPoint, Qt, QTimer
+    from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication
 except ImportError:
     print("SKIP: PySide6 is not installed")
@@ -391,11 +393,40 @@ pump(1)
 pv.get("btn_detach").click()
 pump(0.2)
 check("12e Attach brings it back", e._pv_win is None and "Detach" in pv.get("btn_detach").text())
-pv.menu_silent = True
-pv.on_detach_more()
-check("12f the arrow offers the preview and each camera", [t for _k, t in e.detach_menu_items()] == ["Detach preview", "Detach camera 1", "Detach camera 2"],
-      str(e.detach_menu_items()))
-e.toggle_cam_window(1)
+menu = pv.get("btn_detach").menu()
+menu.aboutToShow.emit()                                  # (as when the arrow is clicked)
+offered = [a.text() for a in menu.actions()]
+check("12f the arrow offers each camera, not the preview", offered == ["Detach camera 1", "Detach camera 2"], str(offered))
+btn, opened = pv.get("btn_detach"), []
+
+
+def close_menu():
+    opened.append(btn.menu().isVisible())
+    btn.menu().close()
+
+
+w.show_tab("preview")
+w.activateWindow()
+btn.setFocus()
+pump(0.1)
+for press in (lambda: QTest.mouseClick(btn, Qt.LeftButton, Qt.NoModifier, QPoint(btn.width() - 8, btn.height() // 2)),
+              lambda: QTest.keyClick(btn, Qt.Key_Down, Qt.AltModifier)):
+    QTimer.singleShot(200, close_menu)
+    press()                                              # (it waits until the menu is closed)
+    pump(0.3)
+check("12f2 a click on the arrow, or Alt+Down, opens the menu and detaches nothing", opened == [True, True] and e._pv_win is None, str(opened))
+w.video.get("cfg_cam2_on").setChecked(False)              # one camera: there is nothing to choose
+pump(0.1)
+none = (btn.menu() is None, btn.property("empty"), btn.isEnabled())
+QTest.mouseClick(btn, Qt.LeftButton, Qt.NoModifier, QPoint(btn.width() - 8, btn.height() // 2))
+QTest.keyClick(btn, Qt.Key_Down, Qt.AltModifier)
+pump(0.1)
+check("12f3 with one camera the arrow opens nothing, and detaches nothing", none == (True, True, True) and app.activePopupWidget() is None and e._pv_win is None, str(none))
+w.video.get("cfg_cam2_on").setChecked(True)
+pump(0.1)
+check("12f4 with two again, the menu is back", btn.menu() is menu and btn.property("empty") is False)
+menu.aboutToShow.emit()
+menu.actions()[1].trigger()
 pump(0.2)
 check("12g a camera window opens", 1 in e.cam_win and e.cam_win[1]["win"].isVisible())
 pv.get("btn_preview").click()

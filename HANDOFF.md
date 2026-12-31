@@ -4,8 +4,12 @@ Last updated 2026-12-31. Update this file when something here changes.
 
 ## Versions
 
-- **v1.66.0 is the next release**, for Linux and Windows together (chosen by the user on 2026-12-30). The user tried it on both Windows PCs and on the Mac mini of 2011 and
-  decided on 2026-12-31 to release it: `windows-port` goes into `main`, with the tag v1.66.0. Whether the draft was published is not noted here yet.
+- **v1.67.0**, begun on 2026-12-31 on the branch `v1.67.0`, so that `main` stays what v1.66.0 was made from. Buttons with a menu: `btn_detach` is a
+  `QToolButton` with `MenuButtonPopup` (`btn_detach_more` is gone; its menu has only the cameras, and is taken away when there is one: `refresh` in `qt/pages_video.py`), "Add" and "Presets" of the effects are `QPushButton`s with `setMenu`. Groups that can be closed: `make_collapsible` in
+  `qt/qtbase.py`, for every `QGroupBox` with the property `collapsible` in a `.ui` file (it opens and closes without an animation). `keep_room` in `qt/pages_video.py` keeps the window wide enough for the camera
+  controls while they are hidden or closed (chosen by the user: showing them must not change the width of the window). The single AppImage is planned for it too, see below.
+- **v1.66.0 is published** (2026-12-31), the first release for Linux and Windows together: `main` and the tag v1.66.0 are the same commit, and `windows-port` is part of it. The user tried earlier builds
+  on both Windows PCs and on the Mac mini of 2011, not the final files, and chose to publish without the tests that were left (see "To check on the real machine").
 - **v1.66.0**, step 2b of `PORTING.md`, the first version for Windows. `native()` in `systems/` turns a finished
   command (v4l2, pulse, x11grab) into the one for the system; on Linux it changes nothing. Tested on Linux with made-up DirectShow devices
   (`t_qt_windows.py`). The user tried it with real cameras, microphones and network
@@ -89,13 +93,13 @@ Last updated 2026-12-31. Update this file when something here changes.
 
 ## The Windows port: where it stands, 2026-12-30
 
-Everything is on the branch `windows-port`; `main` has nothing of it. `PORTING.md` has the plan (this is step 2b) and what was found out.
+Everything is in `main` since v1.66.0; the branch `windows-port` was deleted on 2026-12-31. `PORTING.md` has the plan (this is step 2b) and what was found out.
 
 What there is:
 
 - `systems/windows.py`: all that asks something of Windows. `packaging/windows/`: `build.py` makes the .zip (PyInstaller, ffmpeg from gyan.dev),
   `check.py` starts what was made, `start.py` is what `ffrec.exe` runs, `check_pc.cmd` and `check_pc.ps1` tell what a PC can do.
-- `.github/workflows/windows.yml`: on every push to `windows-port`, builds the .zip ("Artifacts", `ffrec-windows`), tests and checks it.
+- `.github/workflows/windows.yml`: on every push to a branch whose name begins with `v`, builds the .zip ("Artifacts", `ffrec-windows`), tests and checks it.
 - `tests/t_qt_windows.py` has four parts: quick, `record`, `files` and `real`. `tests/run_qt.sh windows windowsrec windowsfiles` runs the first three on
   Linux with made-up devices; `tests/run_windows.py` runs all of them on Windows. `real` asks Windows itself and cannot pass on Linux.
 
@@ -129,16 +133,16 @@ What is known:
   number is the average since the start, so it is too low in the first seconds; making the picture smaller costs no more than what 1080p needs, measured on another computer.) Only the first X11 screen of a command gets an
   ffmpeg of its own. A Wayland screen has its own program already. "Raw to disk" of an X11 screen in its full size never worked: an mkv cannot hold its pixels.
 - Corrected: "Raw to disk" with only a full-size screen, without sound. A screen of Windows cannot be copied into a file (`_raw_copy`), so it is written as `rawvideo` (check 4l8).
-- Seen by the user on the Windows 11 PC, 2026-12-30, and changed. The first two are confirmed there; the camera itself is slow:
+- Seen by the user on the Windows 11 PC, 2026-12-30, and changed. The first two are confirmed there; the camera was slow by itself:
   - The taskbar showed a generic icon until the window had been hidden and came back. `show_icon` in `qt/desktop.py` gives the icon again when the window is there, and `ffrec.exe`, which only
     had a picture of 256 pixels, has ten sizes (`icon` in `packaging/windows/build.py`; `check.py` asks Windows for them). The next thing to try would be an AppUserModelID.
   - The maximized window came back with wrong contents until it was unmaximized and maximized. Qt gives a window that never got a size from the program a new one at every `show`, also when it is
     maximized (from 796 to 533 pixels high in the test). `deiconify` in `qt/host.py` sets `WA_Resized` first (check 7a, `t_qt_windows.py desktop`: real windows on GitHub).
   - The camera seemed to have less than 30 fps. The times of arrival (see above) are uneven, and `fps=30` in a layout left out up to 7 pictures per second: `even_cameras` in `ffrec.py`
     (`CAMERAS_UNEVEN`, check 3p). In a dark room many cameras also give only 15 per second, which is not that.
-    With that change the user still saw too few. ffmpeg alone, without ffrec, got 14 pictures per second from that camera at 320x240 and 13 at 640x480, asked for 30: it is the camera, most
-    likely because of weak light (not confirmed). Its FPS list had only "Auto" because it belongs to the chosen resolution. "Auto" could take a size with few fps, though: `pick_mode_for`
-    prefers a quick one now (check 1g). An idea for later: the exposure of a camera among its controls (`_CONTROLS`), to trade brightness for fps.
+    With that change the user still saw too few. ffmpeg alone, without ffrec, got 14 pictures per second from that camera at 320x240 and 13 at 640x480, asked for 30: it was the weak light.
+    In sunlight the camera is right (confirmed by the user, 2026-12-31). Its FPS list had only "Auto" because it belongs to the chosen resolution. "Auto" could take a size with few fps, though: `pick_mode_for`
+    prefers a quick one now (check 1g). Not needed for that PC, only an idea: the exposure of a camera among its controls (`_CONTROLS`), to trade brightness for fps.
 - Network cameras work on a real Windows PC (tried by the user, 2026-12-30).
 - Confirmed by the user on the Windows 10 PC, 2026-12-31: the icon in the taskbar, the maximized window that comes back, and the system sound. The fps were a little lower than
   before (22 at the lowest, 25 to 35 before); the user wants to leave that for now. Not looked into: the ffmpeg of the .zip (8.1.2 instead of 9.0.2) and the system sound are new since then.
@@ -183,7 +187,7 @@ To go on, in this order:
    - The encoder engine "Automatic" (Video tab).
    - Listen, a text effect, a layout, a preset; a video file as a camera, paused during a recording.
    - A folder with an accent or a `'` in its name; "open file" and "open folder".
-4. `windows-port` goes into `main`, then the tag v1.66.0: the draft release has both AppImages and the .zip. Try all three, then publish.
+4. Done on 2026-12-31: `windows-port` went into `main`, and v1.66.0 is published.
 
 Still open: the .zip contains an ffmpeg under the GPL (its license and the address of its source code are in it); the program is not signed, so SmartScreen warns.
 
@@ -266,11 +270,12 @@ Still open: the .zip contains an ffmpeg under the GPL (its license and the addre
   Tried by the user on the Mac mini of 2011 (X11), 2026-12-30, with v1.66.0: with ffmpeg 6.1 more than 30 fps in 1080p with the screen, the system sound, a camera and a microphone, in perfect sync;
   with ffmpeg 8 at most 15 fps in 720p, before that change. Since 2026-12-31 ffmpeg 8 is as good there in 1080p; look at 720p (22 fps) before 6.1 is dropped.
 - Qt (`.github/actions/setup/action.yml`) and the tools (`packaging/get_tools.sh`) have fixed versions.
-- A tag also runs `windows.yml` (the job `windows` of `appimage.yml`), and the draft gets the .zip too: only when everything passed on both systems. Not run yet with a tag.
+- A tag also runs `windows.yml` (the job `windows` of `appimage.yml`), and the draft gets the .zip too: only when everything passed on both systems. That worked with the tag v1.66.0.
 - For macOS: a `build` job, whose files the `release` job also takes.
 
 ## To check on the real machine
 
+- v1.66.0 on Windows: "Raw to disk" of only a screen, H.265 on the graphics card, and the zoom, focus and picture settings of a camera. On the Mac mini of 2011: the fps in 720p with ffmpeg 8, after 40 s.
 - v1.66.0: the system sound on both Windows PCs: alone, with the screen, with a microphone, with nothing played for a while, and when headphones are plugged in during the recording.
 - v1.66.0 (Windows port), on Linux: a short try of everything that uses the pipes: listening, pausing, and the windows of single cameras.
 - v1.65.9: pause a real RTSP camera (network cameras and files were tried).
@@ -297,9 +302,12 @@ Still open: the .zip contains an ffmpeg under the GPL (its license and the addre
 
 ## Open
 
-- v1.65.14 on `main` leaves out a text with a `%`. Corrected on `windows-port` only; it goes into the next release (decided on 2026-12-30: no release just for it).
+- v1.65.14 on `main` leaves out a text with a `%`. Corrected on `windows-port` only; it is in v1.66.0.
 - To do: a YouTube link as a network camera. ffrec would ask `yt-dlp`, when it is installed, for the address of the stream (`yt-dlp -g`). The address expires
   after some hours, YouTube changes often, and videos of others need permission. Not tried yet.
+- To do, only an idea (the user does not want it now, 2026-12-31): a checkbox "Keep preview windows on top" in the Preview tab, off by default, for the detached preview and the windows of
+  the cameras (`Qt.WindowStaysOnTopHint` in `PictureWindow`, `qt/windows.py`). For Windows and X11. Wayland does not let a program do it: there the checkbox would be gray, and its tooltip would
+  name the menu of the window (Alt+Space, Always on Top). Such a window covers the screen that is recorded, and is in the video. Not tried.
 - To do: Mac mini 2011 (Linux, X11, Intel graphics with only H.264): compare two screen recordings of 30 s, with hardware encoding off and on.
   Ideas that depend on it, not decided: a short test of the hardware encoder, and one button with the settings for a slow computer.
 - Run `tests/run_qt.sh` on Zorin from a normal terminal, not from VSCodium: the VSCodium Flatpak has its own Python 3.14 and no

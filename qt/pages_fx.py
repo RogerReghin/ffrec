@@ -10,8 +10,8 @@ import threading
 import qtbase as qb
 from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
-                               QLineEdit, QListWidget, QListWidgetItem, QMenu, QPushButton, QSizePolicy, QSlider,
-                               QToolButton, QVBoxLayout, QWidget)
+                               QLineEdit, QListWidget, QListWidgetItem, QMenu, QPushButton, QSlider,
+                               QVBoxLayout, QWidget)
 from qtbase import EFFECTS_UI, SettingsPage, even_out, guard_wheel, regional, widget_set
 
 
@@ -36,10 +36,8 @@ class EffectStackWidget(QWidget):
         self.lst.setMinimumHeight(140)
         top.addWidget(self.lst, 1)
         side = QVBoxLayout()
-        self.btn_add = QToolButton()
+        self.btn_add = QPushButton("Add")
         self.btn_add.setObjectName("btn_fx_add")
-        self.btn_add.setText("Add ▾")
-        self.btn_add.setPopupMode(QToolButton.InstantPopup)
         self.menu_add = QMenu(self.btn_add)
         groups = {}
         for fid, spec in catalog.items():
@@ -50,16 +48,12 @@ class EffectStackWidget(QWidget):
                 act = sub.addAction(catalog[fid]["label"])
                 act.triggered.connect(lambda _c=False, f=fid: self.add(f))
         self.btn_add.setMenu(self.menu_add)
-        self.btn_pre = QToolButton()
+        self.btn_pre = QPushButton("Presets")
         self.btn_pre.setObjectName("btn_fx_presets")
-        self.btn_pre.setText("Presets ▾")
-        self.btn_pre.setPopupMode(QToolButton.InstantPopup)
         self.menu_pre = QMenu(self.btn_pre)
         for name in presets:
             self.menu_pre.addAction(name).triggered.connect(lambda _c=False, n=name: self.preset(n))
         self.btn_pre.setMenu(self.menu_pre)
-        for b in (self.btn_add, self.btn_pre):        # as wide as the buttons under them
-            b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         side.addWidget(self.btn_add)
         side.addWidget(self.btn_pre)
         self.btns = []

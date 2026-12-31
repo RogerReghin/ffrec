@@ -140,6 +140,8 @@ for name in ("test_camera", "toggle_preview", "toggle_detach", "check_zoom", "op
     setattr(win.engine, name, lambda n=name: called.append(n))
 for btn in ("btn_test", "btn_preview", "btn_detach", "btn_image"):
     pv.get(btn).click()
+menus = [win.effects.fx_video.btn_add, win.effects.fx_video.btn_pre]
+check("5i2 Add and Presets are buttons with a menu", all(isinstance(b, QPushButton) and b.menu() and b.menu().actions() for b in menus) and [b.text() for b in menus] == ["Add", "Presets"])
 pv.on_zcheck()          # (disabled for this camera: it has no hardware zoom)
 pv.on_reselect()        # (hidden: the source is not a Wayland screen)
 pv.on_area()            # (hidden: the source is not a screen)

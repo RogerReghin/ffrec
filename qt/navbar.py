@@ -2,7 +2,7 @@
 The icons are small line drawings (SVG, 24 x 24) painted in the colours of style.py, so they stay sharp on a
 scaled desktop and follow the light and the dark look."""
 from PySide6.QtCore import QByteArray, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
+from PySide6.QtGui import QColor, QFontMetrics, QPainter
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QAbstractButton, QApplication, QButtonGroup, QFrame, QLabel, QSizePolicy, QVBoxLayout
 
@@ -74,10 +74,11 @@ class NavButton(QAbstractButton):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        back = c["pressed"] if self.isDown() else c["hover"] if self.isChecked() or self.underMouse() else None
-        if back or self.hasFocus():
-            p.setBrush(QColor(back) if back else Qt.NoBrush)
-            p.setPen(QPen(QColor(c["accent"]), 1) if self.hasFocus() else Qt.NoPen)
+        marked = self.isDown() or self.hasFocus() and self.property("by_key")          # (see mark_focus in style.py)
+        back = c["pressed"] if marked else c["hover"] if self.isChecked() or self.underMouse() else None
+        if back:
+            p.setBrush(QColor(back))
+            p.setPen(Qt.NoPen)
             p.drawRoundedRect(box, 8, 8)
         colour = c["link"] if self.isChecked() else c["text"]
         self._icon(colour).render(p, QRectF(SIDE, (self.height() - ICON) / 2, ICON, ICON))

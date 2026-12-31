@@ -5,10 +5,10 @@ import json
 import re
 
 from PySide6.QtCore import QEvent, Qt, QTimer
-from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import QCheckBox, QLabel, QMenu, QSizePolicy, QSplitter
+from PySide6.QtGui import QKeySequence, QPixmap, QShortcut
+from PySide6.QtWidgets import QCheckBox, QLabel, QMenu, QSizePolicy, QSplitter, QToolButton
 from qtbase import (QComboBox, QFileDialog, QGridLayout, QPushButton, QSlider, QVBoxLayout, control_height,
-                    QWidget, SettingsPage, VIDEO_UI, PREVIEW_UI, OpenFilter, widget_get, widget_set)
+                    QWidget, SettingsPage, VIDEO_UI, PREVIEW_UI, OpenFilter, least_width, widget_get, widget_set)
 from sources import SourceList
 
 
@@ -964,8 +964,11 @@ class PreviewPage(EnginePage):
     def after_fill(self):
         cb = self.get("cb_ctl")
         if isinstance(cb, QComboBox):
+            cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)      # a long name does not make the window wider
+            cb.setMinimumContentsLength(16)
             self.refresh_ctl_list()
             cb.currentIndexChanged.connect(lambda _i: self.pick_camera())
+        self.add_detach_menu()
         lbl = self.picture()
         if lbl is not None:
             lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)   # a picture never resizes the window
@@ -982,7 +985,12 @@ class PreviewPage(EnginePage):
             split.splitterMoved.connect(lambda *_a: self.keep_later.start(300))
             split.installEventFilter(self)
             self.get("grp_ctl").installEventFilter(self)
+            split.widget(0).installEventFilter(self)
             self.show_controls(not self.look_of_window().get("controls_hidden"))
+        folded = self.look_of_window().get("folded")
+        for name, head in self.folds.items():
+            head.setChecked(not (isinstance(folded, list) and name in folded))
+            head.toggled.connect(lambda _on: self.keep_look(folded=[n for n, h in self.folds.items() if not h.isChecked()]))
 
     def refresh_ctl_list(self):
         cb = self.get("cb_ctl")
@@ -1002,6 +1010,7 @@ class PreviewPage(EnginePage):
         cb.blockSignals(True)
         cb.setCurrentIndex(max(0, cb.findData(self.ctl)))
         cb.blockSignals(False)
+        cb.setToolTip(cb.currentText())
 
     def pick_camera(self):
         cb = self.get("cb_ctl")
@@ -1062,11 +1071,21 @@ class PreviewPage(EnginePage):
         width = max(width, box.minimumSizeHint().width())
         split.setSizes([max(1, split.width() - split.handleWidth() - width), width])
 
+    def keep_room(self):
+        """The window is never too narrow for the camera controls, also while they are hidden: it does not get wider when they are shown."""
+        split, box = self.get("split_preview"), self.get("grp_ctl")
+        for head in self.folds.values():
+            head.keep_width()
+        width = least_width(split.widget(0)) + split.handleWidth() + least_width(box)
+        if split.minimumWidth() != width:
+            split.setMinimumWidth(width)
+
     def show_controls(self, on):
         box, btn = self.get("grp_ctl"), self.get("btn_ctl_panel")
         if box is None:
             return
         box.setVisible(bool(on))
+        self.keep_room()
         if btn is not None:
             btn.setText("Hide camera controls" if on else "Show camera controls")
 
@@ -1131,11 +1150,16 @@ class PreviewPage(EnginePage):
 
     def eventFilter(self, obj, ev):
         if ev.type() == QEvent.Show and not self.placed and obj is self.get("split_preview"):
+            self.keep_room()
             self.place_bar()
         if ev.type() in (QEvent.Resize, QEvent.LayoutRequest) and obj is self.get("grp_ctl"):
             high = obj.heightForWidth(obj.width())   # a QSplitter does not ask how high the wrapped texts are
-            if high > 0 and obj.minimumHeight() != high:
+            if high <= 0:                            # (none is shown)
+                high = obj.minimumSizeHint().height()
+            if obj.minimumHeight() != high:
                 obj.setMinimumHeight(high)
+        if ev.type() == QEvent.LayoutRequest and obj in (self.get("grp_ctl"), self.get("split_preview").widget(0) if self.get("split_preview") else None):
+            self.keep_room()
         if obj is self.picture() and ev.type() == QEvent.Resize and self.engine() is not None:
             self.fit_picture(self.shape)
             self.engine().box_resized(ev.size().width(), ev.size().height())
@@ -1175,21 +1199,22 @@ class PreviewPage(EnginePage):
     def on_detach(self):
         self.run("toggle_detach", "Detaching the preview")
 
-    def on_detach_more(self):
-        """The little arrow beside Detach: the preview, then each camera when there are several."""
-        eng = self.engine()
-        btn = self.get("btn_detach_more")
-        if eng is None or btn is None:
+    def add_detach_menu(self):
+        """The arrow of the Detach button (or Alt+Down): each camera, when there are several. With one camera nothing opens, see refresh."""
+        btn = self.get("btn_detach")
+        if not isinstance(btn, QToolButton):
             return
-        menu = QMenu(btn)
-        for key, text in eng.detach_menu_items():
+        self.detach_menu = menu = QMenu(btn)
+        menu.aboutToShow.connect(lambda: self.fill_detach_menu(menu))
+        QShortcut(QKeySequence("Alt+Down"), btn, activated=btn.showMenu, context=Qt.WidgetShortcut)
+
+    def fill_detach_menu(self, menu):
+        menu.clear()
+        eng = self.engine()
+        for key, text in eng.detach_menu_items() if eng is not None else ():
             act = menu.addAction(text)
             act.setEnabled(not eng.window_locked(key))
-            act.triggered.connect(lambda _c=False, k=key: eng.toggle_detach() if k == "preview"
-                                  else eng.toggle_cam_window(k))
-        self.menu = menu                                  # (the tests look at it)
-        if not getattr(self, "menu_silent", False):
-            menu.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
+            act.triggered.connect(lambda _c=False, k=key: eng.toggle_cam_window(k))
 
     def on_zcheck(self):
         self.run("check_zoom", "Checking the zoom")
@@ -1279,7 +1304,15 @@ class PreviewPage(EnginePage):
             for name in ("cfg_pan_x", "cfg_pan_y"):
                 self.enable(name, zoomed)
             self.enable("cfg_focus", not bool(self.get_setting("autofocus")))
-        self.enable("btn_detach", eng is None or not eng.window_locked("preview"))
+        # (while something in its menu can be used; the button itself says why the window of the preview has to stay)
+        cams = [key for key, _text in eng.detach_menu_items()] if eng is not None else []
+        self.enable("btn_detach", eng is None or any(not eng.window_locked(key) for key in ("preview", *cams)))
+        btn = self.get("btn_detach")
+        if isinstance(btn, QToolButton) and btn.property("empty") != (not cams):
+            btn.setMenu(self.detach_menu if cams else None)
+            btn.setProperty("empty", not cams)       # (its arrow is gray then)
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
         wd = self.get("btn_reselect")
         if wd is not None:
             screen = eng is not None and eng.src_kind() == "wayland" and self.ctl == 0

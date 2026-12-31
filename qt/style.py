@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPalette, QPen, QPolygonF
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QAbstractButton, QApplication, QCheckBox, QRadioButton
 
 LIGHT = {"bg": "#f4f5f7", "field": "#ffffff", "border": "#d5d9e0", "text": "#1f2328", "muted": "#6b7280",
          "bar": "#e9ebef", "btn": "#e6e8ec", "hover": "#d9dce2", "pressed": "#cbd0d8",
@@ -36,22 +36,30 @@ QLabel#lbl_saved, QLabel#lbl_version { color: @muted@; }
 QPushButton, QToolButton { background: @btn@; color: @text@; border: none; border-radius: 4px; padding: 5px 12px; }
 QToolButton { padding: 5px 6px; }
 QToolButton::menu-indicator { image: none; }
+QPushButton::menu-indicator { image: url(@icons@/down.png); width: 10px; height: 10px; subcontrol-origin: border; subcontrol-position: center right; right: 7px; }
+QPushButton::menu-indicator:disabled { image: url(@icons@/down_off.png); }
+QToolButton[popupMode="1"] { padding: 6px 34px 4px 12px; }
+QToolButton::menu-button { border: none; border-left: 1px solid @thumb@; width: 22px; border-top-right-radius: 4px; border-bottom-right-radius: 4px; }
+QToolButton[empty="false"]::menu-button:hover { background: @pressed@; }
+QToolButton::menu-arrow { image: url(@icons@/down.png); width: 10px; height: 10px; }
+QToolButton::menu-arrow:disabled, QToolButton[empty="true"]::menu-arrow { image: url(@icons@/down_off.png); }
 QPushButton:hover, QToolButton:hover { background: @hover@; }
 QPushButton:pressed, QToolButton:pressed { background: @pressed@; }
-QPushButton:focus, QToolButton:focus { border: 1px solid @accent@; padding: 4px 11px; }
-QToolButton:focus { padding: 4px 5px; }
+QPushButton, QToolButton { outline: none; }
+QPushButton[by_key="true"]:focus, QToolButton[by_key="true"]:focus { background: @hover@; }
 QPushButton:disabled, QToolButton:disabled { background: @off@; color: @off_text@; }
 QPushButton#btn_start { background: @accent@; color: white; font-weight: bold; }
-QPushButton#btn_start:hover { background: @accent_hover@; }
+QPushButton#btn_start:hover, QPushButton#btn_start[by_key="true"]:focus { background: @accent_hover@; }
 QPushButton#btn_start:pressed { background: @accent_pressed@; }
 QPushButton#btn_start:disabled { background: @accent_off@; color: @on_off@; }
 QPushButton#btn_stop { background: @danger@; color: white; font-weight: bold; }
-QPushButton#btn_stop:hover { background: @danger_hover@; }
+QPushButton#btn_stop:hover, QPushButton#btn_stop[by_key="true"]:focus { background: @danger_hover@; }
 QPushButton#btn_stop:pressed { background: @danger_pressed@; }
 QPushButton#btn_stop:disabled { background: @danger_off@; color: @on_off@; }
 QPushButton#btn_open_more { icon: url(@icons@/folder.png); }
 QPushButton#btn_open_more:disabled { icon: url(@icons@/folder_off.png); }
 QPushButton[swatch="true"] { border: 1px solid @border@; }
+QPushButton[swatch="true"][by_key="true"]:focus { border: 1px solid @text@; }
 QPushButton[place="true"], QPushButton[place="true"]:focus { padding: 0; border: 1px solid @border@; border-radius: 3px; }
 
 QLineEdit, QComboBox, QAbstractSpinBox { background: @field@; color: @text@; border: 1px solid @border@;
@@ -102,6 +110,10 @@ QTabBar::tab:selected { color: @link@; border-bottom: 2px solid @accent@; }
 
 QGroupBox { border: 1px solid @border@; border-radius: 5px; margin-top: 1.4em; padding-top: 2px; }
 QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left; left: 2px; color: @muted@; }
+QGroupBox[collapsible="true"] { margin-top: 0; padding-top: 0; }
+QPushButton[fold="true"] { background: transparent; text-align: left; padding: 5px 7px; icon: url(@icons@/right.png); }
+QPushButton[fold="true"]:checked { icon: url(@icons@/down.png); }
+QPushButton[fold="true"]:hover, QPushButton[fold="true"]:focus { background: @btn@; border: none; padding: 5px 7px; }
 
 QListView, QTreeView, QPlainTextEdit { background: @field@; color: @text@; border: 1px solid @border@; border-radius: 4px; outline: none; }
 QListView::item { padding: 3px; }
@@ -207,11 +219,22 @@ def colours():
     return DARK if QApplication.instance().property("ffrec_dark") else LIGHT
 
 
+def mark_focus(old, new):
+    """A button that is reached with the keyboard is marked (by_key in the sheet), one that was clicked is not."""
+    if old is not None and isinstance(new, QAbstractButton) and not isinstance(new, (QCheckBox, QRadioButton)):          # (None: the window is active again, and nothing changes)
+        by_key = QApplication.mouseButtons() == Qt.NoButton
+        if bool(new.property("by_key")) != by_key:
+            new.setProperty("by_key", by_key)
+            new.style().unpolish(new)
+            new.style().polish(new)
+
+
 def apply(app):
     """Give the program the flat look, and follow the desktop when it changes between light and dark."""
     if not app.property("ffrec_flat"):
         app.setProperty("ffrec_flat", True)
         app.setStyle("Fusion")
+        app.focusChanged.connect(mark_focus)
         app.styleHints().colorSchemeChanged.connect(lambda *_a: apply(app))
     dark = is_dark(app)
     if app.property("ffrec_dark") == dark:       # setting it again would style every open window again, which is slow

@@ -3,6 +3,15 @@
 Every version is one commit; `git diff vA..vB` (by commit) shows the exact changes.
 Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 
+## v1.67.0
+- "Detach preview" and the small arrow beside it are one button now: a click detaches the preview, its arrow (or Alt+Down) lists each camera when
+  there are several. With one camera the arrow is gray and opens nothing.
+- The camera controls in the Preview tab are in three groups, "Zoom and pan", "Flip" and "Focus". A click on the title closes or opens a group, and ffrec remembers it.
+- Buttons have no blue frame any more. One that is reached with the keyboard has a darker background.
+- "Show camera controls": the right side of the controls was cut off until the window was resized. The window always has room for them now, also while they are hidden.
+- "Preview FPS" is at the right edge of its row.
+- "Add" and "Presets" in the Effects tab are buttons with a menu, with the same arrow as the lists.
+
 ## v1.66.0
 - ffrec is for Linux and for Windows from now on, with the same version for both.
 - First version for Windows 10 and 11 (`systems/windows.py`): cameras and microphones, the screen or a part of it, preview,

@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "qt"))
 try:
     from PySide6.QtCore import QLocale, Qt
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QLineEdit, QPushButton
+    from PySide6.QtWidgets import QAbstractButton, QAbstractSpinBox, QApplication, QLineEdit, QPushButton
 except ImportError:
     print("SKIP: PySide6 is not installed")
     sys.exit(0)
@@ -298,6 +298,53 @@ core.list_screens = lambda *a, **k: []
 w.video.put_setting("device", "/dev/video0")
 w.video.rescan()
 check("9e without a camera, no network camera is chosen by itself", w.cfg["device"] == "Test picture", w.cfg["device"])
+
+# 10. no blue frame around a button; one that is reached with the keyboard has a darker background
+import style
+w = q.Window(core, q.DEFAULT_UI_DIR, None, watch=False)
+w.show()
+w.activateWindow()
+w.show_tab("preview")
+app.processEvents()
+plain, accent = w.preview.get("btn_preview"), style.colours()["accent"]
+
+
+def colours_of(b):
+    pic = b.grab().toImage()
+    return {pic.pixelColor(x, y).name() for y in (0, 1, 2) for x in range(12, pic.width() - 12)}
+
+
+def click(b):                                            # (through the window: Qt has to know that a button of the mouse is down)
+    win = w.windowHandle()
+    at = b.mapTo(w, b.rect().center())
+    QTest.mousePress(win, Qt.LeftButton, Qt.NoModifier, at)
+    app.processEvents()
+    QTest.mouseRelease(win, Qt.LeftButton, Qt.NoModifier, at)
+    app.processEvents()
+
+
+w.preview.on_preview = w.controls.on_start = lambda: None
+w.engine.toggle_preview = w.engine.start = lambda *a: None
+usual = colours_of(plain)
+click(plain)
+clicked = (plain.hasFocus(), bool(plain.property("by_key")), accent in colours_of(plain))
+w.nav.setFocus()
+plain.setFocus(Qt.TabFocusReason)
+app.processEvents()
+tabbed = (plain.hasFocus(), bool(plain.property("by_key")), accent in colours_of(plain), colours_of(plain) != usual)
+check("10a a button that was clicked is not marked", clicked == (True, False, False), str(clicked))
+check("10b one that was reached with Tab is, without a blue frame", tabbed == (True, True, False, True), f"{tabbed} {usual} {colours_of(plain)}")
+click(plain)
+check("10c a click on it changes nothing", plain.hasFocus())
+entries = [b for b in w.nav.findChildren(QAbstractButton) if b.isVisible()]
+blue = []
+for b in entries + [w.preview.get("btn_detach"), w.controls.get("btn_open"), w.effects.fx_video.btn_add]:
+    b.setFocus(Qt.TabFocusReason)
+    app.processEvents()
+    if accent in colours_of(b):
+        blue.append(b.objectName() or b.text())
+check("10d nor do the other buttons and the entries of the bar on the left have one", len(entries) > 6 and not blue, f"{len(entries)} {blue}")
+w.close()
 
 print("\n" + ("ALL QT WINDOW PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
 sys.exit(1 if fails else 0)

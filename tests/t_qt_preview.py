@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "qt"))
 try:
     from PySide6.QtCore import Qt, QTimer
     from PySide6.QtGui import QImage
+    from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication
 except ImportError:
     print("SKIP: PySide6 is not installed")
@@ -338,6 +339,58 @@ check("6j and so the next time", abs(split.sizes()[1] - wide - 150) <= 1, f"{spl
 w.resize(1600, 900)
 settle()
 check("6k a wider window makes the picture wider, not the controls", abs(split.sizes()[1] - wide - 150) <= 1, str(split.sizes()))
+pv, controls = w.preview, w.preview.get("grp_ctl")
+pv.get("btn_ctl_panel").click()                          # (hidden)
+w.resize(300, 800)                                       # as narrow as it can be
+settle()
+widths, tab, asked, count = [w.width()], w.tabs.currentWidget(), [], pv.keep_room
+pv.keep_room = lambda: (asked.append(1), count())
+for what in [pv.get("btn_ctl_panel"), *pv.folds.values(), pv.get("btn_ctl_panel"), pv.get("btn_ctl_panel"), *pv.folds.values()]:
+    what.click()                                         # (shown, the groups closed, hidden, shown, the groups opened)
+    settle()
+    widths.append(w.width() if tab.horizontalScrollBar().maximum() == 0 else "cut off")
+check("6h2 the controls and their groups are shown and hidden: the window keeps its width, and nothing is cut off", len(set(widths)) == 1, str(widths))
+del asked[:]
+pump(0.5)
+check("6h3 and nothing is measured again and again", len(asked) < 3 and not controls.isHidden(), str(len(asked)))
+w.resize(1600, 900)
+settle()
+# the groups of the camera controls: a click on the title closes or opens them
+pv, controls = w.preview, w.preview.get("grp_ctl")
+heads, shown = pv.folds, lambda *names: [pv.get(n).isVisible() for n in names]
+inside = ("cfg_zoom_mode", "cfg_flip_h", "cfg_autofocus")
+check("6l three groups, all of them open at first", list(heads) == ["grp_zoom", "grp_flip", "grp_focus"] and shown(*inside) == [True] * 3 and [h.text() for h in heads.values()]
+      == ["Zoom and pan", "Flip", "Focus"], f"{list(heads)} {shown(*inside)}")
+high = controls.minimumHeight()
+QTest.mouseClick(heads["grp_zoom"], Qt.LeftButton)
+clicked = heads["grp_zoom"].hasFocus()
+heads["grp_focus"].setFocus(Qt.TabFocusReason)
+settle()
+picture = heads["grp_focus"].grab().toImage()
+edge = {picture.pixelColor(x, 1).name() for x in range(20, picture.width() - 20)}
+check("6l2 a title that was clicked is not marked, and one that was reached with Tab has no blue border", not clicked and heads["grp_focus"].hasFocus() and len(edge) == 1
+      and edge != {"#2563eb"} and picture.pixelColor(picture.width() // 2, 0).name() in edge, f"{clicked} {edge}")
+QTest.keyClick(heads["grp_focus"], Qt.Key_Space)
+settle()
+check("6m a click, or the space bar, closes a group: only its title is left", shown(*inside) == [False, True, False] and pv.get("grp_zoom").height() < 50, f"{shown(*inside)} {pv.get('grp_zoom').height()}")
+check("6n and the panel needs less height", controls.minimumHeight() < high - 150, f"{high} {controls.minimumHeight()}")
+pv.engine()._detect_zoom()                               # (it shows and hides sliders of a closed group)
+settle()
+check("6o a closed group stays closed when the program changes what is in it", shown(*inside) == [False, True, False], str(shown(*inside)))
+QTest.mouseClick(heads["grp_flip"], Qt.LeftButton)
+settle()
+least = controls.minimumHeight()
+check("6p all of them closed", shown(*inside) == [False] * 3 and least < high - 250, f"{high} {least}")
+QTest.mouseClick(heads["grp_flip"], Qt.LeftButton)
+w.reload_ui("preview")
+settle()
+pv = w.preview
+check("6q what is closed is remembered", [n for n, h in pv.folds.items() if not h.isChecked()] == ["grp_zoom", "grp_focus"] and shown(*inside) == [False, True, False], str(shown(*inside)))
+for h in pv.folds.values():
+    h.setChecked(True)
+settle()
+check("6r and everything can be opened again", shown(*inside) == [True] * 3 and pv.get("grp_ctl").minimumHeight() >= high - 2, f"{high} {pv.get('grp_ctl').minimumHeight()}")
+lbl = w.preview.get("lbl_picture")
 w.preview.show_text("Preview off")
 check("6d a message has its dark background again", "#111111" in lbl.styleSheet() and lbl.text() == "Preview off")
 w.close()

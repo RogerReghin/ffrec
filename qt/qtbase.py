@@ -14,7 +14,7 @@ from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpinBox, QApplication, QCheckBox, QComboBox,
                                QColorDialog, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget,
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit,
-                               QPushButton, QScrollArea, QSlider, QSpinBox, QStyledItemDelegate, QTabWidget, QToolButton, QVBoxLayout, QWidget)
+                               QGroupBox, QPushButton, QScrollArea, QSlider, QSpinBox, QStyledItemDelegate, QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -231,7 +231,7 @@ def even_out(root, height=None):
         box = lay.parentWidget()
         row = [w for w in widgets if w.parentWidget() is box and lay.indexOf(w) >= 0]
         if isinstance(lay, QHBoxLayout):
-            btns = [w for w in row if isinstance(w, QPushButton)]
+            btns = [w for w in row if isinstance(w, QPushButton) or isinstance(w, QToolButton) and w.popupMode() == QToolButton.MenuButtonPopup]
             for w in btns:
                 w.setMinimumWidth(max(b.sizeHint().width() for b in btns))
         inside = [x for x in lay.children() if isinstance(x, QLayout)]
@@ -254,6 +254,8 @@ def even_out(root, height=None):
             width = max(w.sizeHint().width() for w in group)
             for w in group:
                 w.setMinimumWidth(width)
+    for lay in root.findChildren(QLayout):       # what is hidden does not tell its layout that it has another size now
+        lay.invalidate()
 
 
 class TabScroll(QScrollArea):
@@ -266,6 +268,11 @@ class TabScroll(QScrollArea):
         self.setFrameShape(QFrame.NoFrame)
         self.setWidgetResizable(True)
         self.setWidget(content)
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == QEvent.LayoutRequest and obj is self.widget():
+            self.updateGeometry()            # something was shown or hidden: the window may need to be wider now
+        return super().eventFilter(obj, ev)
 
     def minimumSizeHint(self):
         bar = self.verticalScrollBar().sizeHint().width()
@@ -309,6 +316,43 @@ def make_scrollable(page):
     guard_wheel(page.widget)
 
 
+def least_width(w):
+    """How narrow this widget can be when it is shown, also while it is hidden."""
+    for one in [w] + w.findChildren(QWidget):
+        one.ensurePolished()                     # (the style sheet makes buttons and lists wider)
+    return w.minimumSizeHint().width()
+
+
+def make_collapsible(box):
+    """A click on the title of this group box shows or hides what is in it. In the .ui file it is a QGroupBox with the property "collapsible".
+    Returns the title: a button that is checked while the group is open."""
+    head, body = QPushButton(box.title()), QWidget()
+    head.setObjectName("fold_" + box.objectName().removeprefix("grp_"))
+    head.setProperty("fold", True)
+    head.setCheckable(True)
+    head.setChecked(True)
+    head.setAccessibleName(box.title())
+    head.setFocusPolicy(Qt.TabFocus)             # (a click does not leave it marked)
+    body.setLayout(box.layout())                 # (what is in it moves along)
+    margins = body.layout().contentsMargins()
+    margins.setTop(2)
+    body.layout().setContentsMargins(margins)
+    box.setTitle("")
+    col = QVBoxLayout(box)
+    col.setContentsMargins(0, 0, 0, 0)
+    col.setSpacing(0)
+    col.addWidget(head)
+    col.addWidget(body)
+
+    def keep_width():                            # closed, it is as wide as when it is open: nothing else moves
+        width = 0 if head.isChecked() else least_width(body) + box.width() - box.contentsRect().width()
+        if box.minimumWidth() != width:
+            box.setMinimumWidth(width)
+    head.keep_width = keep_width
+    head.toggled.connect(lambda on: (body.setVisible(on), keep_width()))
+    return head
+
+
 # the fields of what a system cannot do (LACKS in systems/): they are not shown there
 ABSENT = {"tray": ("cfg_tray_hide",), "system sound": ("cfg_audio_sys",), "VAAPI": ("cfg_lowpower", "label_vaapi", "cfg_vaapi_device"),
           "virtual webcam": ("cfg_vcam_on", "cfg_vcam_dev", "lbl_vcam")}
@@ -324,6 +368,7 @@ class UiPage(QObject):
         self.ui_path = Path(ui_path)
         self.problems = []           # things wrong in the .ui file, shown to whoever edits it
         self.widget = self._load()
+        self.folds = {b.objectName(): make_collapsible(b) for b in self.widget.findChildren(QGroupBox) if b.property("collapsible") and b.layout()}
         self.w = {o.objectName(): o for o in self.widget.findChildren(QWidget) if o.objectName()}
         self.absent = {n for what in core.LACKS for n in ABSENT.get(what, ()) if n in self.w}
         if "cfg_vcam_on" in self.absent and "btn_rescan" in self.w:
