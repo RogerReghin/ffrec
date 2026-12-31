@@ -2306,7 +2306,7 @@ SCREEN = "@screen"   # in a command: the screen that comes through a ScreenFeed,
 def screen_apart(cmd):
     """(the command, the command of the ffmpeg that records only the screen), or (the command, None) when it stays in one: see ScreenFeed.
     The screen keeps the time of day of each picture. When the first thing that is done with it is to make it smaller, that is done there."""
-    if not SCREEN_APART or cmd.count("-i") < 2:
+    if cmd.count("-i") < 2 or "x11grab" not in cmd or ffmpeg_number() < SCREEN_APART:
         return cmd, None
     n, first = 0, cmd.index("-hide_banner") + 1
     for i, a in enumerate(cmd):
@@ -2322,18 +2322,17 @@ def screen_apart(cmd):
     while k < len(seg):
         if seg[k] in ("-f", "-framerate", "-video_size", "-draw_mouse"):
             grab += seg[k:k + 2]
-        elif seg[k] in ("-itsoffset", "-loglevel"):
-            kept += seg[k:k + 2]
-        elif seg[k] in ("-nostdin", "-copyts"):
+        elif seg[k] in ("-nostdin", "-copyts", "-y"):
             kept.append(seg[k])
             k -= 1
-        # (what is left out: -thread_queue_size, which is of no use here, and -fflags nobuffer, which throws away the first pictures)
+        elif seg[k] not in ("-thread_queue_size", "-fflags"):    # (of no use here; "nobuffer" throws away the first pictures)
+            kept += seg[k:k + 2]
         k += 2
     chain, rest = "format=yuv420p", list(cmd[i + 2:])
     for j, a in enumerate(rest):
-        m = re.search(rf"\[{n}:v\](scale=\d+:\d+:flags=bilinear,format=yuv420p),", str(a))
+        m = re.search(rf"\[{n}:v\](scale=\d+:\d+:flags=bilinear)(?:,format=yuv420p)?(,|(?=\[))", str(a))
         if m and rest[j - 1] == "-filter_complex" and str(a).count(f"[{n}:v]") == 1:
-            chain, rest[j] = m.group(1), a.replace(m.group(0), f"[{n}:v]")
+            chain, rest[j] = m.group(1) + ",format=yuv420p", a.replace(m.group(0), f"[{n}:v]" + ("" if m.group(2) else "null"))
         elif n == 0 and rest[j - 1] == "-vf" and (m := re.match(r"(scale=\d+:\d+:flags=bilinear)(,|$)", str(a))):
             chain, rest[j] = m.group(1) + ",format=yuv420p", a[m.end():] or "null"
     alone = ["ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-loglevel", "warning", "-copyts", *grab, "-i", cmd[i + 1], "-vf", chain, "-fps_mode", "passthrough",
@@ -2342,9 +2341,9 @@ def screen_apart(cmd):
 
 
 class ScreenFeed:
-    """The screen on its way to ffmpeg, from an ffmpeg of its own. ffmpeg 8 and newer let only the input run that they wait for, older ones
-    stop one that is far ahead. Cameras and microphones keep their data meanwhile, but a screen that is not asked loses its pictures: with a
-    camera that is half a second late, 3 per second were left. Here they wait for their turn, with the time of day of each."""
+    """The screen on its way to ffmpeg, from an ffmpeg of its own. ffmpeg 7 and newer let only the input run that they wait
+    for. Cameras and microphones keep their data meanwhile, but a screen that is not asked loses its pictures: with a camera that is half a
+    second late, 3 per second were left. Here they wait for their turn, with the time of day of each. (With ffmpeg 6 on Linux it is not needed.)"""
     SECONDS = 2                                  # what waits here at most: if ffmpeg is too slow, the screen has to wait after all
 
     def __init__(self, cmd, log=None):
@@ -2544,6 +2543,13 @@ def ffmpeg_in_use():
         asked = os.environ.get("FFREC_USE_SYSTEM_TOOLS", "0") not in ("", "0")
         return f"ffmpeg {version}, of the AppImage" + (". (FFREC_USE_SYSTEM_TOOLS is set, but this computer does not have both ffmpeg and ffprobe.)" if asked else "")
     return f"ffmpeg {version}, of this computer ({os.readlink(path) if bundle and os.path.islink(path) else path})"
+
+
+@functools.lru_cache(None)
+def ffmpeg_number():
+    """8 for ffmpeg 8.1.4. One without a number was compiled from the newest source code: 99."""
+    m = re.match(r"ffmpeg n?(\d+)\.", ffmpeg_in_use())
+    return int(m.group(1)) if m else 99
 
 
 @functools.lru_cache(None)
@@ -6068,8 +6074,8 @@ class Recorder:
             cmd += ["-vf", ",".join(chain)]
         elif zoom_vf:
             cmd += ["-vf", zoom_vf]
-        # (a screen of Windows does not come as something that can be copied into a file)
-        self._raw_copy = bool(v.get("raw")) and not zoom_vf and not v["hw"] and not (SCREEN_APART and kind != "camera")
+        # (a screen that ffmpeg reads itself has a kind of pixels that an mkv cannot hold)
+        self._raw_copy = bool(v.get("raw")) and not zoom_vf and not v["hw"] and kind != "x11"
         cmd += self._enc_opts(v)
         self._raw_copy = False
         if any_audio:

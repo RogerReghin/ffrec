@@ -44,7 +44,7 @@ KNOWN_ERRORS = (
 )
 LACKS = frozenset(("VAAPI", "virtual webcam"))
 MENU_ENTRY = False
-SCREEN_APART = True                              # the screen beside other sources has an ffmpeg of its own: see ScreenFeed in ffrec.py
+SCREEN_APART = 0                                 # (with every version of ffmpeg) the screen beside other sources has an ffmpeg of its own: see ScreenFeed in ffrec.py
 STDIN = subprocess.PIPE                          # for the key q: see stop_ffmpeg
 PROGRAM = {"creationflags": 0x08000000} if os.name == "nt" else {}              # CREATE_NO_WINDOW
 TEXT = {"text": True, "encoding": "utf-8", "errors": "replace", **PROGRAM}

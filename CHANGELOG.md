@@ -28,7 +28,8 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
   A link under its settings shows where more models are.
 - Windows: the system sound is recorded as on Linux, without "Stereo Mix": ffrec asks Windows for what the default speakers or headphones play. It goes on when
   another device is chosen during the recording. A program that uses the sound device for itself alone cannot be heard in it.
-- Windows: "Raw to disk" also works for only a screen in its full size without sound. It failed.
+- "Raw to disk" also works for an X11 screen or a screen of Windows in its full size, without another picture beside it. It failed.
+- An X11 screen recorded together with a camera or microphone keeps its FPS with ffmpeg 8 too. It could lose most of its pictures when the camera was a little late.
 - Windows: "Automatically hide all windows before recording starts" works, with an icon near the clock that shows them again and stops the recording.
   Windows 11 can keep that icon behind the arrow "^".
 - Windows: the camera's own zoom, pan, tilt, focus and picture settings (brightness, white balance...) can be used, when the camera has them.

@@ -123,8 +123,9 @@ What is known:
   made with 9.0.2: try the camera, the screen and the fps again. With 9.0.2, check 4l7 (screen and system sound) froze after 0.7 s in its first run on GitHub; why is not known, and
   it did not happen in 24 recordings on Linux with 6.1 and 8.1 and 24 with 9.1. Check 4m (`t_qt_windows.py again`) makes that recording six times, and says what each thread does if it freezes.
 - ffmpeg 9.1 no longer takes `-thread_queue_size` for an input: it stops with an error. ffrec gives that option to most inputs.
-- Not done: the same for X11 on Linux with ffmpeg 8, which loses pictures in the same way when a source is late (`SCREEN_APART = True` in `systems/linux.py`; try it with the
-  screen cases on Zorin). A Wayland screen has its own program already.
+- **The same for X11 on Linux, from ffmpeg 7 on** (`SCREEN_APART = 7` in `systems/linux.py`, `ffmpeg_number`), 2026-12-30: with 6.1 nothing changes. Simulated with a camera that is 0.5 s
+  late: 30 fps instead of 3.3 (`t_qt_x11.py`; on GitHub it records a real X11 screen from xvfb). **To be confirmed on the Mac mini of 2011.** Only the first X11 screen of a command gets an
+  ffmpeg of its own. A Wayland screen has its own program already. "Raw to disk" of an X11 screen in its full size never worked: an mkv cannot hold its pixels.
 - Corrected: "Raw to disk" with only a full-size screen, without sound. A screen of Windows cannot be copied into a file (`_raw_copy`), so it is written as `rawvideo` (check 4l8).
 - Network cameras work on a real Windows PC (tried by the user, 2026-12-30).
 - `check_pc.cmd` again there, each graphics card on its own: neither can help. ffmpeg cannot open the first one; the second one has no screen for `ddagrab`, and its encoder does
@@ -245,9 +246,11 @@ Still open: the .zip contains an ffmpeg under the GPL (its license and the addre
   a fixed version with only what ffrec uses, linked with the libraries of Ubuntu; GitHub keeps the result until the script changes).
   A release gets both AppImages, `ffrec.vX.Y.Z.appimage` and `ffrec.vX.Y.Z-ffmpeg8.appimage`, and only when everything passed with both.
   Decided on 2026-12-29. The job that makes the draft ran for the first time with the tag v1.65.14, and worked.
-- **Plan for v1.67.0 (decided with the user, 2026-12-30): only one AppImage, with ffmpeg 8.1**, so that Linux and Windows have the same ffmpeg. First the screen of X11 beside a camera or
-  microphone has to keep its pictures with ffmpeg 8 (`SCREEN_APART` in `systems/linux.py`), and the user tries that on the Mac mini of 2011. ffrec itself keeps working with
+- **Plan for v1.67.0 (decided with the user, 2026-12-30): only one AppImage, with ffmpeg 8.1**, so that Linux and Windows have the same ffmpeg. The screen of X11 beside a camera or
+  microphone keeps its pictures with ffmpeg 8 since v1.66.0; the user tries that on the Mac mini of 2011. ffrec itself keeps working with
   6.1, and one job keeps testing it: who starts it from the source code on Ubuntu 24.04 has that one. v1.66.0 still has both AppImages.
+  Tried by the user on the Mac mini of 2011 (X11), 2026-12-30, with v1.66.0: with ffmpeg 6.1 more than 30 fps in 1080p with the screen, the system sound, a camera and a microphone, in perfect sync;
+  with ffmpeg 8 at most 15 fps in 720p, before that change. The single AppImage has to wait until ffmpeg 8 is as good there.
 - Qt (`.github/actions/setup/action.yml`) and the tools (`packaging/get_tools.sh`) have fixed versions.
 - A tag also runs `windows.yml` (the job `windows` of `appimage.yml`), and the draft gets the .zip too: only when everything passed on both systems. Not run yet with a tag.
 - For macOS: a `build` job, whose files the `release` job also takes.
