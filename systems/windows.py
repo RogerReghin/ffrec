@@ -27,7 +27,7 @@ __all__ = [
     "grab_zoom_frame", "HIDDEN_CAMS", "host_env", "HW_APIS", "HW_FLIP_CTRL_ALL", "HW_PAN_CTRL_ALL", "HW_TESTED", "INSTALL_FFMPEG",
     "kernel_modes", "KNOWN_ERRORS", "LACKS", "Link", "links_for", "list_ctrls", "list_loopbacks",
     "list_microphones", "list_screens", "list_speakers", "_list_v4l2_cameras", "MENU_ENTRY", "mic_stream", "native", "notify", "open_path", "probe_stream",
-    "PROGRAM", "read_camera_control", "real_size", "SCREEN_APART", "ScreenPortal", "session_type", "set_camera_control", "show_in_folder",
+    "PROGRAM", "read_camera_control", "real_size", "CAMERAS_UNEVEN", "MAXIMIZE_AGAIN", "SCREEN_APART", "ScreenPortal", "session_type", "set_camera_control", "show_in_folder",
     "source_info", "source_start", "started", "start_tray", "STDIN", "stop_ffmpeg", "TEXT", "TRAY_CODE", "user_temp_dir"
 ]
 
@@ -43,6 +43,8 @@ KNOWN_ERRORS = (
     (r"ddagrab|gdigrab|duplicat", "The screen could not be captured. Windows does not allow it while it shows the lock screen or asks for permission."),
 )
 LACKS = frozenset(("VAAPI", "virtual webcam"))
+CAMERAS_UNEVEN = True                            # (see _input) their times are made even: see even_cameras in ffrec.py
+MAXIMIZE_AGAIN = True                            # a maximized window that was hidden comes back with wrong contents, until its size changes
 MENU_ENTRY = False
 SCREEN_APART = 0                                 # (with every version of ffmpeg) the screen beside other sources has an ffmpeg of its own: see ScreenFeed in ffrec.py
 STDIN = subprocess.PIPE                          # for the key q: see stop_ffmpeg

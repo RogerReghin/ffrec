@@ -47,7 +47,7 @@ from systems import (  # noqa: E402,F401         (the tests replace some of thes
     DEFAULT_MIC, audio_play, audio_stream, CAM_FORMAT, config_dir, current_modes, DEFAULT_CAMERA, default_monitor, default_videos_dir,
     desktop_modes, detect_caps, detect_modes, feeder_cmd, feeder_started, find_font, find_fonts, gpu_present, grab_zoom_frame, HIDDEN_CAMS, host_env,
     HW_APIS, HW_FLIP_CTRL_ALL, HW_PAN_CTRL_ALL, HW_TESTED, INSTALL_FFMPEG, kernel_modes, KNOWN_ERRORS, LACKS, Link, links_for, list_ctrls, list_loopbacks, list_microphones, list_screens, list_speakers,
-    _list_v4l2_cameras, MENU_ENTRY, mic_stream, native, notify, open_path, probe_stream, PROGRAM, read_camera_control, real_size, SCREEN_APART, ScreenPortal, session_type,
+    _list_v4l2_cameras, MENU_ENTRY, mic_stream, native, notify, open_path, probe_stream, PROGRAM, read_camera_control, real_size, SCREEN_APART, CAMERAS_UNEVEN, MAXIMIZE_AGAIN, ScreenPortal, session_type,
     set_camera_control, show_in_folder, source_info, source_start, started, start_tray, STDIN, stop_ffmpeg, TEXT, TRAY_CODE, user_temp_dir)
 
 CONFIG_FILE = config_dir() + ".json"   # the single settings file of v31 and older
@@ -1774,6 +1774,25 @@ def filter_input(cmd, n, chain):
         for k, a in enumerate(cmd[:-1]):
             if a == "-vf":
                 out[k + 1] = f"{chain},{out[k + 1]}"
+    return out
+
+
+def even_cameras(cmd):
+    """The pictures of a camera on Windows have the time at which they arrive (see _input in systems/windows.py), a few ms sooner or later than
+    the next one should. When two of them come into the same 1/30 s, the filter "fps" leaves one out and shows another one twice: of 30 pictures
+    per second only 23 could be left. Here each one gets the time that fits the ones before it (0: its time, 1: from one to the next, 2: how
+    much it is off). After a pause, and when the camera changes its speed, the time of arrival counts again."""
+    if not CAMERAS_UNEVEN:
+        return cmd
+    n, seg, out = 0, [], cmd
+    for a in cmd:
+        if a == "-i":
+            if "v4l2" in seg:
+                rate = float(seg[seg.index("-framerate") + 1]) if "-framerate" in seg else 30
+                out = filter_input(out, n, f"setpts='st(2,T-ld(0)-ld(1));st(0,if(eq(N,0)+gt(abs(ld(2)),0.6*ld(1)),max(T,if(N,ld(0)+0.001,T)),ld(0)+ld(1)+0.05*ld(2)));"
+                                           f"st(1,if(eq(N,0),{1 / rate:.6f},clip(ld(1)+if(gt(abs(ld(2)),0.6*ld(1)),0.05,0.001)*ld(2),0.002,1)));ld(0)/TB'")
+            seg, n = [], n + 1
+        seg.append(a)
     return out
 
 
@@ -6002,7 +6021,7 @@ class Recorder:
                 and (self.src_kind() != "camera" or self.extra_cams() or self._bg_sound() or self._saving())):
             cmd, self._timed = one_clock(cmd)
             cmd = read_ahead(cmd)
-        return cmd     # (one camera with its sound is corrected afterwards: see _maybe_fix_sync)
+        return even_cameras(cmd)     # (one camera with its sound is corrected afterwards: see _maybe_fix_sync)
 
     def _build_command_raw(self, out_path, preview=False, test=False):
         """Recording command. preview=True adds a second, tiny raw-video output on stdout for the
@@ -6214,7 +6233,7 @@ class Recorder:
             cmd, timed = one_clock(cmd, delays)
             if timed:
                 cmd = files_live(cmd, delays)
-        return cmd
+        return even_cameras(cmd)
 
     def _build_preview_command_raw(self):
         """Standalone live preview: a cheap camera mode with the same aspect ratio."""

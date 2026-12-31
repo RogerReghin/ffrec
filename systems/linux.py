@@ -22,7 +22,7 @@ __all__ = [
     "grab_zoom_frame", "HIDDEN_CAMS", "host_env", "HW_APIS", "HW_FLIP_CTRL_ALL", "HW_PAN_CTRL_ALL", "HW_TESTED", "INSTALL_FFMPEG",
     "kernel_modes", "KNOWN_ERRORS", "LACKS", "Link", "links_for", "list_ctrls", "list_loopbacks",
     "list_microphones", "list_screens", "list_speakers", "_list_v4l2_cameras", "MENU_ENTRY", "mic_stream", "native", "notify", "open_path", "probe_stream",
-    "PROGRAM", "read_camera_control", "real_size", "SCREEN_APART", "ScreenPortal", "session_type", "set_camera_control", "show_in_folder",
+    "PROGRAM", "read_camera_control", "real_size", "CAMERAS_UNEVEN", "MAXIMIZE_AGAIN", "SCREEN_APART", "ScreenPortal", "session_type", "set_camera_control", "show_in_folder",
     "source_info", "source_start", "started", "start_tray", "STDIN", "stop_ffmpeg", "TEXT", "TRAY_CODE", "user_temp_dir"
 ]
 
@@ -33,6 +33,8 @@ INSTALL_FFMPEG = "Install it with: sudo apt install ffmpeg"
 KNOWN_ERRORS = ()                                # (what ffmpeg says in small letters, what it means), before those that are common
 LACKS = frozenset()                              # what ffrec cannot do here: its fields are not shown
 SCREEN_APART = 7                                 # from this version of ffmpeg on, a screen of X11 beside other sources has an ffmpeg of its own: see ScreenFeed in ffrec.py
+CAMERAS_UNEVEN = False                           # do pictures of a camera have the time at which they arrive? See even_cameras in ffrec.py
+MAXIMIZE_AGAIN = False                           # does a maximized window that was hidden come back with wrong contents?
 MENU_ENTRY = True                                # does ffrec add itself to the menu of applications? (see qt/desktop.py)
 STDIN = subprocess.DEVNULL                       # what an ffmpeg that ffrec stops itself reads: see stop_ffmpeg
 PROGRAM = {}                                     # how a program is started (options of subprocess)

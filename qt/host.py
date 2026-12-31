@@ -619,7 +619,15 @@ class Host(QObject):
                 w.hide()
                 w.setWindowState(w.windowState() & ~Qt.WindowMinimized)
             w.show()
+            if self.core.MAXIMIZE_AGAIN and w.isMaximized():
+                QTimer.singleShot(50, w, lambda w=w: self._maximize_again(w))
         self._hidden_windows = []
+
+    @staticmethod
+    def _maximize_again(w):
+        if shiboken6.isValid(w) and w.isVisible() and w.isMaximized() and not w.isMinimized():
+            w.showNormal()
+            w.showMaximized()
 
     def lift(self):
         self.window.raise_()

@@ -4,6 +4,7 @@ import os
 import sys
 from pathlib import Path
 
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QIcon
 
 ICON = Path(__file__).resolve().parent / "ffrec.png"
@@ -14,6 +15,13 @@ def set_icon(app):
     app.setApplicationName("ffrec")
     app.setDesktopFileName("ffrec")              # the name of the entry, for the desktop
     app.setWindowIcon(QIcon(str(ICON)))
+
+
+def show_icon(app, window):
+    """Once more, when the window is on the screen: the taskbar of Windows 11 asks for the icon while ffrec is still busy with its start, and
+    showed the icon of an unknown program until the window was hidden and came back."""
+    for wait in (0, 3000):
+        QTimer.singleShot(wait, window, lambda: window.setWindowIcon(app.windowIcon()))
 
 
 def launcher():

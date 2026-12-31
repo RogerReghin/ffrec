@@ -458,6 +458,29 @@ if PART == "record":
     check("4i3 Windows shows no tray icons: the windows are minimized, and come back", len(got) == 2 and "no tray icons" in log and w.isVisible() and not w.isMinimized(), log[-600:])
     QSystemTrayIcon.isSystemTrayAvailable = there
     w.close()
+    # a maximized window that is hidden and comes back: its contents fill it, as before
+    w = window()
+    w.showMaximized()
+    pump(1)
+
+    def sizes():
+        """(maximized, the size inside the window for Qt, the same for Windows, the lower right corner of the contents)"""
+        inside = w.width(), w.height()
+        if REAL:
+            from ctypes import wintypes
+            box = wintypes.RECT()
+            ctypes.WinDLL("user32").GetClientRect(wintypes.HWND(int(w.winId())), ctypes.byref(box))
+            inside = round(box.right / w.devicePixelRatio()), round(box.bottom / w.devicePixelRatio())
+        c = w.centralWidget() if hasattr(w, "centralWidget") else w
+        return w.isMaximized(), (w.width(), w.height()), inside, (c.width(), c.height())
+    was = sizes()
+    w.engine.withdraw()
+    pump(1)
+    w.engine.deiconify()
+    pump(1.5)
+    check("4i6 a maximized window that was hidden is as it was", was[0] and sizes() == was and was[1] == was[2] and w.isVisible(), f"{was} {sizes()}")
+    w.showNormal()
+    w.close()
     # the zoom of the camera itself
     MadeUp.now.clear()
     w = window(zoom_mode=core.ZOOM_CAMERA, zoom_hw=250, autofocus=False, focus=40)
@@ -600,6 +623,17 @@ if PART == "files":
 
 # ------------------------------------------------------------------ 5. encoders of graphics cards
 if PART == "":
+    # the pictures of a camera come a few ms sooner or later than they should: how many different ones per second does a video of 30 fps have?
+    def pictures(even, late=0.02, rate=30):
+        cmd = ["-f", "v4l2", "-framerate", str(rate), "-i", "x", "-filter_complex", "[0:v]fps=30[o]"]
+        graph = (core.even_cameras(cmd) if even else cmd)[-1].replace("[0:v]", "[i]")
+        source = f"color=black:s=16x16:r={rate}:d=12,format=gray,geq=lum='mod(N,250)',settb=1/1000000,setpts='(N/{rate}+0.007+{late}*random(0))/TB'[i];"
+        out = subprocess.run(["ffmpeg", "-v", "error", "-filter_complex", source + graph, "-map", "[o]", "-f", "rawvideo", "-"], capture_output=True, stdin=subprocess.DEVNULL).stdout[::256]
+        return round(sum(a != b for a, b in zip(out, out[1:])) / max(1, len(out)) * 30, 1)
+    left = [pictures(False), pictures(True), pictures(True, 0), pictures(True, 0.02, 15)]
+    print("     different pictures per second, as they come, made even, on time, and a camera with 15:", left)
+    check("3p none of them is lost", left[0] < 26 and left[1] > 27.9 and left[2] > 29.5 and 14.5 < left[3] < 15.1, str(left))
+
     args = lambda **k: core.video_encoder_args(dict({"quality": 20, "vkbps": 5000}, **k), engine=k.pop("eng"))
     check("5a AMD", args(eng="amf") == ["-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp", "-qp_i", "20", "-qp_p", "20", "-pix_fmt", "nv12"], str(args(eng="amf")))
     check("5b Intel, a steady bitrate", args(eng="qsv", rc=core.RATE_MODES[2]) == ["-c:v", "h264_qsv", "-preset", "veryfast", "-b:v", "5000k", "-maxrate", "5000k", "-bufsize", "10000k", "-pix_fmt", "nv12"])

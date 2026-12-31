@@ -996,6 +996,7 @@ def main(argv=None):
     win.closed.connect(app.quit)
     win.show_tab(int(args.tab) if args.tab.isdigit() else args.tab)
     win.show()
+    desktop.show_icon(app, win)
     if args.screenshot:
         win.resize(760, 700)       # only for the picture; normal runs leave the size to Qt
         app.processEvents()
