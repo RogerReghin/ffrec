@@ -28,7 +28,8 @@ CPUS=$(nproc); JOBS=${JOBS:-$(( CPUS > 7 ? 4 : CPUS > 3 ? CPUS / 2 : 1 ))}      
 one() {  # name timeout command... ; prints the result and keeps it for the last line
   name=$1; to=$2; shift 2
   # no keyboard: `timeout` makes a background job, and Linux freezes one that touches the terminal
-  out=$(eval "$ISO timeout $to $*" 2>&1 </dev/null); rc=$?
+  mkdir -p "$WORK/tmp/$name"                     # the files of this test; they stay when it fails
+  out=$(export TMPDIR="$WORK/tmp/$name"; eval "$ISO timeout $to $*" 2>&1 </dev/null); rc=$?
   echo "$out" > "$LOGS/$name.log"
   n=$(echo "$out" | grep -c '^ok')
   if echo "$out" | grep -q "^SKIP"; then r=skip; echo "$(echo "$out" | grep -m1 "^SKIP")   ($name)"
@@ -37,6 +38,7 @@ one() {  # name timeout command... ; prints the result and keeps it for the last
   else r=fail; echo "FAIL  $name   (exit code $rc)
 $(echo "$out" | grep "^FAIL\|Traceback\|Error" | head -8)"; fi
   echo $r > "$RES/$name"
+  [ $r = fail ] || rm -rf "${WORK:?}/tmp/${name:?}"
 }
 run() {  # name timeout command... ; starts it when there is room
   if [ "$ONLY" != "  " ] && [[ "$ONLY" != *" $1 "* ]]; then return; fi

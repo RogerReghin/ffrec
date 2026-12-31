@@ -312,9 +312,21 @@ def look_at(row):
     return head.text(), fx.grp.minimumSizeHint().width(), max(fx.grp.minimumWidth(), fx.grp.minimumSizeHint().width()), fx.grp.height(), fx.minimumSizeHint().width()
 
 
+def picture():
+    """The group, when it does not change any more."""
+    old, end = None, time.time() + 3
+    while time.time() < end:
+        pump(0.05)
+        new = fx.grp.grab().toImage()
+        if new == old:
+            break
+        old = new
+    return new
+
+
 names = [w3.core.VFX[it["f"]]["label"] for it in fx.stack]
 opened = [look_at(k) for k in range(len(names))]
-seen = [(look_at(k), fx.grp.grab().toImage())[1] for k in range(len(names))]
+seen = [(look_at(k), picture())[1] for k in range(len(names))]
 head.click()
 closed = [look_at(k) for k in range(len(names))]
 check("10a6 closed, it says which effect is selected", [x[0] for x in closed] == ["Settings of the selected effect: " + n.replace("&", "&&") for n in names] and opened[3][0] == "Settings of the selected effect", str(closed[:3]))
@@ -325,8 +337,7 @@ wrong = []
 for k, name in enumerate(names):
     look_at(k)
     head.click()                                 # opened after the selection: it is the same as if it had always been open
-    pump(0.05)
-    if fx.grp.grab().toImage() != seen[k]:
+    if picture() != seen[k]:
         wrong.append(name)
     head.click()
 check("10a9 opened again, every effect has its settings, as always", not wrong, str(wrong))
