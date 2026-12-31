@@ -270,7 +270,10 @@ class VideoPage(SourceList, EnginePage):
             return
         if not fps_only:
             self.fill_choice(key + "res", [(core.AUTO, core.AUTO)], modes)
-        self.fill_choice(key + "fps", [(core.AUTO, core.AUTO)], modes.get(str(self.get_setting(key + "res"))) or [])
+        rates = modes.get(str(self.get_setting(key + "res")))
+        if rates is None:                            # Auto: what it has in any size, see pick_mode_for
+            rates = sorted({r for some in modes.values() for r in some}, reverse=True)
+        self.fill_choice(key + "fps", [(core.AUTO, core.AUTO)], rates)
 
     def as_original(self, key):
         """Another video file or network camera was chosen: it starts with its own resolution and FPS."""

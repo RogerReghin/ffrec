@@ -127,13 +127,16 @@ What is known:
   late: 30 fps instead of 3.3 (`t_qt_x11.py`; on GitHub it records a real X11 screen from xvfb). **To be confirmed on the Mac mini of 2011.** Only the first X11 screen of a command gets an
   ffmpeg of its own. A Wayland screen has its own program already. "Raw to disk" of an X11 screen in its full size never worked: an mkv cannot hold its pixels.
 - Corrected: "Raw to disk" with only a full-size screen, without sound. A screen of Windows cannot be copied into a file (`_raw_copy`), so it is written as `rawvideo` (check 4l8).
-- Seen by the user on the Windows 11 PC, 2026-12-30, and changed; **all three to be confirmed there**:
+- Seen by the user on the Windows 11 PC, 2026-12-30, and changed. The first two are confirmed there; the camera itself is slow:
   - The taskbar showed a generic icon until the window had been hidden and came back. `show_icon` in `qt/desktop.py` gives the icon again when the window is there, and `ffrec.exe`, which only
     had a picture of 256 pixels, has ten sizes (`icon` in `packaging/windows/build.py`; `check.py` asks Windows for them). The next thing to try would be an AppUserModelID.
   - The maximized window came back with wrong contents until it was unmaximized and maximized. Qt gives a window that never got a size from the program a new one at every `show`, also when it is
     maximized (from 796 to 533 pixels high in the test). `deiconify` in `qt/host.py` sets `WA_Resized` first (check 7a, `t_qt_windows.py desktop`: real windows on GitHub).
   - The camera seemed to have less than 30 fps. The times of arrival (see above) are uneven, and `fps=30` in a layout left out up to 7 pictures per second: `even_cameras` in `ffrec.py`
     (`CAMERAS_UNEVEN`, check 3p). In a dark room many cameras also give only 15 per second, which is not that.
+    With that change the user still saw too few. ffmpeg alone, without ffrec, got 14 pictures per second from that camera at 320x240 and 13 at 640x480, asked for 30: it is the camera, most
+    likely because of weak light (not confirmed). Its FPS list had only "Auto" because it belongs to the chosen resolution. "Auto" could take a size with few fps, though: `pick_mode_for`
+    prefers a quick one now (check 1g). An idea for later: the exposure of a camera among its controls (`_CONTROLS`), to trade brightness for fps.
 - Network cameras work on a real Windows PC (tried by the user, 2026-12-30).
 - `check_pc.cmd` again there, each graphics card on its own: neither can help. ffmpeg cannot open the first one; the second one has no screen for `ddagrab`, and its encoder does
   not start. So `gdigrab` and the processor; Media Foundation crashes ffmpeg. On the Windows 11 PC `ddagrab` and the AMD encoder work (`check_pc.cmd` only: no recording with ffrec there yet).

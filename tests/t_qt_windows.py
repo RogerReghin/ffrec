@@ -323,6 +323,13 @@ if PART == "":
 # ------------------------------------------------------------------ 4. the window
 app = QApplication([])
 core = q.load_core()
+# "Auto": the smallest size that fills its place, but never a slow one when there is a quicker one
+slow = {"1920x1080": [5], "1280x720": [10], "640x480": [30, 15], "320x240": [30]}
+got = [core.pick_mode_for(slow, (900, 700)), core.pick_mode_for(slow, (300, 200)), core.pick_mode_for(slow, (300, 200), whole=True), core.pick_mode_for(slow, (900, 700), wanted="1280x720"),
+       core.pick_mode_for(slow, (300, 200), wanted_fps="15"), core.pick_mode_for(slow, (300, 200), wanted_fps="10"), core.pick_mode_for({"1920x1080": [5], "1280x720": [10]}, (600, 400)),
+       core.pick_mode_for({"3840x2160": [30], "1920x1080": [60, 30]}, (3000, 2000), fps=60), core.pick_mode_for({"1920x1080": [60, 30], "640x480": [30]}, (600, 400), fps=60)]
+want = [("640x480", 30), ("320x240", 30), ("640x480", 30), ("1280x720", 10), ("640x480", 15), ("1280x720", 10), ("1280x720", 10), ("3840x2160", 30), ("1920x1080", 60)]
+check("1g the size of a camera with \"Auto\" is quick enough", got == want, str(got))
 q.use_presets_file(core, tmp / "presets.json")
 
 

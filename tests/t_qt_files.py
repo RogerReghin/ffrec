@@ -231,6 +231,7 @@ def lists_and_preview():
     v.get("cfg_cam2_dev").setCurrentText("CamA")
     check("2h a real camera has none, and its own resolutions", w.cfg["aud2"] == "None" and "Sound of the video file" not in texts("cfg_aud2") and texts("cfg_cam2_res")[0] == "Auto"
           and v.get("cfg_cam2_res").currentText() == "Auto", f"{w.cfg['aud2']} {texts('cfg_cam2_res')}")
+    check("2h2 with the resolution \"Auto\", every fps that the camera has can be chosen", texts("cfg_cam2_fps") == ["Auto", "30", "15"], str(texts("cfg_cam2_fps")))
     close(w)
     w = make({"aud2": core.AUD_OWN}, **second(clip))
     check("2i loaded again: the same choices", w.video.get("cfg_aud2").currentText() == "Sound of the video file" and w.video.get("cfg_cam2_res").currentText() == "320x180 (original)")

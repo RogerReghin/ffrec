@@ -3132,27 +3132,35 @@ def layout_stack(layout, n, cells, W, H, positions=None, fps=30, grid=3, offsets
 def pick_mode_for(modes, cell, wanted=None, wanted_fps=None, fps=30, whole=False):
     """(size, fps) of a camera mode. `wanted` / `wanted_fps` are the user's own choice (anything
     else, or 'Auto', lets the program choose): the smallest mode that is not enlarged to fill its cell in the joined
-    picture. `whole`: the camera is also saved by itself, so at least 1280 wide (not the biggest one, because
-    several cameras on one USB controller share its bandwidth)."""
+    picture and is fast enough. (Many cameras have only 5 or 10 fps in some sizes.) `whole`: the camera is also saved by
+    itself, so at least 1280 wide (not the biggest one, because several cameras on one USB controller share its bandwidth)."""
     if not modes:
         modes = DEFAULT_MODES
-    size = wanted if wanted in modes else None
-    if size is None:
-        best = None
-        for sz in modes:
-            mw, mh = (int(x) for x in sz.split("x"))
-            ok = (mw >= cell[0] or mh >= cell[1]) and (mw >= 1280 or not whole)  # no upscaling
-            if ok and (best is None or mw * mh < best[0]):
-                best = (mw * mh, sz)
-        size = best[1] if best else next(iter(modes))
-    rates = modes[size]
     try:
-        w = int(wanted_fps)
-        if w in rates:
-            return size, w
+        own = int(wanted_fps)
     except (TypeError, ValueError):
-        pass
-    return size, min(rates, key=lambda f: abs(f - fps))
+        own = None
+    if wanted in modes:
+        rates = modes[wanted]
+        return wanted, own if own in rates else min(rates, key=lambda f: abs(f - fps))
+    goal = own or fps
+
+    def area(size):
+        w, h = res_wh(size)
+        return w * h
+
+    def fills(size):                                 # no upscaling
+        w, h = res_wh(size)
+        return (w >= cell[0] or h >= cell[1]) and (w >= 1280 or not whole)
+    big = [s for s in modes if fills(s)]
+    fluid = min(goal, 24)                            # (a bit enlarged is better than jerky, but 30 fps instead of 60 is not jerky)
+    size = (min((s for s in big if own in modes[s]), key=area, default=None)
+            or max((s for s in modes if own in modes[s]), key=area, default=None)
+            or min((s for s in big if max(modes[s]) >= goal), key=area, default=None)
+            or min((s for s in big if max(modes[s]) >= fluid), key=area, default=None)
+            or max((s for s in modes if max(modes[s]) >= fluid), key=area, default=None)
+            or min(big, key=area, default=None) or next(iter(modes)))
+    return size, min(modes[size], key=lambda f: abs(f - goal))
 
 
 class FrameReader(threading.Thread):
