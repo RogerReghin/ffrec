@@ -5,7 +5,7 @@ import sys
 
 PROJECT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # folder: the kinds of files that belong to the program
-CONTENT = {"": ("ffrec.py", "LICENSE"), "systems": (".py",), "qt": (".py", ".png"), "qt/ui": (".ui",), "models": (".rnnn",)}
+CONTENT = {"": ("ffrec.py", "LICENSE"), "systems": (".py",), "languages": (".py", ".po"), "qt": (".py", ".png"), "qt/ui": (".ui",), "models": (".rnnn",)}
 
 
 def copy_program(target):

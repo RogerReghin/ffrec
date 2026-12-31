@@ -358,7 +358,7 @@ pump(0.2)
 dlg = e._image_page if e.img_win is not None else None
 check("11a the dialog opens", dlg is not None and e.img_win.isVisible())
 check("11b it shows the camera's values", dlg is not None and dlg.get("img_brightness").value() == 100 and dlg.get("val_img_brightness").text() == "100")
-check("11c controls the camera lacks are greyed", dlg is not None and not dlg.get("img_hue").isEnabled() and dlg.get("img_brightness").isEnabled())
+check("11c controls the camera lacks are grayed", dlg is not None and not dlg.get("img_hue").isEnabled() and dlg.get("img_brightness").isEnabled())
 check("11d white balance follows the automatic switch", dlg is not None and not dlg.get("img_white_balance_temperature").isEnabled())
 dlg.get("img_brightness").setValue(150)
 pump(0.4)

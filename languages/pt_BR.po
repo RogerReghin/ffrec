@@ -1,0 +1,2332 @@
+# ffrec in Brazilian Portuguese. How this file works: README.md in this folder.
+msgid ""
+msgstr ""
+"Project-Id-Version: ffrec\n"
+"Language: pt_BR\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+# ---- The tabs and the window
+
+msgid "Preview"
+msgstr "Prévia"
+
+msgid "Video"
+msgstr "Vídeo"
+
+msgid "Audio"
+msgstr "Áudio"
+
+msgid "Other Sources"
+msgstr "Outras fontes"
+
+msgid "Effects"
+msgstr "Efeitos"
+
+msgid "Output"
+msgstr "Saída"
+
+msgid "Presets"
+msgstr "Predefinições"
+
+msgid "Log"
+msgstr "Log"
+
+msgid "Current preset: {}"
+msgstr "Predefinição atual: {}"
+
+msgid "Show the names"
+msgstr "Mostrar os nomes"
+
+msgid "Show only the icons"
+msgstr "Mostrar só os ícones"
+
+msgid "● Start recording"
+msgstr "● Iniciar gravação"
+
+msgid "■ Stop"
+msgstr "■ Parar"
+
+msgid "▶ Open video"
+msgstr "▶ Abrir vídeo"
+
+msgid "Open folder"
+msgstr "Abrir pasta"
+
+msgid "Extra recording after Stop (s)"
+msgstr "Gravar após Parar (s)"
+
+msgid "Idle"
+msgstr "Parado"
+
+# ---- Preview tab
+
+msgid "Hide camera controls"
+msgstr "Ocultar controles da câmera"
+
+msgid "Show camera controls"
+msgstr "Mostrar controles da câmera"
+
+msgid "Preview off"
+msgstr "Prévia desligada"
+
+msgid "▶ Live preview"
+msgstr "▶ Prévia ao vivo"
+
+msgid "■ Stop preview"
+msgstr "■ Parar prévia"
+
+msgid "⧉ Detach preview"
+msgstr "⧉ Separar prévia"
+
+msgid "⧈ Attach preview"
+msgstr "⧈ Encaixar prévia"
+
+msgid "Detach camera {}"
+msgstr "Separar câmera {}"
+
+msgid "Attach camera {}"
+msgstr "Encaixar câmera {}"
+
+msgid "Preview FPS"
+msgstr "FPS da prévia"
+
+msgid "Pictures per second of the preview, not of the recording. A higher number is smoother and uses more CPU. While recording, the preview has the FPS of the recording."
+msgstr "Imagens por segundo da prévia, não da gravação. Um número maior é mais fluido e usa mais CPU. Durante a gravação, a prévia tem o FPS da gravação."
+
+msgid "⏸ Pause Camera {}"
+msgstr "⏸ Pausar câmera {}"
+
+msgid "▶ Resume Camera {}"
+msgstr "▶ Retomar câmera {}"
+
+msgid "Its picture stands still, without sound."
+msgstr "A imagem fica parada, sem som."
+
+msgid "When it goes on, it is live again."
+msgstr "Ao retomar, ela volta a ser ao vivo."
+
+msgid "The video goes on from the same point."
+msgstr "O vídeo continua do mesmo ponto."
+
+msgid "Automatically hide all windows before recording starts"
+msgstr "Ocultar todas as janelas antes de iniciar a gravação"
+
+msgid "ffrec stays in the system tray until the recording ends. Its icon can stop the recording and show the windows. Without a system tray the windows are minimized."
+msgstr "O ffrec fica na bandeja do sistema até o fim da gravação. O ícone dele pode parar a gravação e mostrar as janelas. Sem uma bandeja do sistema, as janelas são minimizadas."
+
+msgid "Show preview while recording"
+msgstr "Mostrar a prévia durante a gravação"
+
+msgid "Listen to the sound"
+msgstr "Ouvir o som"
+
+msgid "Plays, together with the preview: the microphones and capture cards with \"Allow preview\" (Audio tab), the sound of every camera whose Sound is its own (Video tab, Sources) and the background audio with \"Allow preview\" (Audio tab)"
+msgstr "Toca, junto com a prévia: os microfones e placas de captura com \"Permitir prévia\" (aba Áudio), o som de cada câmera que usa o seu próprio som (aba Vídeo, Fontes) e o áudio de fundo com \"Permitir prévia\" (aba Áudio)"
+
+msgid "Also while recording"
+msgstr "Também ao gravar"
+
+msgid "Use headphones when you record a microphone: it also hears the speakers"
+msgstr "Use fones de ouvido ao gravar um microfone: ele também capta os alto-falantes"
+
+msgid "Play on"
+msgstr "Tocar em"
+
+msgid "Only of what you hear, not of the recording"
+msgstr "Só do que você ouve, não da gravação"
+
+msgid "Controls for"
+msgstr "Controles de"
+
+msgid "Zoom and pan"
+msgstr "Zoom e posição"
+
+msgid "Zoom type"
+msgstr "Tipo"
+
+msgid "Zoom"
+msgstr "Zoom"
+
+msgid "Reset"
+msgstr "Redefinir"
+
+msgid "⌕ Check zoom"
+msgstr "⌕ Testar zoom"
+
+msgid "Pan ↔"
+msgstr "Posição ↔"
+
+msgid "Pan ↕"
+msgstr "Posição ↕"
+
+msgid "Digital zoom crops the middle of the picture and scales it back up; Pan moves the cropped part (when zoomed in)."
+msgstr "O zoom digital recorta o meio da imagem e a amplia de volta; Posição move a parte recortada (com zoom aplicado)."
+
+msgid "Flip"
+msgstr "Espelhar"
+
+msgid "Horizontal (mirror)"
+msgstr "Horizontal (espelho)"
+
+msgid "Vertical"
+msgstr "Vertical"
+
+msgid "Focus"
+msgstr "Foco"
+
+msgid "Auto-focus"
+msgstr "Foco automático"
+
+msgid "Manual"
+msgstr "Manual"
+
+msgid "◐ Image adjustments…"
+msgstr "◐ Ajustes de imagem…"
+
+msgid "🖵 Choose what to share…"
+msgstr "🖵 Escolher o que compartilhar…"
+
+msgid "⬚ Select area…"
+msgstr "⬚ Selecionar área…"
+
+msgid "✔ Test camera"
+msgstr "✔ Testar câmera"
+
+msgid "center"
+msgstr "centro"
+
+msgid "{}% left"
+msgstr "{}% esq."
+
+msgid "{}% right"
+msgstr "{}% dir."
+
+msgid "{}% top"
+msgstr "{}% acima"
+
+msgid "{}% bottom"
+msgstr "{}% abaixo"
+
+msgid "n/a"
+msgstr "n/d"
+
+msgid "Digital (ffmpeg)"
+msgstr "Digital (ffmpeg)"
+
+msgid "Camera (hardware)"
+msgstr "Câmera (hardware)"
+
+msgid "Camera {} – {*}"
+msgstr "Câmera {} – {*}"
+
+msgid "Microphone {} – {*}"
+msgstr "Microfone {} – {*}"
+
+msgid "Background audio – {*}"
+msgstr "Áudio de fundo – {*}"
+
+msgid "Auto ({})"
+msgstr "Auto ({})"
+
+msgid "Not connected: {}"
+msgstr "Não conectado: {}"
+
+msgid "System default"
+msgstr "Padrão do sistema"
+
+msgid "The preview is in its own window."
+msgstr "A prévia está em sua própria janela."
+
+msgid "Starting camera…"
+msgstr "Iniciando a câmera…"
+
+msgid "Shown from the next preview or recording"
+msgstr "Aparece na próxima prévia ou gravação"
+
+msgid "ffrec preview"
+msgstr "Prévia do ffrec"
+
+msgid "ffrec – camera {}"
+msgstr "ffrec – câmera {}"
+
+msgid "Preview stopped"
+msgstr "Prévia parada"
+
+msgid "No picture"
+msgstr "Sem imagem"
+
+msgid "No preview: ffrec was hidden when the recording started"
+msgstr "Sem prévia: o ffrec estava oculto quando a gravação começou"
+
+msgid "No camera or screen is in use (Video tab): only sound is recorded, so there is no picture to show."
+msgstr "Nenhuma câmera ou tela está em uso (aba Vídeo): só o som é gravado, então não há imagem para mostrar."
+
+msgid "Only an area is captured: {}x{} at {}, {}."
+msgstr "Só uma área é capturada: {}x{} em {}, {}."
+
+msgid "A microphone is played too. Use headphones: near speakers it hears itself, and it echoes or howls. If it does, untick its \"Allow preview\" on the Audio tab."
+msgstr "Um microfone também é tocado. Use fones de ouvido: perto de alto-falantes ele capta a si mesmo, com eco ou microfonia. Se isso acontecer, desmarque \"Permitir prévia\" dele na aba Áudio."
+
+msgid "There is nothing to play: no camera has this microphone in its Sound box (Video tab, Sources)."
+msgstr "Não há nada para tocar: nenhuma câmera tem este microfone no campo Som (aba Vídeo, Fontes)."
+
+msgid "There is nothing to play. For a microphone or a capture card, tick \"Allow preview\" on the Audio tab."
+msgstr "Não há nada para tocar. Para um microfone ou uma placa de captura, marque \"Permitir prévia\" na aba Áudio."
+
+msgid "The system sound is recorded too, so the recording will have this sound twice. Play it on another device, or record it only once."
+msgstr "O som do sistema também é gravado, então a gravação terá este som duas vezes. Toque-o em outro dispositivo ou grave-o só uma vez."
+
+msgid "{*} is not available here."
+msgstr "{*} não está disponível aqui."
+
+msgid "The live preview"
+msgstr "A prévia ao vivo"
+
+msgid "Detaching the preview"
+msgstr "Separar a prévia"
+
+msgid "Checking the zoom"
+msgstr "O teste de zoom"
+
+msgid "The image adjustments"
+msgstr "Os ajustes de imagem"
+
+msgid "Choosing what to share"
+msgstr "Escolher o que compartilhar"
+
+msgid "Selecting an area"
+msgstr "Selecionar uma área"
+
+msgid "The camera test"
+msgstr "O teste da câmera"
+
+msgid "Zoom, pan, flip and focus are off for a screen share."
+msgstr "Zoom, posição, espelhamento e foco ficam desligados ao compartilhar a tela."
+
+msgid "No pan/tilt controls on this camera (use Digital zoom to pan)."
+msgstr "Esta câmera não tem controles de posição (use o zoom digital para mover a imagem)."
+
+msgid "This camera offers only one of pan and tilt."
+msgstr "Esta câmera só oferece um dos dois movimentos de posição."
+
+msgid "This camera has no focus controls (fixed focus)."
+msgstr "Esta câmera não tem controles de foco (foco fixo)."
+
+msgid "No auto-focus switch; manual focus only."
+msgstr "Sem opção de foco automático; só foco manual."
+
+msgid "No manual focus position on this camera."
+msgstr "Esta câmera não tem posição de foco manual."
+
+msgid "Untick auto-focus to focus by hand."
+msgstr "Desmarque o foco automático para focar manualmente."
+
+msgid "Flipped by the camera itself, live."
+msgstr "Espelhado pela própria câmera, ao vivo."
+
+msgid "One direction by the camera, the other by ffmpeg."
+msgstr "Uma direção pela câmera, a outra pelo ffmpeg."
+
+msgid "Flipped by ffmpeg (fixed once recording starts)."
+msgstr "Espelhado pelo ffmpeg (fixo depois que a gravação começa)."
+
+msgid "Many cameras ignore their own zoom at high resolutions such as 4K: the value changes but the picture does not. If nothing happens, lower this camera's resolution (1080p or 720p often works), or use Digital zoom. 'Check zoom' tests the camera at this resolution."
+msgstr "Muitas câmeras ignoram o próprio zoom em resoluções altas como 4K: o valor muda, mas a imagem não. Se nada acontecer, diminua a resolução da câmera (1080p ou 720p costuma funcionar) ou use o zoom digital. 'Testar zoom' testa a câmera nesta resolução."
+
+msgid "Done by the camera, live. Pan/tilt only act when zoomed in. The preview uses the recording resolution; cameras may zoom less at 4K ('Check zoom')."
+msgstr "Feito pela câmera, ao vivo. A posição só age com zoom aplicado. A prévia usa a resolução da gravação; as câmeras podem ter menos zoom em 4K ('Testar zoom')."
+
+msgid "Digital zoom is fixed while recording; it applies the next time you start."
+msgstr "O zoom digital fica fixo durante a gravação; a mudança vale na próxima vez que você iniciar."
+
+msgid "Digital zoom is done by ffmpeg on the CPU and is fixed once recording starts. Zoom in, then use the pan sliders to move to another part of the picture. It is heavy at 4K, so check the speed with 'Test camera'."
+msgstr "O zoom digital é feito pelo ffmpeg na CPU e fica fixo depois que a gravação começa. Aplique o zoom e use os controles de posição para ir a outra parte da imagem. É pesado em 4K, então confira a velocidade com 'Testar câmera'."
+
+msgid "(This camera has no zoom control of its own.)"
+msgstr "(Esta câmera não tem controle de zoom próprio.)"
+
+msgid "Not available for a screen."
+msgstr "Não disponível para uma tela."
+
+msgid "Checking zoom…"
+msgstr "Testando o zoom…"
+
+msgid "Checking hardware zoom at {} (about 15 seconds)…"
+msgstr "Testando o zoom da câmera em {} (cerca de 15 segundos)…"
+
+msgid "Zoom check failed."
+msgstr "O teste de zoom falhou."
+
+msgid "Zoom check failed: {}"
+msgstr "O teste de zoom falhou: {}"
+
+msgid "The two pictures could not be compared."
+msgstr "Não foi possível comparar as duas imagens."
+
+msgid "The camera ignored hardware zoom at {}: the picture did not change (similarity {}). Many cameras disable zoom at 4K. Try a lower resolution, or use Digital zoom. (If the camera was looking at a plain wall, point it at something with detail and check again.)"
+msgstr "A câmera ignorou o próprio zoom em {}: a imagem não mudou (semelhança {}). Muitas câmeras desativam o zoom em 4K. Tente uma resolução menor ou use o zoom digital. (Se a câmera estava voltada para uma parede lisa, aponte-a para algo com detalhes e teste de novo.)"
+
+msgid "Hardware zoom works at {}: the picture changes with the zoom (similarity {})."
+msgstr "O zoom da câmera funciona em {}: a imagem muda com o zoom (semelhança {})."
+
+msgid "Testing camera {}…"
+msgstr "Testando a câmera {}…"
+
+msgid "Testing camera… {}s"
+msgstr "Testando a câmera… {}s"
+
+msgid "Testing…"
+msgstr "Testando…"
+
+msgid "Camera {}: {*}"
+msgstr "Câmera {}: {*}"
+
+msgid "No frames received from the camera."
+msgstr "Nenhuma imagem recebida da câmera."
+
+msgid "The camera doesn't support {} here; it delivered {} instead."
+msgstr "A câmera não aceita {} aqui; ela entregou {}."
+
+msgid "The camera can't do {} fps at this resolution; it switched to {} fps."
+msgstr "A câmera não consegue {} fps nesta resolução; ela mudou para {} fps."
+
+msgid "Only {} fps arrived (wanted {}). Low light makes many webcams slow down; also try a USB 3 port without a hub."
+msgstr "Só chegaram {} fps (o pedido era {}). Pouca luz deixa muitas webcams mais lentas; tente também uma porta USB 3 sem hub."
+
+msgid "Encoding runs at {}x real time, so a recording would fall behind. Lower the resolution/FPS or use hardware acceleration."
+msgstr "A codificação roda a {}x do tempo real, então uma gravação ficaria atrasada. Diminua a resolução/FPS ou use aceleração por hardware."
+
+msgid "{} frames were dropped."
+msgstr "{} imagens foram descartadas."
+
+msgid "No audio level was reported. Check the audio Source."
+msgstr "Nenhum nível de áudio foi informado. Verifique a fonte de áudio."
+
+msgid "{*} looks silent (peak {} dB). {*}"
+msgstr "{*} parece sem som (pico de {} dB). {*}"
+
+msgid "The audio (microphone and system sound)"
+msgstr "O áudio (microfone e som do sistema)"
+
+msgid "Check the microphone choice and the mute switch, and speak during the test."
+msgstr "Verifique o microfone escolhido e o botão de mudo, e fale durante o teste."
+
+msgid "The sound of the source"
+msgstr "O som da fonte"
+
+msgid "Its first seconds may have no sound."
+msgstr "Os primeiros segundos podem não ter som."
+
+msgid "The system sound"
+msgstr "O som do sistema"
+
+msgid "Play something during the test."
+msgstr "Toque algo durante o teste."
+
+msgid "The microphone"
+msgstr "O microfone"
+
+msgid "{*} OK (peak {} dB)"
+msgstr "{*} OK (pico de {} dB)"
+
+msgid "Received {} fps · encoder speed {}x"
+msgstr "Recebidos {} fps · velocidade do codificador {}x"
+
+msgid "Received {} fps"
+msgstr "Recebidos {} fps"
+
+msgid "Sound of the source"
+msgstr "Som da fonte"
+
+msgid "Camera works: {} @ {} fps"
+msgstr "A câmera funciona: {} a {} fps"
+
+msgid "Camera works, with warnings: {} @ {} fps"
+msgstr "A câmera funciona, com avisos: {} a {} fps"
+
+msgid "{} does not exist. Check `ls /dev/dri` or turn off hardware acceleration."
+msgstr "{} não existe. Verifique com `ls /dev/dri` ou desligue a aceleração por hardware."
+
+msgid "Camera {}: its picture frame is not used. {*}"
+msgstr "Câmera {}: a moldura não é usada. {*}"
+
+# ---- What the camera or ffmpeg answered
+
+msgid "The hardware encoder failed. Try switching off 'Low-power encoder' or hardware acceleration, and check the VAAPI device."
+msgstr "O codificador por hardware falhou. Tente desligar 'Codificador de baixo consumo' ou a aceleração por hardware, e verifique o dispositivo VAAPI."
+
+msgid "Not enough USB bandwidth for all cameras: cameras on the same USB controller share it. Lower the resolution or FPS of the cameras (Video tab), or plug them into different USB ports (ideally on different controllers; 'lsusb -t' shows which share one)."
+msgstr "Não há banda USB suficiente para todas as câmeras: as que estão no mesmo controlador USB a dividem. Diminua a resolução ou o FPS das câmeras (aba Vídeo) ou ligue-as em portas USB diferentes (de preferência em controladores diferentes; 'lsusb -t' mostra quais dividem um)."
+
+msgid "The camera is busy: another app (browser, Cheese, OBS…) is using it. Close it and try again."
+msgstr "A câmera está ocupada: outro programa (navegador, Cheese, OBS…) está usando. Feche-o e tente de novo."
+
+msgid "No permission to open the device. Add your user to the 'video' group and log in again."
+msgstr "Sem permissão para abrir o dispositivo. Adicione seu usuário ao grupo 'video' e entre de novo na sessão."
+
+msgid "This /dev/video node is not a capture device. Try the next /dev/videoN."
+msgstr "Este /dev/video não é um dispositivo de captura. Tente o próximo /dev/videoN."
+
+msgid "A device was not found. Check the Camera field and the USB connection."
+msgstr "Um dispositivo não foi encontrado. Verifique o campo Câmera e a conexão USB."
+
+msgid "Could not open the audio source. Check the Source field ('default') or list sources with: pactl list short sources"
+msgstr "Não foi possível abrir a fonte de áudio. Verifique o campo da fonte ('default') ou liste as fontes com: pactl list short sources"
+
+msgid "The camera rejected this resolution/FPS. Press 'Rescan' and pick a listed mode."
+msgstr "A câmera recusou esta resolução/FPS. Clique em 'Procurar câmeras' e escolha um modo da lista."
+
+msgid "The camera or microphone could not be started. Another app (browser, Teams, OBS…) may be using it: close it and try again. Else look in the Windows settings, under Privacy: desktop apps must be allowed to use the camera and the microphone."
+msgstr "Não foi possível iniciar a câmera ou o microfone. Outro programa (navegador, Teams, OBS…) pode estar usando: feche-o e tente de novo. Se não for isso, veja em Privacidade, nas configurações do Windows: os aplicativos da área de trabalho precisam de permissão para usar a câmera e o microfone."
+
+msgid "A camera or microphone was not found. Check its connection and press 'Rescan'."
+msgstr "Uma câmera ou um microfone não foi encontrado. Verifique a conexão e clique em 'Procurar câmeras'."
+
+msgid "The screen could not be captured. Windows does not allow it while it shows the lock screen or asks for permission."
+msgstr "Não foi possível capturar a tela. O Windows não permite isso enquanto mostra a tela de bloqueio ou pede permissão."
+
+msgid "ffmpeg failed:"
+msgstr "O ffmpeg falhou:"
+
+msgid "ffmpeg failed (no details)."
+msgstr "O ffmpeg falhou (sem detalhes)."
+
+# ---- Recording: the status line and messages
+
+msgid "Waiting for screen sharing permission…"
+msgstr "Aguardando permissão para compartilhar a tela…"
+
+msgid "Choose what to share in the dialog…"
+msgstr "Escolha o que compartilhar na janela aberta…"
+
+msgid "Hiding the windows…"
+msgstr "Ocultando as janelas…"
+
+msgid "● REC  {} fps  speed {}  dropped {}"
+msgstr "● REC  {} fps  velocidade {}  descartadas {}"
+
+msgid "● REC  {} fps  speed {}"
+msgstr "● REC  {} fps  velocidade {}"
+
+msgid "● REC  {}  speed {}"
+msgstr "● REC  {}  velocidade {}"
+
+msgid "● REC  stopping in {}s…"
+msgstr "● REC  parando em {}s…"
+
+msgid "● REC  stopping in {}s (+{} s for the encoder)…"
+msgstr "● REC  parando em {}s (+{} s para o codificador)…"
+
+msgid "● REC  the encoder is catching up…"
+msgstr "● REC  o codificador está alcançando…"
+
+msgid "Finalizing file…"
+msgstr "Finalizando o arquivo…"
+
+msgid "Encoding the recording… {}%"
+msgstr "Codificando a gravação… {}%"
+
+msgid "Re-encoding with two passes…"
+msgstr "Recodificando em duas passagens…"
+
+msgid "Fixing audio/video sync…"
+msgstr "Corrigindo a sincronia de áudio e vídeo…"
+
+msgid "Saved: {}  (sync {} ms)"
+msgstr "Salvo: {}  (sincronia {} ms)"
+
+msgid "Saved: {}"
+msgstr "Salvo: {}"
+
+msgid "Failed — see log"
+msgstr "Falhou: veja o log"
+
+msgid "Desktop recording stopped"
+msgstr "A gravação da tela parou"
+
+msgid "Desktop recording has stopped"
+msgstr "A gravação da tela parou"
+
+msgid "The desktop recording has stopped: {*}."
+msgstr "A gravação da tela parou: {*}."
+
+msgid "the screen sharing was ended from the desktop"
+msgstr "o compartilhamento da tela foi encerrado pelo sistema"
+
+msgid "the screen capture process ended"
+msgstr "o processo de captura da tela terminou"
+
+msgid "no new picture arrived for {} seconds"
+msgstr "nenhuma imagem nova chegou por {} segundos"
+
+msgid "ffmpeg ended by itself (exit code {})"
+msgstr "o ffmpeg terminou sozinho (código de saída {})"
+
+msgid "The video up to that moment was saved:"
+msgstr "O vídeo até aquele momento foi salvo:"
+
+msgid "The file may be incomplete or unplayable:"
+msgstr "O arquivo pode estar incompleto ou não abrir:"
+
+msgid "No video file could be saved."
+msgstr "Nenhum arquivo de vídeo pôde ser salvo."
+
+msgid "ffmpeg not found"
+msgstr "ffmpeg não encontrado"
+
+msgid "Install it with: sudo apt install ffmpeg"
+msgstr "Instale com: sudo apt install ffmpeg"
+
+msgid "ffmpeg.exe has to be in the folder \"ffmpeg\" of ffrec. Unpack the whole .zip file of ffrec again."
+msgstr "O ffmpeg.exe precisa estar na pasta \"ffmpeg\" do ffrec. Extraia de novo o arquivo .zip inteiro do ffrec."
+
+msgid "Failed to start ffmpeg"
+msgstr "Falha ao iniciar o ffmpeg"
+
+msgid "Folder error"
+msgstr "Erro na pasta"
+
+msgid "Nothing to record"
+msgstr "Nada para gravar"
+
+msgid "No input is selected. To start a recording, select at least one of these:"
+msgstr "Nenhuma entrada está selecionada. Para iniciar uma gravação, selecione pelo menos uma destas opções:"
+
+msgid "• one video and one audio input"
+msgstr "• uma entrada de vídeo e uma de áudio"
+
+msgid "• one video input (Video tab)"
+msgstr "• uma entrada de vídeo (aba Vídeo)"
+
+msgid "• one audio input (Audio tab)"
+msgstr "• uma entrada de áudio (aba Áudio)"
+
+msgid "VAAPI device missing"
+msgstr "Dispositivo VAAPI ausente"
+
+msgid "{} does not exist."
+msgstr "{} não existe."
+
+msgid "Check `ls /dev/dri` or turn off hardware acceleration."
+msgstr "Verifique com `ls /dev/dri` ou desligue a aceleração por hardware."
+
+msgid "Live streaming"
+msgstr "Transmissão ao vivo"
+
+msgid "Streaming is on, but the server address is missing or does not start with rtmp://, rtmps://, srt:// or rtsp://."
+msgstr "A transmissão está ligada, mas o endereço do servidor está faltando ou não começa com rtmp://, rtmps://, srt:// ou rtsp://."
+
+msgid "Recording in progress"
+msgstr "Gravação em andamento"
+
+msgid "This preview window stays open until the recording ends. Stop the recording first, then close it."
+msgstr "Esta janela de prévia fica aberta até o fim da gravação. Pare a gravação primeiro e depois feche-a."
+
+msgid "Stop the recording and quit?"
+msgstr "Parar a gravação e sair?"
+
+msgid "Recording"
+msgstr "Gravando"
+
+msgid "■  Stop recording"
+msgstr "■  Parar gravação"
+
+msgid "Show ffrec window"
+msgstr "Mostrar a janela do ffrec"
+
+msgid "ffrec is recording"
+msgstr "O ffrec está gravando"
+
+# ---- Sharing the screen
+
+msgid "No picture of the screen arrived. {*}"
+msgstr "Nenhuma imagem da tela chegou. {*}"
+
+msgid "No picture of the screen arrived."
+msgstr "Nenhuma imagem da tela chegou."
+
+msgid "GStreamer is missing. Install it with: sudo apt install gstreamer1.0-tools gstreamer1.0-pipewire python3-gi"
+msgstr "Falta o GStreamer. Instale com: sudo apt install gstreamer1.0-tools gstreamer1.0-pipewire python3-gi"
+
+msgid "GStreamer's PipeWire plugin is missing. Install it with: sudo apt install gstreamer1.0-pipewire"
+msgstr "Falta o plugin PipeWire do GStreamer. Instale com: sudo apt install gstreamer1.0-pipewire"
+
+msgid "Timed out waiting for the screen-sharing dialog."
+msgstr "O tempo para responder à janela de compartilhamento da tela acabou."
+
+msgid "Screen sharing was cancelled."
+msgstr "O compartilhamento da tela foi cancelado."
+
+msgid "The desktop portal refused screen sharing."
+msgstr "O portal do sistema recusou o compartilhamento da tela."
+
+msgid "Python's GObject bindings are missing. Install them with: sudo apt install python3-gi"
+msgstr "Falta o suporte a GObject do Python. Instale com: sudo apt install python3-gi"
+
+msgid "Cannot reach the desktop portal ({}). Is xdg-desktop-portal (and xdg-desktop-portal-gnome) installed and running?"
+msgstr "Não foi possível falar com o portal do sistema ({}). O xdg-desktop-portal (e o xdg-desktop-portal-gnome) está instalado e em execução?"
+
+msgid "Nothing was selected for sharing."
+msgstr "Nada foi selecionado para compartilhar."
+
+# ---- The window that selects an area
+
+msgid "Select the area to capture"
+msgstr "Selecionar a área a capturar"
+
+msgid "Drag a rectangle on the picture of the screen. Drag inside it to move it, or its edges and corners to resize it."
+msgstr "Arraste um retângulo sobre a imagem da tela. Arraste por dentro para movê-lo, ou pelas bordas e cantos para mudar o tamanho."
+
+msgid "Shape"
+msgstr "Forma"
+
+msgid "X"
+msgstr "X"
+
+msgid "Y"
+msgstr "Y"
+
+msgid "Width"
+msgstr "Largura"
+
+msgid "Height"
+msgstr "Altura"
+
+msgid "New picture in 3 s"
+msgstr "Nova imagem em 3 s"
+
+msgid "Taking it…"
+msgstr "Capturando…"
+
+msgid "Whole screen"
+msgstr "Tela inteira"
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "Use this area"
+msgstr "Usar esta área"
+
+msgid "Free"
+msgstr "Livre"
+
+msgid "9:16 (vertical)"
+msgstr "9:16 (vertical)"
+
+msgid "No new picture can be taken now. Try again in a moment."
+msgstr "Não é possível capturar uma nova imagem agora. Tente de novo em instantes."
+
+# ---- The window with the image adjustments
+
+msgid "Image adjustments"
+msgstr "Ajustes de imagem"
+
+msgid "Brightness"
+msgstr "Brilho"
+
+msgid "Contrast"
+msgstr "Contraste"
+
+msgid "Saturation"
+msgstr "Saturação"
+
+msgid "Hue"
+msgstr "Matiz"
+
+msgid "Gamma"
+msgstr "Gama"
+
+msgid "Gain"
+msgstr "Ganho"
+
+msgid "Sharpness"
+msgstr "Nitidez"
+
+msgid "Automatic white balance"
+msgstr "Balanço de branco automático"
+
+msgid "White balance"
+msgstr "Balanço de branco"
+
+msgid "Reset all"
+msgstr "Redefinir tudo"
+
+msgid "Close"
+msgstr "Fechar"
+
+msgid "This camera does not offer any image controls, so they are disabled."
+msgstr "Esta câmera não oferece controles de imagem, por isso eles estão desativados."
+
+msgid "Grayed-out controls are not offered by this camera. Changes apply live, also while recording, and are remembered."
+msgstr "Os controles em cinza não são oferecidos por esta câmera. As mudanças valem na hora, também durante a gravação, e ficam guardadas."
+
+# ---- Audio tab
+
+msgid "Rescan microphones"
+msgstr "Procurar microfones"
+
+msgid "Sound codec / bitrate"
+msgstr "Codec / bitrate do som"
+
+msgid "Overall audio delay (ms)"
+msgstr "Atraso geral do áudio (ms)"
+
+msgid "For all sounds of a recording with a picture, added to the delay of each one. Below 0, the pictures are later."
+msgstr "Para todos os sons de uma gravação com imagem, somado ao atraso de cada um. Abaixo de 0, as imagens é que atrasam."
+
+msgid "Keep video and audio sources in sync automatically"
+msgstr "Manter vídeo e áudio em sincronia automaticamente"
+
+msgid "The first track is the mix, which most players use. After it comes a track for each recorded sound, with its volume and microphone effects but without ducking and master effects. Recordings of only sound in Opus, FLAC or MP3 get a file for each sound."
+msgstr "A primeira faixa é a mixagem, que a maioria dos players usa. Depois dela vem uma faixa para cada som gravado, com o volume e os efeitos do microfone, mas sem ducking nem os efeitos da mixagem final. Gravações só de som em Opus, FLAC ou MP3 ganham um arquivo para cada som."
+
+msgid "Also record each sound in its own track (for video editors)"
+msgstr "Gravar também cada som em sua própria faixa (para editores de vídeo)"
+
+msgid "Record the system sound (when no camera or screen is in use)"
+msgstr "Gravar o som do sistema (sem câmera nem tela em uso)"
+
+msgid "System sound"
+msgstr "Som do sistema"
+
+msgid "Volume"
+msgstr "Volume"
+
+msgid "Delay (ms)"
+msgstr "Atraso (ms)"
+
+msgid "Microphone {}"
+msgstr "Microfone {}"
+
+msgid "Use"
+msgstr "Usar"
+
+msgid "Allow preview"
+msgstr "Permitir prévia"
+
+msgid "The checkbox Listen on the Preview tab then plays this microphone or capture card. Use headphones: near speakers a microphone hears itself, and it echoes or howls."
+msgstr "A opção Ouvir o som, na aba Prévia, passa a tocar este microfone ou placa de captura. Use fones de ouvido: perto de alto-falantes um microfone capta a si mesmo, com eco ou microfonia."
+
+msgid "Background audio"
+msgstr "Áudio de fundo"
+
+msgid "The checkbox Listen on the Preview tab then plays it"
+msgstr "A opção Ouvir o som, na aba Prévia, passa a tocá-lo"
+
+msgid "A file from Other Sources that is mixed with the other sounds and starts again at its end."
+msgstr "Um arquivo de Outras fontes que é mixado com os outros sons e recomeça quando termina."
+
+msgid "Manage extra sources…"
+msgstr "Gerenciar outras fontes…"
+
+msgid "nothing chosen"
+msgstr "nada escolhido"
+
+msgid "not used"
+msgstr "não usado"
+
+msgid "Add an audio file or a video file to the Other Sources first."
+msgstr "Primeiro adicione um arquivo de áudio ou de vídeo em Outras fontes."
+
+msgid "Sound of the background video"
+msgstr "Som do vídeo de fundo"
+
+msgid "The sound of the background video is only there with the layout \"Background image\" (Video tab)."
+msgstr "O som do vídeo de fundo só existe com o layout \"Imagem de fundo\" (aba Vídeo)."
+
+msgid "This source is not in the list of Other Sources any more."
+msgstr "Esta fonte não está mais na lista de Outras fontes."
+
+msgid "No background video is chosen."
+msgstr "Nenhum vídeo de fundo foi escolhido."
+
+msgid "No background audio is chosen."
+msgstr "Nenhum áudio de fundo foi escolhido."
+
+msgid "A network camera cannot be the background audio."
+msgstr "Uma câmera de rede não pode ser o áudio de fundo."
+
+msgid "The background video was not found."
+msgstr "O vídeo de fundo não foi encontrado."
+
+msgid "The background audio was not found."
+msgstr "O áudio de fundo não foi encontrado."
+
+msgid "The background is a picture: it has no sound."
+msgstr "O fundo é uma imagem: não tem som."
+
+msgid "The background video has no sound."
+msgstr "O vídeo de fundo não tem som."
+
+msgid "The background audio has no sound."
+msgstr "O áudio de fundo não tem som."
+
+msgid "Default microphone"
+msgstr "Microfone padrão"
+
+# ---- Other Sources tab
+
+msgid "Network cameras and video files can be used as a camera: choose them on the Video tab. Audio files, and the sound of video files, can be the background audio: choose it on the Audio tab."
+msgstr "Câmeras de rede e arquivos de vídeo podem ser usados como câmera: escolha-os na aba Vídeo. Arquivos de áudio, e o som de arquivos de vídeo, podem ser o áudio de fundo: escolha-o na aba Áudio."
+
+msgid "＋ Add network camera"
+msgstr "＋ Adicionar câmera de rede"
+
+msgid "＋ Add video file"
+msgstr "＋ Adicionar vídeo"
+
+msgid "＋ Add audio file"
+msgstr "＋ Adicionar áudio"
+
+msgid "Name"
+msgstr "Nome"
+
+msgid "Type"
+msgstr "Tipo"
+
+msgid "Address or path"
+msgstr "Endereço ou caminho"
+
+msgid "Status"
+msgstr "Situação"
+
+msgid "In use"
+msgstr "Em uso"
+
+msgid "Change the name of the selected source in the lists. Leave it empty for the automatic name."
+msgstr "Muda o nome da fonte selecionada nas listas. Deixe vazio para o nome automático."
+
+msgid "Edit"
+msgstr "Editar"
+
+msgid "Change the address or path of the selected source"
+msgstr "Muda o endereço ou o caminho da fonte selecionada"
+
+msgid "Test connection"
+msgstr "Testar conexão"
+
+msgid "Connect to the selected network camera, or read the selected file, and show the result under Status"
+msgstr "Conecta à câmera de rede selecionada, ou lê o arquivo selecionado, e mostra o resultado em Situação"
+
+msgid "Take the selected source off the list. The file itself is not deleted."
+msgstr "Tira a fonte selecionada da lista. O arquivo em si não é excluído."
+
+msgid "Double-click (or F2) a name or an address to change it in the list; for a file, the window to choose files opens. A network camera is tested when it is added, changed or used as a camera, and with Test connection. A file is played again and again. Drag the line between two titles to change the width of a column."
+msgstr "Clique duas vezes (ou F2) em um nome ou endereço para mudá-lo na lista; para um arquivo, abre a janela de escolher arquivos. Uma câmera de rede é testada ao ser adicionada, alterada ou usada como câmera, e com Testar conexão. Um arquivo toca repetidamente. Arraste a linha entre dois títulos para mudar a largura de uma coluna."
+
+msgid "Network camera"
+msgstr "Câmera de rede"
+
+msgid "Video file"
+msgstr "Arquivo de vídeo"
+
+msgid "Audio file"
+msgstr "Arquivo de áudio"
+
+msgid "Network: {}"
+msgstr "Rede: {}"
+
+msgid "File: {}"
+msgstr "Arquivo: {}"
+
+msgid "Audio: {}"
+msgstr "Áudio: {}"
+
+msgid "Network: Real live camera (University of Minnesota campus)"
+msgstr "Rede: Câmera real ao vivo (campus da Universidade de Minnesota)"
+
+msgid "Network: Real live camera (Iowa highway I-80)"
+msgstr "Rede: Câmera real ao vivo (rodovia I-80 em Iowa)"
+
+msgid "Network: Live TV (Deutsche Welle)"
+msgstr "Rede: TV ao vivo (Deutsche Welle)"
+
+msgid "Network: Test pattern with beeps (Apple's sample)"
+msgstr "Rede: Padrão de teste com bipes (amostra da Apple)"
+
+msgid "Network: Test video (Mux)"
+msgstr "Rede: Vídeo de teste (Mux)"
+
+msgid "{*} error"
+msgstr "Erro: {*}"
+
+msgid "OK"
+msgstr "OK"
+
+msgid "Not tested"
+msgstr "Não testada"
+
+msgid "Unknown host"
+msgstr "servidor desconhecido"
+
+msgid "Connection refused"
+msgstr "conexão recusada"
+
+msgid "No answer"
+msgstr "sem resposta"
+
+msgid "Network unreachable"
+msgstr "rede inacessível"
+
+msgid "Permission denied"
+msgstr "permissão negada"
+
+msgid "Unknown protocol"
+msgstr "protocolo desconhecido"
+
+msgid "Not a video"
+msgstr "não é um vídeo"
+
+msgid "Not a sound"
+msgstr "não é um som"
+
+msgid "Not a file"
+msgstr "não é um arquivo"
+
+msgid "File not found"
+msgstr "arquivo não encontrado"
+
+msgid "Cannot read the file"
+msgstr "não foi possível ler o arquivo"
+
+msgid "No sound"
+msgstr "sem som"
+
+msgid "No video"
+msgstr "sem vídeo"
+
+msgid "ffprobe not found"
+msgstr "ffprobe não encontrado"
+
+msgid "The camera or its server answered: {}"
+msgstr "A câmera ou o servidor dela respondeu: {}"
+
+msgid "Videos ({})"
+msgstr "Vídeos ({})"
+
+msgid "Audio files ({})"
+msgstr "Arquivos de áudio ({})"
+
+msgid "Files ({})"
+msgstr "Arquivos ({})"
+
+msgid "All files ({})"
+msgstr "Todos os arquivos ({})"
+
+msgid "Pictures ({})"
+msgstr "Imagens ({})"
+
+msgid "Pictures and videos ({})"
+msgstr "Imagens e vídeos ({})"
+
+msgid "Pictures with transparency ({})"
+msgstr "Imagens com transparência ({})"
+
+msgid "Add network camera"
+msgstr "Adicionar câmera de rede"
+
+msgid "Add video file"
+msgstr "Adicionar arquivo de vídeo"
+
+msgid "Add audio file"
+msgstr "Adicionar arquivo de áudio"
+
+msgid "Address (rtsp://user:pass@host/stream, http://…, srt://…):"
+msgstr "Endereço (rtsp://usuário:senha@servidor/stream, http://…, srt://…):"
+
+msgid "The address or path cannot be empty."
+msgstr "O endereço ou caminho não pode ficar vazio."
+
+msgid "An audio file has no picture, so it cannot take the place of a camera or video, or the other way round. Add it as a new source."
+msgstr "Um arquivo de áudio não tem imagem, então não pode ficar no lugar de uma câmera ou vídeo, nem o contrário. Adicione-o como uma nova fonte."
+
+msgid "This source is already in the list."
+msgstr "Esta fonte já está na lista."
+
+msgid "There is no file {}."
+msgstr "O arquivo {} não existe."
+
+msgid "The address of a network camera starts with rtsp://, http://, srt:// or similar."
+msgstr "O endereço de uma câmera de rede começa com rtsp://, http://, srt:// ou parecido."
+
+msgid "There is already a source, camera or screen with this name."
+msgstr "Já existe uma fonte, câmera ou tela com este nome."
+
+msgid "Edit local file"
+msgstr "Editar arquivo local"
+
+msgid "Edit source"
+msgstr "Editar fonte"
+
+msgid "Rename source"
+msgstr "Renomear fonte"
+
+msgid "Delete source"
+msgstr "Excluir fonte"
+
+msgid "Take this source off the list?"
+msgstr "Tirar esta fonte da lista?"
+
+msgid "The file itself is not deleted."
+msgstr "O arquivo em si não é excluído."
+
+msgid "It is used by: {} and more."
+msgstr "Ela é usada por: {} e outras."
+
+msgid "It is used by: {}."
+msgstr "Ela é usada por: {}."
+
+msgid "There, the background audio is switched off."
+msgstr "Nelas, o áudio de fundo é desligado."
+
+msgid "There, Camera 1 changes to the first camera of the list, and cameras 2 to 4 and the background audio are switched off."
+msgstr "Nelas, a câmera 1 muda para a primeira câmera da lista, e as câmeras 2 a 4 e o áudio de fundo são desligados."
+
+# ---- Effects tab
+
+msgid "Picture"
+msgstr "Imagem"
+
+msgid "Apply to"
+msgstr "Aplicar a"
+
+msgid "Compare: show without effects"
+msgstr "Comparar: mostrar sem efeitos"
+
+msgid "Start / stop preview"
+msgstr "Iniciar / parar prévia"
+
+msgid "Start the preview to see the effects here"
+msgstr "Inicie a prévia para ver os efeitos aqui"
+
+msgid "Effects are applied to the camera chosen above, in the order of the list, in the preview and in the recording. Tick/untick to try them and use the arrows to reorder. Text, clocks and logos scale with the picture. A green screen replaces the background with a color or a picture (best with even lighting)."
+msgstr "Os efeitos são aplicados à câmera escolhida acima, na ordem da lista, na prévia e na gravação. Marque/desmarque para testar e use as setas para reordenar. Textos, relógios e logotipos acompanham o tamanho da imagem. Uma tela verde troca o fundo por uma cor ou imagem (melhor com luz uniforme)."
+
+msgid "Sound"
+msgstr "Som"
+
+msgid "Ducking"
+msgstr "Ducking"
+
+msgid "Lower the system sound while a microphone is speaking"
+msgstr "Baixar o som do sistema enquanto alguém fala no microfone"
+
+msgid "Strength"
+msgstr "Intensidade"
+
+msgid "Test the sound"
+msgstr "Testar o som"
+
+msgid "Sound to test"
+msgstr "Som a testar"
+
+msgid "● 1. Record 5 s"
+msgstr "● 1. Gravar 5 s"
+
+msgid "▶ 2. Original"
+msgstr "▶ 2. Original"
+
+msgid "▶ 3. With effects"
+msgstr "▶ 3. Com efeitos"
+
+msgid "Record once. The recording is kept: change the effects as often as you like and press step 3 again, it is processed again every time from the same recording (the effects of the recorded microphone and those of the final mix both apply). Press the button again to stop the sound. Speak or play something while it records."
+msgstr "Grave uma vez. A gravação é guardada: mude os efeitos quantas vezes quiser e clique de novo no passo 3; ela é processada de novo a cada vez, a partir da mesma gravação (valem os efeitos do microfone gravado e os da mixagem final). Clique de novo no botão para parar o som. Fale ou toque algo enquanto grava."
+
+msgid "Whole video (the complete layout)"
+msgstr "Vídeo inteiro (o layout completo)"
+
+msgid "Everything recorded (final mix)"
+msgstr "Tudo o que é gravado (mixagem final)"
+
+msgid "System sound (what the computer is playing)"
+msgstr "Som do sistema (o que o computador está tocando)"
+
+msgid "Add"
+msgstr "Adicionar"
+
+msgid "Remove"
+msgstr "Remover"
+
+msgid "▲ Up"
+msgstr "▲ Subir"
+
+msgid "▼ Down"
+msgstr "▼ Descer"
+
+msgid "Reset values"
+msgstr "Redefinir valores"
+
+msgid "Clear all"
+msgstr "Limpar tudo"
+
+msgid "Settings of the selected effect"
+msgstr "Ajustes do efeito selecionado"
+
+msgid "Heavy on the CPU: {}"
+msgstr "Pesado para a CPU: {}"
+
+msgid "Add an effect, or pick a preset."
+msgstr "Adicione um efeito ou escolha uma predefinição."
+
+msgid "Default"
+msgstr "Padrão"
+
+msgid "{} (not installed)"
+msgstr "{} (não instalada)"
+
+msgid "Choose a file"
+msgstr "Escolher um arquivo"
+
+msgid "The file was not found."
+msgstr "O arquivo não foi encontrado."
+
+msgid "Without a file this effect does nothing."
+msgstr "Sem um arquivo, este efeito não faz nada."
+
+msgid "An animated WebP cannot be used: ffmpeg cannot read it. Convert it to an animated PNG, a GIF, a MOV or a WebM."
+msgstr "Um WebP animado não pode ser usado: o ffmpeg não consegue ler. Converta-o para PNG animado, GIF, MOV ou WebM."
+
+msgid "ffmpeg finds no picture in this file."
+msgstr "O ffmpeg não encontra nenhuma imagem neste arquivo."
+
+msgid "This file cannot be read ({})."
+msgstr "Não é possível ler este arquivo ({})."
+
+msgid "Learn the noise"
+msgstr "Aprender o ruído"
+
+msgid "Records 3 seconds of silence and sets the noise floor and the kind of noise from it. It is kept in the preset."
+msgstr "Grava 3 segundos de silêncio e define a partir deles o nível e o tipo de ruído. Fica guardado na predefinição."
+
+msgid "The noise is known. Learn it again when the room, the microphone or its volume changes."
+msgstr "O ruído é conhecido. Aprenda de novo quando o ambiente, o microfone ou o volume dele mudar."
+
+msgid "Click, and be silent for 3 seconds: ffrec records the noise of the room and learns to remove it."
+msgstr "Clique e fique em silêncio por 3 segundos: o ffrec grava o ruído do ambiente e aprende a removê-lo."
+
+msgid "Silence please: recording {} seconds from {*}…"
+msgstr "Silêncio, por favor: gravando {} segundos de {*}…"
+
+msgid "{*} (volume {}%)"
+msgstr "{*} (volume {}%)"
+
+msgid "the background audio"
+msgstr "o áudio de fundo"
+
+msgid "the system sound"
+msgstr "o som do sistema"
+
+msgid "Recording 5 seconds from {*}: speak or play something now…"
+msgstr "Gravando 5 segundos de {*}: fale ou toque algo agora…"
+
+msgid "Recorded. Step 2 plays the original, step 3 plays it with the effects now in the list."
+msgstr "Gravado. O passo 2 toca o original; o passo 3 toca com os efeitos que estão na lista agora."
+
+msgid "No sound effect is switched on: this is the same as the original."
+msgstr "Nenhum efeito de som está ligado: é igual ao original."
+
+msgid "Applied: {}."
+msgstr "Aplicado: {}."
+
+msgid "nothing"
+msgstr "nada"
+
+msgid "Final mix"
+msgstr "Mixagem final"
+
+msgid "Nothing to play the sound with (ffplay or paplay is needed)."
+msgstr "Não há com o que tocar o som (é preciso ter o ffplay ou o paplay)."
+
+msgid "Could not record: {}"
+msgstr "Não foi possível gravar: {}"
+
+msgid "The effects failed: {}"
+msgstr "Os efeitos falharam: {}"
+
+msgid "Original: {} LUFS, peak {} dBFS, {} silent parts.   With effects: {} LUFS, peak {} dBFS, {} silent parts."
+msgstr "Original: {} LUFS, pico de {} dBFS, {} partes em silêncio.   Com efeitos: {} LUFS, pico de {} dBFS, {} partes em silêncio."
+
+msgid "The silence could not be examined: {}"
+msgstr "Não foi possível examinar o silêncio: {}"
+
+msgid "There is no sound at all in the recording, so there is no noise to learn. Is the microphone muted?"
+msgstr "Não há nenhum som na gravação, então não há ruído para aprender. O microfone está no mudo?"
+
+msgid "ffmpeg found no noise in the recording."
+msgstr "O ffmpeg não encontrou ruído na gravação."
+
+msgid "Learned: noise of {} dB, noise floor {} dB."
+msgstr "Aprendido: ruído de {} dB, nível de ruído de {} dB."
+
+msgid "But it was not steady: if somebody spoke or something moved, learn it again."
+msgstr "Mas ele não foi constante: se alguém falou ou algo se mexeu, aprenda de novo."
+
+# ---- The effects of the picture
+
+msgid "Color"
+msgstr "Cor"
+
+msgid "Clean-up"
+msgstr "Limpeza"
+
+msgid "Look"
+msgstr "Visual"
+
+msgid "Motion"
+msgstr "Movimento"
+
+msgid "Text and graphics"
+msgstr "Texto e gráficos"
+
+msgid "Text"
+msgstr "Texto"
+
+msgid "Your name"
+msgstr "Seu nome"
+
+msgid "Font"
+msgstr "Fonte"
+
+msgid "Place"
+msgstr "Lugar"
+
+msgid "Move left / right (% of width)"
+msgstr "Mover para os lados (% da largura)"
+
+msgid "Move up / down (% of height)"
+msgstr "Mover para cima / baixo (% da altura)"
+
+msgid "Border around the text (% of height)"
+msgstr "Borda em volta do texto (% da altura)"
+
+msgid "Box opacity (%)"
+msgstr "Opacidade da caixa (%)"
+
+msgid "Size (% of height)"
+msgstr "Tamanho (% da altura)"
+
+msgid "Box behind the text"
+msgstr "Caixa atrás do texto"
+
+msgid "Box color"
+msgstr "Cor da caixa"
+
+msgid "Brightness / contrast / saturation"
+msgstr "Brilho / contraste / saturação"
+
+msgid "Warmth and tint"
+msgstr "Temperatura e tom"
+
+msgid "Warmth (cool - warm)"
+msgstr "Temperatura (fria - quente)"
+
+msgid "Tint (green - magenta)"
+msgstr "Tom (verde - magenta)"
+
+msgid "Hue shift (degrees)"
+msgstr "Mudança de matiz (graus)"
+
+msgid "Color curve"
+msgstr "Curva de cor"
+
+msgid "Curve"
+msgstr "Curva"
+
+msgid "LUT (.cube color grade)"
+msgstr "LUT (correção de cor .cube)"
+
+msgid "LUT file"
+msgstr "Arquivo LUT"
+
+msgid "Interpolation"
+msgstr "Interpolação"
+
+msgid "tetrahedral"
+msgstr "tetraédrica"
+
+msgid "trilinear"
+msgstr "trilinear"
+
+msgid "nearest"
+msgstr "mais próxima"
+
+msgid "Look (black and white, sepia, ...)"
+msgstr "Visual (preto e branco, sépia, ...)"
+
+msgid "Black and white"
+msgstr "Preto e branco"
+
+msgid "Negative"
+msgstr "Negativo"
+
+msgid "Sepia"
+msgstr "Sépia"
+
+msgid "Faded film"
+msgstr "Filme desbotado"
+
+msgid "Denoise (fast)"
+msgstr "Reduzir ruído (rápido)"
+
+msgid "Denoise (best, slow)"
+msgstr "Reduzir ruído (melhor, lento)"
+
+msgid "Sharpen / soften"
+msgstr "Nitidez / suavização"
+
+msgid "Amount (negative softens)"
+msgstr "Quantidade (negativo suaviza)"
+
+msgid "Blur (soft focus)"
+msgstr "Desfoque (foco suave)"
+
+msgid "Blur"
+msgstr "Desfoque"
+
+msgid "Stabilize (deshake)"
+msgstr "Estabilizar (tremor)"
+
+msgid "Search range (px)"
+msgstr "Alcance da busca (px)"
+
+msgid "Lens correction (wide-angle)"
+msgstr "Correção de lente (grande angular)"
+
+msgid "Barrel / pincushion"
+msgstr "Barril / almofada"
+
+msgid "Edges"
+msgstr "Bordas"
+
+msgid "Vignette"
+msgstr "Vinheta"
+
+msgid "Fade in at the start"
+msgstr "Aparecer aos poucos no início"
+
+msgid "Seconds"
+msgstr "Segundos"
+
+msgid "Slow zoom in and out"
+msgstr "Zoom lento de ida e volta"
+
+msgid "Largest zoom"
+msgstr "Zoom máximo"
+
+msgid "Seconds per cycle"
+msgstr "Segundos por ciclo"
+
+msgid "Clock / date"
+msgstr "Relógio / data"
+
+msgid "Show"
+msgstr "Mostrar"
+
+msgid "Time (24 h)"
+msgstr "Hora (24 h)"
+
+msgid "Date and time"
+msgstr "Data e hora"
+
+msgid "Date"
+msgstr "Data"
+
+msgid "Time (hh:mm)"
+msgstr "Hora (hh:mm)"
+
+msgid "Logo / watermark"
+msgstr "Logotipo / marca d'água"
+
+msgid "Picture or animation"
+msgstr "Imagem ou animação"
+
+msgid "Repeat the animation"
+msgstr "Repetir a animação"
+
+msgid "Width (% of picture)"
+msgstr "Largura (% da imagem)"
+
+msgid "Opacity (%)"
+msgstr "Opacidade (%)"
+
+msgid "Green screen (replace the background)"
+msgstr "Tela verde (trocar o fundo)"
+
+msgid "Key color"
+msgstr "Cor-chave"
+
+msgid "Green"
+msgstr "Verde"
+
+msgid "Blue"
+msgstr "Azul"
+
+msgid "Custom"
+msgstr "Personalizada"
+
+msgid "Custom key color"
+msgstr "Cor-chave personalizada"
+
+msgid "Similarity"
+msgstr "Semelhança"
+
+msgid "Edge blend"
+msgstr "Suavização das bordas"
+
+msgid "Replace with"
+msgstr "Trocar por"
+
+msgid "Top left"
+msgstr "Acima à esquerda"
+
+msgid "Top center"
+msgstr "Acima ao centro"
+
+msgid "Top right"
+msgstr "Acima à direita"
+
+msgid "Center"
+msgstr "Centro"
+
+msgid "Bottom left"
+msgstr "Abaixo à esquerda"
+
+msgid "Bottom center"
+msgstr "Abaixo ao centro"
+
+msgid "Bottom right"
+msgstr "Abaixo à direita"
+
+msgid "Lower third"
+msgstr "Terço inferior"
+
+msgid "Natural"
+msgstr "Natural"
+
+msgid "Warm and soft"
+msgstr "Quente e suave"
+
+msgid "Cinematic"
+msgstr "Cinematográfico"
+
+msgid "Clean webcam"
+msgstr "Webcam limpa"
+
+msgid "Clock in a corner"
+msgstr "Relógio no canto"
+
+# ---- The effects of the sound
+
+msgid "Dynamics"
+msgstr "Dinâmica"
+
+msgid "Tone"
+msgstr "Timbre"
+
+msgid "Low cut (rumble, wind)"
+msgstr "Corte de graves (ronco, vento)"
+
+msgid "Cut below (Hz)"
+msgstr "Cortar abaixo de (Hz)"
+
+msgid "High cut (hiss)"
+msgstr "Corte de agudos (chiado)"
+
+msgid "Cut above (Hz)"
+msgstr "Cortar acima de (Hz)"
+
+msgid "Noise reduction (FFT, can learn the noise)"
+msgstr "Redução de ruído (FFT, aprende o ruído)"
+
+msgid "Reduction (dB)"
+msgstr "Redução (dB)"
+
+msgid "Noise floor (dB)"
+msgstr "Nível do ruído (dB)"
+
+msgid "Kind of noise"
+msgstr "Tipo de ruído"
+
+msgid "Learned, or own values"
+msgstr "Aprendido ou valores próprios"
+
+msgid "White (the same everywhere)"
+msgstr "Branco (igual em todos os tons)"
+
+msgid "Vinyl"
+msgstr "Vinil"
+
+msgid "Shellac"
+msgstr "Goma-laca (78 rpm)"
+
+msgid "Noise of the 15 bands (dB)"
+msgstr "Ruído das 15 bandas (dB)"
+
+msgid "Smoothing"
+msgstr "Suavização"
+
+msgid "Adaptivity"
+msgstr "Adaptação"
+
+msgid "Follow the noise"
+msgstr "Acompanhar o ruído"
+
+msgid "Offset of the followed floor"
+msgstr "Ajuste do nível acompanhado"
+
+msgid "Follow the rest of the noise"
+msgstr "Acompanhar o resto do ruído"
+
+msgid "Floor of the rest (dB)"
+msgstr "Nível do resto (dB)"
+
+msgid "Width of the bands"
+msgstr "Largura das bandas"
+
+msgid "Noise floor of the channels"
+msgstr "Nível de ruído dos canais"
+
+msgid "Lowest"
+msgstr "O menor"
+
+msgid "Highest"
+msgstr "O maior"
+
+msgid "Average"
+msgstr "A média"
+
+msgid "Each its own"
+msgstr "Cada um o seu"
+
+msgid "Result"
+msgstr "Resultado"
+
+msgid "The cleaned sound"
+msgstr "O som limpo"
+
+msgid "Only what is removed (to check)"
+msgstr "Só o que é removido (para conferir)"
+
+msgid "The original sound"
+msgstr "O som original"
+
+msgid "How much quieter the noise becomes. High values take a part of the voice too."
+msgstr "Quanto o ruído diminui. Valores altos levam também uma parte da voz."
+
+msgid "How loud the noise is. Sound below it counts as noise: too low, and nothing is removed. \"Learn the noise\" finds it."
+msgstr "O volume do ruído. O som abaixo dele conta como ruído: se for baixo demais, nada é removido. \"Aprender o ruído\" encontra o valor."
+
+msgid "How the noise is divided over low and high tones."
+msgstr "Como o ruído se divide entre graves e agudos."
+
+msgid "From low to high tones, -24 to 24 dB each, with | between them. \"Learn the noise\" fills them in."
+msgstr "Dos graves aos agudos, de -24 a 24 dB cada, separados por |. \"Aprender o ruído\" preenche os valores."
+
+msgid "Evens out the reduction of tones that are close to each other: fewer metallic sounds, but a less clear voice."
+msgstr "Uniformiza a redução de tons próximos: menos sons metálicos, mas uma voz menos clara."
+
+msgid "How slowly the reduction follows the sound: 0 at once, 1 very slowly."
+msgstr "A lentidão com que a redução acompanha o som: 0 na hora, 1 muito devagar."
+
+msgid "Measures the noise floor again and again during the recording, for noise that changes."
+msgstr "Mede o nível do ruído continuamente durante a gravação, para ruído que muda."
+
+msgid "Only for \"Follow the noise\": raises or lowers the floor that it finds."
+msgstr "Só para \"Acompanhar o ruído\": sobe ou desce o nível encontrado."
+
+msgid "Reduces the noise down to the \"Floor of the rest\" instead of by \"Reduction\"."
+msgstr "Reduz o ruído até o \"Nível do resto\", em vez de usar o valor de \"Redução\"."
+
+msgid "Only for \"Follow the rest of the noise\": how loud the noise that stays may be."
+msgstr "Só para \"Acompanhar o resto do ruído\": o volume máximo do ruído que sobra."
+
+msgid "How far a tone hides the noise next to it."
+msgstr "Até onde um tom esconde o ruído ao lado dele."
+
+msgid "Which floor counts when the left and the right channel differ (only with \"Follow the noise\")."
+msgstr "Qual nível vale quando os canais esquerdo e direito são diferentes (só com \"Acompanhar o ruído\")."
+
+msgid "\"Only what is removed\" lets you hear what is taken away. Do not record with it."
+msgstr "\"Só o que é removido\" deixa ouvir o que é retirado. Não grave com essa opção."
+
+msgid "Noise reduction (RNN, for voices)"
+msgstr "Redução de ruído (RNN, para vozes)"
+
+msgid "More models, and newer versions of these, can be found on"
+msgstr "Mais modelos, e versões mais novas destes, podem ser encontrados em"
+
+msgid "Model"
+msgstr "Modelo"
+
+msgid "Voice, noise of a recording (bd)"
+msgstr "Voz, ruído de gravação (bd)"
+
+msgid "Voice, noise of any kind (lq)"
+msgstr "Voz, qualquer tipo de ruído (lq)"
+
+msgid "Another file…"
+msgstr "Outro arquivo…"
+
+msgid "RNNoise model (.rnnn)"
+msgstr "Modelo RNNoise (.rnnn)"
+
+msgid "Mix"
+msgstr "Mixagem"
+
+msgid "1: only the cleaned sound. Lower: some of the original stays, which sounds more natural. Below 0: only a part of the removed noise."
+msgstr "1: só o som limpo. Menor: fica um pouco do original, o que soa mais natural. Abaixo de 0: só uma parte do ruído removido."
+
+msgid "Noise gate"
+msgstr "Noise gate"
+
+msgid "Opens above (dB)"
+msgstr "Abre acima de (dB)"
+
+msgid "Ratio"
+msgstr "Proporção"
+
+msgid "Compressor"
+msgstr "Compressor"
+
+msgid "Threshold (dB)"
+msgstr "Limiar (dB)"
+
+msgid "Make-up gain (dB)"
+msgstr "Ganho de compensação (dB)"
+
+msgid "Limiter"
+msgstr "Limitador"
+
+msgid "Ceiling (dB)"
+msgstr "Teto (dB)"
+
+msgid "Equalizer (bass, presence, air)"
+msgstr "Equalizador (graves, presença, brilho)"
+
+msgid "Bass 100 Hz (dB)"
+msgstr "Graves 100 Hz (dB)"
+
+msgid "Presence 3 kHz (dB)"
+msgstr "Presença 3 kHz (dB)"
+
+msgid "Air 10 kHz (dB)"
+msgstr "Brilho 10 kHz (dB)"
+
+msgid "Gain (dB)"
+msgstr "Ganho (dB)"
+
+msgid "Echo / room"
+msgstr "Eco / ambiente"
+
+msgid "Decay"
+msgstr "Decaimento"
+
+msgid "Loudness (broadcast level)"
+msgstr "Loudness (nível de transmissão)"
+
+msgid "Target (LUFS)"
+msgstr "Alvo (LUFS)"
+
+msgid "Peak (dB)"
+msgstr "Pico (dB)"
+
+msgid "Clean voice"
+msgstr "Voz limpa"
+
+msgid "Podcast"
+msgstr "Podcast"
+
+msgid "Streaming"
+msgstr "Transmissão"
+
+msgid "Warm radio"
+msgstr "Rádio aveludado"
+
+# ---- Output tab
+
+msgid "Folder"
+msgstr "Pasta"
+
+msgid "Browse…"
+msgstr "Procurar…"
+
+msgid "Filename template"
+msgstr "Modelo do nome do arquivo"
+
+msgid "Tokens: {res} {fps} {timestamp} {date} {time} {preset} {cam1}…{cam4} {mic1}…{mic4} — strftime codes like %Y-%m-%d also work"
+msgstr "Códigos: {res} {fps} {timestamp} {date} {time} {preset} {cam1}…{cam4} {mic1}…{mic4} — códigos strftime como %Y-%m-%d também funcionam"
+
+msgid "Also stream live while recording"
+msgstr "Também transmitir ao vivo durante a gravação"
+
+msgid "Server address"
+msgstr "Endereço do servidor"
+
+msgid "Stream key"
+msgstr "Chave da transmissão"
+
+msgid "Video bitrate (kbit/s)"
+msgstr "Bitrate do vídeo (kbit/s)"
+
+msgid "Stream size"
+msgstr "Tamanho da transmissão"
+
+msgid "Same as recording"
+msgstr "Igual ao da gravação"
+
+msgid "Addresses: rtmp:// or rtmps:// (YouTube, Twitch, …; the key is added to the end), srt:// or rtsp://. The stream carries one picture: the joined picture, or the camera chosen in Controls for when the cameras are recorded separately. It has its own encoder (constant bitrate, a key frame every 2 s) and the mix of the microphones and system sound. The key is kept in your preset and hidden in the log. If the server drops the connection, the recording stops too."
+msgstr "Endereços: rtmp:// ou rtmps:// (YouTube, Twitch, …; a chave é acrescentada no fim), srt:// ou rtsp://. A transmissão leva uma só imagem: a imagem composta, ou a câmera escolhida em Controles de quando as câmeras são gravadas separadamente. Ela tem seu próprio codificador (bitrate constante, um quadro-chave a cada 2 s) e a mixagem dos microfones e do som do sistema. A chave fica guardada na sua predefinição e escondida no log. Se o servidor derrubar a conexão, a gravação também para."
+
+msgid "More outputs"
+msgstr "Mais saídas"
+
+msgid "Use ONE encode for the file and the live outputs (tee): half the CPU/GPU work, the same picture everywhere"
+msgstr "Usar UMA só codificação para o arquivo e as saídas ao vivo (tee): metade do trabalho da CPU/GPU, a mesma imagem em todas"
+
+msgid "HLS (folder)"
+msgstr "HLS (pasta)"
+
+msgid "DASH (folder)"
+msgstr "DASH (pasta)"
+
+msgid "Segment length (s)"
+msgstr "Duração do segmento (s)"
+
+msgid "Serve the folders over HTTP, port"
+msgstr "Servir as pastas por HTTP, porta"
+
+msgid "Bearer token"
+msgstr "Token (Bearer)"
+
+msgid "Virtual webcam"
+msgstr "Webcam virtual"
+
+msgid "Rescan"
+msgstr "Procurar"
+
+msgid "Not used: {*}"
+msgstr "Não usado: {*}"
+
+msgid "This ffmpeg has no WHIP output (needs ffmpeg 8.0 or newer), so WebRTC is not available here."
+msgstr "Este ffmpeg não tem saída WHIP (precisa do ffmpeg 8.0 ou mais novo), então o WebRTC não está disponível aqui."
+
+msgid "this ffmpeg has no WHIP output (it needs ffmpeg 8.0 or newer)"
+msgstr "este ffmpeg não tem saída WHIP (precisa do ffmpeg 8.0 ou mais novo)"
+
+msgid "one encode is not used with a separate track for each source"
+msgstr "uma só codificação não é usada com uma faixa separada para cada fonte"
+
+msgid "one encode needs an mp4 or mkv file"
+msgstr "uma só codificação precisa de um arquivo mp4 ou mkv"
+
+msgid "one encode only works with H.264 or H.265"
+msgstr "uma só codificação só funciona com H.264 ou H.265"
+
+msgid "RTMP can only carry H.264"
+msgstr "RTMP só aceita H.264"
+
+msgid "Open: {}"
+msgstr "Abrir: {}"
+
+msgid "The composed picture is sent to this device; pick it as the camera in Zoom, Meet, a browser, …"
+msgstr "A imagem composta é enviada a este dispositivo; escolha-o como câmera no Zoom, Meet, navegador, …"
+
+msgid "No virtual camera device found. Create one with: sudo modprobe v4l2loopback exclusive_caps=1 card_label=ffrec (package v4l2loopback-dkms), then press Rescan."
+msgstr "Nenhuma câmera virtual encontrada. Crie uma com: sudo modprobe v4l2loopback exclusive_caps=1 card_label=ffrec (pacote v4l2loopback-dkms) e depois clique em Procurar."
+
+msgid "Choose a folder"
+msgstr "Escolher uma pasta"
+
+# ---- Presets tab
+
+msgid "Presets keep a complete set of settings under a name."
+msgstr "As predefinições guardam um conjunto completo de ajustes com um nome."
+
+msgid "＋ Create new preset"
+msgstr "＋ Criar predefinição"
+
+msgid "Load"
+msgstr "Carregar"
+
+msgid "Switch to the selected preset"
+msgstr "Muda para a predefinição selecionada"
+
+msgid "Rename"
+msgstr "Renomear"
+
+msgid "Rename the selected preset (F2)"
+msgstr "Renomeia a predefinição selecionada (F2)"
+
+msgid "Clone"
+msgstr "Duplicar"
+
+msgid "Delete"
+msgstr "Excluir"
+
+msgid "Not available for the preset in use or the last preset"
+msgstr "Não disponível para a predefinição em uso nem para a última"
+
+msgid "Double-click a preset to load it. Right-click it for Rename, Clone and Delete."
+msgstr "Clique duas vezes em uma predefinição para carregá-la. Clique com o botão direito para Renomear, Duplicar e Excluir."
+
+msgid "{}   (in use)"
+msgstr "{}   (em uso)"
+
+msgid "New preset"
+msgstr "Nova predefinição"
+
+msgid "Clone of {}"
+msgstr "Cópia de {}"
+
+msgid "Delete preset"
+msgstr "Excluir predefinição"
+
+msgid "The last preset cannot be deleted."
+msgstr "A última predefinição não pode ser excluída."
+
+msgid "This preset is in use. Load another preset first, then delete it."
+msgstr "Esta predefinição está em uso. Carregue outra primeiro e depois exclua esta."
+
+msgid "Delete the preset \"{}\" and all its settings?"
+msgstr "Excluir a predefinição \"{}\" e todos os ajustes dela?"
+
+msgid "This cannot be undone."
+msgstr "Isto não pode ser desfeito."
+
+msgid "Rename preset"
+msgstr "Renomear predefinição"
+
+msgid "The name cannot be empty."
+msgstr "O nome não pode ficar vazio."
+
+msgid "That name is too long ({} characters at most)."
+msgstr "Este nome é longo demais (no máximo {} caracteres)."
+
+msgid "A preset named \"{}\" already exists."
+msgstr "Já existe uma predefinição chamada \"{}\"."
+
+msgid "Load preset"
+msgstr "Carregar predefinição"
+
+msgid "Stop the recording or test first, then load the preset."
+msgstr "Pare a gravação ou o teste primeiro e depois carregue a predefinição."
+
+# ---- Log tab
+
+msgid "ffmpeg output and messages"
+msgstr "Saída do ffmpeg e mensagens"
+
+msgid "Clear log"
+msgstr "Limpar log"
+
+# ---- Video tab: Sources
+
+msgid "Sources"
+msgstr "Fontes"
+
+msgid "Network cameras and video files"
+msgstr "Câmeras de rede e arquivos de vídeo"
+
+msgid "Rescan cameras"
+msgstr "Procurar câmeras"
+
+msgid "Camera {}"
+msgstr "Câmera {}"
+
+msgid "Resolution"
+msgstr "Resolução"
+
+msgid "FPS"
+msgstr "FPS"
+
+msgid "Sound delay (ms)"
+msgstr "Atraso do som (ms)"
+
+msgid "Only for the sound of a video file or network camera itself: later than its picture, or earlier with a number below 0"
+msgstr "Só para o som do próprio arquivo de vídeo ou câmera de rede: depois da imagem, ou antes com um número abaixo de 0"
+
+msgid "Sound per camera: the recording has the mix of the sounds chosen for its cameras. When each source is also saved (Layout page), each camera has the sound chosen for it there. A microphone that is ticked in the Audio tab but that no camera uses is not recorded. The two mixes of selected microphones follow the Audio tab: change the microphone there and nothing has to be changed here. The background audio of the Audio tab is always in the recording."
+msgstr "Som por câmera: a gravação tem a mixagem dos sons escolhidos para as câmeras. Quando cada fonte também é salva (página Layout), cada câmera tem ali o som escolhido para ela. Um microfone marcado na aba Áudio, mas que nenhuma câmera usa, não é gravado. As duas mixagens dos microfones selecionados seguem a aba Áudio: mude o microfone lá e nada precisa mudar aqui. O áudio de fundo da aba Áudio está sempre na gravação."
+
+msgid "Auto"
+msgstr "Automático"
+
+msgid "Original"
+msgstr "Original"
+
+msgid "{} (original)"
+msgstr "{} (original)"
+
+msgid "None"
+msgstr "Nenhum"
+
+msgid "Mix of all sources"
+msgstr "Mixagem de todas as fontes"
+
+msgid "Mix of selected microphones"
+msgstr "Mixagem dos microfones selecionados"
+
+msgid "Mix of selected microphones + system sounds"
+msgstr "Mixagem dos microfones selecionados + sons do sistema"
+
+msgid "Sound of this source"
+msgstr "Som desta fonte"
+
+msgid "Sound of the network camera"
+msgstr "Som da câmera de rede"
+
+msgid "Sound of the video file"
+msgstr "Som do arquivo de vídeo"
+
+msgid "Mic {}: {*}"
+msgstr "Mic. {}: {*}"
+
+msgid "Background audio: {*}"
+msgstr "Áudio de fundo: {*}"
+
+msgid "Test picture: color bars"
+msgstr "Imagem de teste: barras de cores"
+
+msgid "Test picture: moving test card"
+msgstr "Imagem de teste: padrão em movimento"
+
+msgid "Test picture: black"
+msgstr "Imagem de teste: preto"
+
+msgid "Screen (Wayland, PipeWire)"
+msgstr "Tela (Wayland, PipeWire)"
+
+msgid "Screen"
+msgstr "Tela"
+
+msgid "Screen (XWayland, may be black)"
+msgstr "Tela (XWayland, pode ficar preta)"
+
+msgid "Screen: all displays"
+msgstr "Tela: todos os monitores"
+
+msgid "Screen: all displays (XWayland, may be black)"
+msgstr "Tela: todos os monitores (XWayland, pode ficar preta)"
+
+msgid "Screen: display {}"
+msgstr "Tela: monitor {}"
+
+msgid "Screen: {} (XWayland, may be black)"
+msgstr "Tela: {} (XWayland, pode ficar preta)"
+
+msgid "Screen: {}"
+msgstr "Tela: {}"
+
+msgid "Cameras on the same USB controller share its bandwidth."
+msgstr "Câmeras no mesmo controlador USB dividem a banda dele."
+
+msgid "Background image layout: the cameras sit on the picture in a table (see the Layout tab). Camera 1 is the big one."
+msgstr "Layout Imagem de fundo: as câmeras ficam sobre a imagem em uma tabela (veja a aba Layout). A câmera 1 é a grande."
+
+msgid "Background image layout: camera 1 sits in the center of the table on the picture (see the Layout tab). Tick Use on Camera 2, 3 or 4 to add more cameras."
+msgstr "Layout Imagem de fundo: a câmera 1 fica no centro da tabela sobre a imagem (veja a aba Layout). Marque Usar na câmera 2, 3 ou 4 para adicionar mais câmeras."
+
+msgid "No camera or screen is in use: only sound is recorded, in a .{} file. Choose the microphones, the sound codec and the bitrate on the Audio tab."
+msgstr "Nenhuma câmera ou tela está em uso: só o som é gravado, em um arquivo .{}. Escolha os microfones, o codec e o bitrate do som na aba Áudio."
+
+msgid "Tick Use on Camera 2, 3 or 4 to record more than one camera at the same time."
+msgstr "Marque Usar na câmera 2, 3 ou 4 para gravar mais de uma câmera ao mesmo tempo."
+
+msgid "All cameras are joined into one picture of the selected resolution, each (Auto resolution = the smallest camera mode that is not enlarged to fill its box.) inside its own box (color and style per camera). Zoom, pan, flip, focus and image settings are per camera: pick the camera under 'Controls for' on the Preview tab. To save each camera by itself too, see the Layout page."
+msgstr "Todas as câmeras são reunidas em uma imagem na resolução escolhida, cada uma (resolução Automático = o menor modo da câmera que não precisa ser ampliado para encher a caixa) em sua própria caixa (cor e estilo por câmera). Zoom, posição, espelhamento, foco e ajustes de imagem são por câmera: escolha a câmera em 'Controles de' na aba Prévia. Para salvar também cada câmera separadamente, veja a página Layout."
+
+msgid "Cameras on the same USB controller share its bandwidth: if one fails with 'No space left on device', lower its resolution or FPS above or use another USB port."
+msgstr "Câmeras no mesmo controlador USB dividem a banda dele: se uma falhar com 'No space left on device', diminua a resolução ou o FPS dela acima ou use outra porta USB."
+
+# ---- Video tab: Layout
+
+msgid "Layout"
+msgstr "Layout"
+
+msgid "Side by side"
+msgstr "Lado a lado"
+
+msgid "Stacked"
+msgstr "Empilhado"
+
+msgid "Grid"
+msgstr "Grade"
+
+msgid "Picture-in-picture"
+msgstr "Picture-in-picture"
+
+msgid "Background image"
+msgstr "Imagem de fundo"
+
+msgid "Also save each source"
+msgstr "Salvar também cada fonte"
+
+msgid "Besides the joined video: every camera by itself, for editing later. Live streams only get the joined video."
+msgstr "Além do vídeo composto: cada câmera separadamente, para editar depois. As transmissões ao vivo só recebem o vídeo composto."
+
+msgid "The background picture or video at the size of the recording, with the background audio"
+msgstr "A imagem ou o vídeo de fundo no tamanho da gravação, com o áudio de fundo"
+
+msgid "The background too"
+msgstr "O fundo também"
+
+msgid "No"
+msgstr "Não"
+
+msgid "In separate files"
+msgstr "Em arquivos separados"
+
+msgid "In separate tracks (mkv)"
+msgstr "Em faixas separadas (mkv)"
+
+msgid "Only used when more than one camera is in use, or with the Background image layout."
+msgstr "Só é usado com mais de uma câmera em uso ou com o layout Imagem de fundo."
+
+msgid "The recording gets a folder with its name. In it are the joined video, as always, and a file for each source (…_cam1, …_cam2, …_background)."
+msgstr "A gravação ganha uma pasta com o nome dela. Dentro ficam o vídeo composto, como sempre, e um arquivo para cada fonte (…_cam1, …_cam2, …_background)."
+
+msgid "The recording is one mkv file. Its first tracks are the joined video and its sound, as always, and after them come the tracks of each source. Most players play only the first ones: in VLC choose Video > Video Track."
+msgstr "A gravação é um só arquivo mkv. As primeiras faixas são o vídeo composto e o som dele, como sempre, e depois vêm as faixas de cada fonte. A maioria dos players toca só as primeiras: no VLC, escolha Vídeo > Faixa de vídeo."
+
+msgid "A camera is saved at its full size with its zoom, flip and effects, without shape, box and position, and with the sound chosen for it on the Sources page. Every source is one more video to encode at the same time."
+msgstr "Uma câmera é salva no tamanho inteiro, com seu zoom, espelhamento e efeitos, sem forma, caixa e posição, e com o som escolhido para ela na página Fontes. Cada fonte é mais um vídeo a codificar ao mesmo tempo."
+
+msgid "Background image layout"
+msgstr "Layout Imagem de fundo"
+
+msgid "Picture or video"
+msgstr "Imagem ou vídeo"
+
+msgid "Behind the cameras. A video starts again at its end. Its sound is only used when it is chosen below."
+msgstr "Atrás das câmeras. Um vídeo recomeça quando termina. O som dele só é usado quando escolhido abaixo."
+
+msgid "Clear"
+msgstr "Limpar"
+
+msgid "Table"
+msgstr "Tabela"
+
+msgid "Camera 1 in the center (1x1)"
+msgstr "Câmera 1 no centro (1x1)"
+
+msgid "Camera 1 big, others on the right (1x3)"
+msgstr "Câmera 1 grande, outras à direita (1x3)"
+
+msgid "Camera 1 big, others on the left (1x3)"
+msgstr "Câmera 1 grande, outras à esquerda (1x3)"
+
+msgid "Camera 1 big, others on top (3x1)"
+msgstr "Câmera 1 grande, outras acima (3x1)"
+
+msgid "Camera 1 big, others at the bottom (3x1)"
+msgstr "Câmera 1 grande, outras abaixo (3x1)"
+
+msgid "Video size"
+msgstr "Tamanho do vídeo"
+
+msgid "the recording resolution; a picture picks the next larger size, stretched to fill it (aspect kept)"
+msgstr "a resolução da gravação; uma imagem usa o tamanho maior seguinte (mesma proporção)"
+
+msgid "Margin (% of width)"
+msgstr "Margem (% da largura)"
+
+msgid "Gap between cells (%)"
+msgstr "Espaço entre as células (%)"
+
+msgid "No background audio"
+msgstr "Sem áudio de fundo"
+
+msgid "One of the files in Other Sources. It is mixed with the sounds of the recording, and starts again at its end. The same as \"Background audio\" on the Audio tab."
+msgstr "Um dos arquivos de Outras fontes. Ele é mixado com os sons da gravação e recomeça quando termina. O mesmo que \"Áudio de fundo\" na aba Áudio."
+
+msgid "Its volume, delay and effects are on the Audio and Effects tabs, as for a microphone."
+msgstr "O volume, o atraso e os efeitos dele ficam nas abas Áudio e Efeitos, como em um microfone."
+
+msgid "Camera 1 takes 4/5 of the table; cameras 2-4 take the three small cells in the other 1/5. Use the sliders below to move a camera inside its cell."
+msgstr "A câmera 1 ocupa 4/5 da tabela; as câmeras 2 a 4 ocupam as três células pequenas no outro 1/5. Use os controles abaixo para mover uma câmera dentro da célula."
+
+msgid "Picture-in-picture places / position inside the cell"
+msgstr "Lugares do picture-in-picture / posição na célula"
+
+msgid "Position inside the cell"
+msgstr "Posição dentro da célula"
+
+msgid "One camera can fill the picture; the others sit on it as small insets. Two cameras cannot share a place. The sliders move a camera inside its place."
+msgstr "Uma câmera pode encher a imagem; as outras ficam sobre ela, pequenas. Duas câmeras não podem ficar no mesmo lugar. Os controles movem uma câmera dentro do lugar dela."
+
+msgid "The sliders move a camera inside its cell of the table."
+msgstr "Os controles movem uma câmera dentro da célula dela na tabela."
+
+msgid "Places grid"
+msgstr "Grade de lugares"
+
+msgid "Full picture"
+msgstr "Imagem inteira"
+
+msgid "Background picture or video"
+msgstr "Imagem ou vídeo de fundo"
+
+# ---- Video tab: Appearance
+
+msgid "Appearance"
+msgstr "Aparência"
+
+msgid "Pictures"
+msgstr "Imagens"
+
+msgid "Camera"
+msgstr "Câmera"
+
+msgid "Corner (%)"
+msgstr "Canto (%)"
+
+msgid "Box"
+msgstr "Caixa"
+
+msgid "Border (px)"
+msgstr "Borda (px)"
+
+msgid "1 (main)"
+msgstr "1 (principal)"
+
+msgid "Rectangle"
+msgstr "Retângulo"
+
+msgid "Rounded rectangle"
+msgstr "Retângulo arredondado"
+
+msgid "Ellipse"
+msgstr "Elipse"
+
+msgid "Circle"
+msgstr "Círculo"
+
+msgid "Picture frame"
+msgstr "Moldura"
+
+msgid "Solid"
+msgstr "Sólida"
+
+msgid "Transparent {}%"
+msgstr "Opacidade {}%"
+
+msgid "Picture frames"
+msgstr "Molduras"
+
+msgid "A PNG with a transparent opening. The camera is seen in the opening."
+msgstr "Um PNG com uma abertura transparente. A câmera aparece na abertura."
+
+msgid "Every camera can have a shape with a box around it, in any layout. The number of a transparent box is its opacity. With the shape None there is no box; with the box None, only the shape is cut out. A circle crops the picture to its middle square (the recorded video is then square); Corner is the rounding in % of the short side, with decimals; Auto border follows the picture size. A picture frame is a PNG with a transparent opening: the camera fills the opening, and its edges are cut when the proportions differ."
+msgstr "Cada câmera pode ter uma forma com uma caixa em volta, em qualquer layout. O número em Opacidade diz quanto a caixa cobre a imagem. Com a forma Nenhum não há caixa; com a caixa Nenhum, só a forma é recortada. Um círculo corta a imagem no quadrado do meio (o vídeo gravado fica quadrado); Canto é o arredondamento em % do lado menor, com decimais; a borda Automático acompanha o tamanho da imagem. Uma moldura é um PNG com uma abertura transparente: a câmera enche a abertura, e as bordas dela são cortadas quando as proporções são diferentes."
+
+msgid "Picture frame of camera {}"
+msgstr "Moldura da câmera {}"
+
+msgid "Choose the picture of a frame."
+msgstr "Escolha a imagem de uma moldura."
+
+msgid "This picture has no transparent opening with the frame all around it. Use a PNG with one."
+msgstr "Esta imagem não tem uma abertura transparente cercada pela moldura. Use um PNG que tenha."
+
+msgid "This picture has no transparent part for the camera. Use a PNG with a transparent opening."
+msgstr "Esta imagem não tem uma parte transparente para a câmera. Use um PNG com uma abertura transparente."
+
+# ---- Video tab: Encoding
+
+msgid "Encoding"
+msgstr "Codificação"
+
+msgid "When to encode"
+msgstr "Quando codificar"
+
+msgid "Encode while recording"
+msgstr "Codificar durante a gravação"
+
+msgid "Raw to disk, no encoding"
+msgstr "Bruto para o disco, sem codificar"
+
+msgid "Record raw, encode afterwards"
+msgstr "Gravar bruto e codificar depois"
+
+msgid "Video codec"
+msgstr "Codec de vídeo"
+
+msgid "Speed"
+msgstr "Velocidade"
+
+msgid "Hardware acceleration"
+msgstr "Aceleração por hardware"
+
+msgid "Low-power encoder (-low_power 1)"
+msgstr "Codificador de baixo consumo (-low_power 1)"
+
+msgid "VAAPI device"
+msgstr "Dispositivo VAAPI"
+
+msgid "Automatic"
+msgstr "Automático"
+
+msgid "Rate control"
+msgstr "Controle de taxa"
+
+msgid "Quality (CRF / QP)"
+msgstr "Qualidade (CRF / QP)"
+
+msgid "Bitrate (VBR)"
+msgstr "Bitrate (VBR)"
+
+msgid "Bitrate (CBR)"
+msgstr "Bitrate (CBR)"
+
+msgid "Quality (lower = better)"
+msgstr "Qualidade (menor = melhor)"
+
+msgid "Bitrate (kbit/s)"
+msgstr "Bitrate (kbit/s)"
+
+msgid "After recording, re-encode the file with two passes (bitrate modes, software encoders): smaller or better than a live encode"
+msgstr "Depois de gravar, recodificar em duas passagens (modos de bitrate, por software): menor ou melhor que ao vivo"
+
+msgid "Container"
+msgstr "Formato"
+
+msgid "mkv is required: one file with several video tracks"
+msgstr "mkv é obrigatório: um arquivo com várias faixas de vídeo"
+
+msgid "Encoding with {} (GPU)."
+msgstr "Codificando com {} (GPU)."
+
+msgid "Encoding with {} (CPU)."
+msgstr "Codificando com {} (CPU)."
+
+msgid "The graphics card cannot encode {} here: the CPU does it."
+msgstr "A placa de vídeo não consegue codificar {} aqui: a CPU faz isso."
+
+msgid "The {} hardware cannot encode {} here: the CPU does it."
+msgstr "O hardware {} não consegue codificar {} aqui: a CPU faz isso."
+
+msgid "webm only holds VP9 or AV1: saved as mkv"
+msgstr "webm só aceita VP9 ou AV1: salvo como mkv"
+
+msgid "webm needs Opus sound"
+msgstr "webm precisa de som Opus"
+
+msgid "Encoded as it is recorded, with the settings below. Allows live outputs."
+msgstr "Codificado enquanto grava, com os ajustes abaixo. Permite saídas ao vivo."
+
+msgid "Nothing is encoded: the camera's own picture (MJPEG) is stored as it is, or raw frames when the picture is edited (layouts, zoom, effects): raw frames are enormous (1080p30 is about 90 MB/s) and sound is stored as PCM. Written to .mkv. No live outputs."
+msgstr "Nada é codificado: a imagem da própria câmera (MJPEG) é guardada como está, ou quadros brutos quando a imagem é editada (layouts, zoom, efeitos): quadros brutos são enormes (1080p30 dá cerca de 90 MB/s) e o som é guardado em PCM. Gravado em .mkv. Sem saídas ao vivo."
+
+msgid "Recorded like the previous choice (light on the CPU), then converted with the settings below when recording stops; the temporary raw file is deleted when the conversion succeeds. No live outputs."
+msgstr "Gravado como na opção anterior (leve para a CPU) e depois convertido com os ajustes abaixo quando a gravação para; o arquivo bruto temporário é excluído quando a conversão dá certo. Sem saídas ao vivo."
+
+msgid "No file is chosen."
+msgstr "Nenhum arquivo foi escolhido."
+
+msgid "The file has no sound."
+msgstr "O arquivo não tem som."
+
+msgid "Background audio –"
+msgstr "Áudio de fundo –"

@@ -53,7 +53,7 @@ How it was built, with which libraries: ffmpeg\\README.txt
 
 def imports(folder):
     """The modules that the program takes from Python and Qt. PyInstaller cannot see them: the program is not part of the .exe."""
-    own = {p.stem for p in folder.rglob("*.py")} | {"systems"}
+    own = {p.stem for p in folder.rglob("*.py")} | {p.parent.name for p in folder.rglob("__init__.py")}
     found = set()
     for path in folder.rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -125,6 +125,11 @@ def main():
                     "--distpath", str(out), "--workpath", str(WORK / "pyinstaller"), "--specpath", str(WORK), "--add-data", f"{app}{os.pathsep}app",
                     *(x for m in hidden for x in ("--hidden-import", m)), str(ROOT / "packaging/windows/start.py")], check=True)
     folder = out / "ffrec"
+    for po in (ROOT / "languages").glob("*.po"):                                 # (the texts of Qt itself; PyInstaller takes them along)
+        names = [f"qtbase_{po.stem}.qm", f"qtbase_{po.stem.split('_')[0]}.qm"]
+        import PySide6
+        if any(any(Path(PySide6.__file__).parent.rglob(n)) for n in names) and not any(any(folder.rglob(n)) for n in names):
+            raise SystemExit(f"The package has no Qt texts for {po.stem}")
     if args.ffmpeg:
         shutil.copytree(args.ffmpeg, folder / "ffmpeg")
     else:

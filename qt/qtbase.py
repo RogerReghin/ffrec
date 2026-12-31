@@ -14,10 +14,14 @@ from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpinBox, QApplication, QCheckBox, QComboBox,
                                QColorDialog, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget,
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit,
-                               QGroupBox, QPushButton, QScrollArea, QSlider, QSpinBox, QStyledItemDelegate, QTabWidget, QToolButton, QVBoxLayout, QWidget)
+                               QGroupBox, QPushButton, QScrollArea, QSlider, QSpinBox, QStyledItemDelegate, QTabWidget, QToolButton, QTreeWidget, QVBoxLayout, QWidget)
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
+if str(ROOT) not in sys.path:
+    sys.path.append(str(ROOT))
+import languages  # noqa: E402
+from languages import tr  # noqa: E402
 DEFAULT_UI_DIR = HERE / "ui"
 DEFAULT_UI = DEFAULT_UI_DIR / "output_tab.ui"
 PRESETS_UI = DEFAULT_UI_DIR / "presets_tab.ui"
@@ -51,7 +55,7 @@ def use_presets_file(core, path):
 # ---------------------------------------------------------------- widget <-> value
 def ask_colour(initial):
     """Colour dialog; the tests replace this function. Returns '#rrggbb' or None."""
-    c = QColorDialog.getColor(QColor(initial), None, "Colour")
+    c = QColorDialog.getColor(QColor(initial), None, tr("Color"))
     return c.name() if c.isValid() else None
 
 
@@ -89,6 +93,84 @@ def regional(text):
     """A text with a decimal number, written with the decimal sign of the regional settings of the system
     (0.5 or 0,5). The number fields do this by themselves, also for what is typed."""
     return re.sub(r"(?<=\d)\.(?=\d)", QLocale().decimalPoint(), str(text))
+
+
+class ComboBox(QComboBox):
+    """A list that shows its texts in the language of the window. The program works with the English ones: they are what every method takes
+    and gives (never the text that a signal brings). A list that can be typed in is not translated."""
+    ENGLISH = Qt.UserRole + 100
+
+    def addItem(self, text, data=None):
+        shown = text if self.isEditable() else tr(text)
+        super().addItem(shown, data)
+        self.setItemData(self.count() - 1, text, self.ENGLISH)
+
+    def addItems(self, texts):
+        for text in texts:
+            self.addItem(text)
+
+    def itemText(self, i):
+        text = self.itemData(i, self.ENGLISH)
+        return super().itemText(i) if text is None else text
+
+    def currentText(self):
+        return super().currentText() if self.isEditable() else self.itemText(self.currentIndex())
+
+    def findText(self, text, *flags):
+        if flags:
+            return super().findText(text, *flags)
+        return next((i for i in range(self.count()) if self.itemText(i) == text), -1)
+
+    def setCurrentText(self, text):
+        if self.isEditable():
+            super().setCurrentText(text)
+        elif self.findText(text) >= 0:
+            self.setCurrentIndex(self.findText(text))
+
+    def translate(self):
+        """The items of the .ui file, which did not come through addItem."""
+        for i in range(self.count()):
+            if self.itemData(i, self.ENGLISH) is None and not self.isEditable():
+                text = super().itemText(i)
+                self.setItemData(i, text, self.ENGLISH)
+                self.setItemText(i, tr(text))
+
+
+class Loader(QUiLoader):
+    def createWidget(self, name, parent=None, object_name=""):
+        if name != "QComboBox":
+            return super().createWidget(name, parent, object_name)
+        w = ComboBox(parent)
+        w.setObjectName(object_name)
+        return w
+
+
+def translate_widgets(root):
+    """The texts of a .ui file in the language of the window."""
+    if languages.current == languages.ENGLISH:
+        return
+    texts = (("text", "setText"), ("title", "setTitle"), ("placeholderText", "setPlaceholderText"), ("specialValueText", "setSpecialValueText"),
+             ("windowTitle", "setWindowTitle"), ("toolTip", "setToolTip"), ("accessibleName", "setAccessibleName"))
+    for w in [root, *root.findChildren(QWidget)]:
+        for get, put in texts:
+            if get == "text" and not isinstance(w, (QLabel, QAbstractButton)):          # (not what is typed in a field)
+                continue
+            old = getattr(w, get, None)
+            if old is not None and old():
+                getattr(w, put)(tr(old()))
+        if isinstance(w, ComboBox):
+            w.translate()
+        elif isinstance(w, QTabWidget):
+            for i in range(w.count()):
+                w.setTabText(i, tr(w.tabText(i)))
+        elif isinstance(w, QTreeWidget):
+            for i in range(w.columnCount()):
+                w.headerItem().setText(i, tr(w.headerItem().text(i)))
+
+
+def file_kinds(text):
+    """The kinds of files for a window that chooses files, in the language of the window."""
+    return ";;".join(tr(kind) for kind in text.split(";;"))
 
 
 def widget_get(w):
@@ -385,11 +467,12 @@ class UiPage(QObject):
         f = QFile(str(self.ui_path))
         if not f.open(QFile.ReadOnly):
             raise RuntimeError(f"cannot open {self.ui_path}")
-        loader = QUiLoader()
+        loader = Loader()
         w = loader.load(f)
         f.close()
         if w is None:
             raise RuntimeError(loader.errorString() or "the .ui file could not be read")
+        translate_widgets(w)
         return w
 
     def get(self, name):
@@ -406,7 +489,7 @@ class UiPage(QObject):
     def say(self, name, text):
         lab = self.get(name)
         if isinstance(lab, QLabel):
-            lab.setText(text)
+            lab.setText(tr(text))
             lab.setVisible(bool(text) and name not in self.absent)     # an empty note takes no room
 
     def bind_actions(self):
@@ -542,7 +625,7 @@ class SettingsPage(UiPage):
         """What the title of this group says while it is closed."""
         head = self.folds.get(name)
         if head is not None:
-            head.holds = (self.core.shorten(str(what or ""), 50) or "nothing chosen") if used else "not used"
+            head.holds = (self.core.shorten(tr(what or ""), 50) or tr("nothing chosen")) if used else tr("not used")
             head.tell()
 
     def get_setting(self, key):

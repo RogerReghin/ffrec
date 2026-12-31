@@ -10,6 +10,7 @@ gets to Windows and macOS.
   regenerate a file that was edited. `qt/README.md` has the naming rules.
 - `systems/`: what differs between operating systems, one module for each, with the same names in all of them. No other
   file asks which system it runs on, or starts programs such as `v4l2-ctl`, `pactl` or `xdg-open`.
+- `languages/`: one `.po` file for each language besides US English. A new text on the screen goes through `tr` and needs an entry in each file (`languages/README.md`).
 - `tests/`, `packaging/` (AppImage; `packaging/windows/` for the .zip). `packaging/copy_program.py` lists the files of the program: add new folders there.
 
 ## Rules
@@ -51,7 +52,7 @@ packaging/build_appimage.sh [OLD.appimage]                # writes ffrec.v1.NN.P
 ## Test
 
 ```
-tests/run_qt.sh                 # everything: 51 tests, a few minutes
+tests/run_qt.sh                 # everything: 56 tests, a few minutes
 tests/run_qt.sh tabs engine_v54 # only these
 ```
 

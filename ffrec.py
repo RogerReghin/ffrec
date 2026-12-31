@@ -48,7 +48,8 @@ from systems import (  # noqa: E402,F401         (the tests replace some of thes
     desktop_modes, detect_caps, detect_modes, feeder_cmd, feeder_started, find_font, find_fonts, gpu_present, grab_zoom_frame, HIDDEN_CAMS, host_env,
     HW_APIS, HW_FLIP_CTRL_ALL, HW_PAN_CTRL_ALL, HW_TESTED, INSTALL_FFMPEG, kernel_modes, KNOWN_ERRORS, LACKS, Link, links_for, list_ctrls, list_loopbacks, list_microphones, list_screens, list_speakers,
     _list_v4l2_cameras, MENU_ENTRY, mic_stream, native, notify, open_path, probe_stream, PROGRAM, read_camera_control, real_size, SCREEN_APART, CAMERAS_UNEVEN, ScreenPortal, session_type,
-    set_camera_control, show_in_folder, source_info, source_start, started, start_tray, STDIN, stop_ffmpeg, TEXT, TRAY_CODE, user_temp_dir)
+    set_camera_control, show_in_folder, source_info, source_start, started, start_tray, STDIN, stop_ffmpeg, system_language, TEXT, TRAY_CODE, user_temp_dir)
+from languages import tr  # noqa: E402       (only for what does not go through the window)
 
 CONFIG_FILE = config_dir() + ".json"   # the single settings file of v31 and older
 PRESETS_FILE = os.path.join(config_dir(), "presets.json")
@@ -185,8 +186,8 @@ DEFAULTS = {
     "flip_v": False,    # flip upside down
     "hw_pan": 0,        # camera pan_absolute (raw camera units)
     "hw_tilt": 0,       # camera tilt_absolute (raw camera units)
-    "pan_x": 0.0,       # digital zoom pan: -1 = left edge, 0 = centre, 1 = right edge
-    "pan_y": 0.0,       # -1 = top, 0 = centre, 1 = bottom
+    "pan_x": 0.0,       # digital zoom pan: -1 = left edge, 0 = center, 1 = right edge
+    "pan_y": 0.0,       # -1 = top, 0 = center, 1 = bottom
     "monitor": False,   # also record the system sound (follows the Sound box of the cameras in use)
     "audio_sys": False, # the same for recordings of only sound, which have no camera with a Sound box
     "mic_gain": 100,    # percent
@@ -235,7 +236,7 @@ LAYOUTS = LAYOUT_SIDE, LAYOUT_STACK, LAYOUT_GRID, LAYOUT_PIP, LAYOUT_BG = (
 SAVE_SOURCES = SAVE_NO, SAVE_FILES, SAVE_TRACKS = "No", "In separate files", "In separate tracks (mkv)"
 OLD_LAYOUTS = {"Separate files": SAVE_FILES, "Separate video tracks (mkv)": SAVE_TRACKS}   # layouts up to v1.65.11, see old_layout
 # the five tables of the background layout: camera 1 big, the others in three small cells
-BG_ARRANGEMENTS = ("Camera 1 in the centre (1x1)", "Camera 1 big, others on the right (1x3)",
+BG_ARRANGEMENTS = ("Camera 1 in the center (1x1)", "Camera 1 big, others on the right (1x3)",
                    "Camera 1 big, others on the left (1x3)", "Camera 1 big, others on top (3x1)",
                    "Camera 1 big, others at the bottom (3x1)")
 BG_SIZES = ("3840x2160", "3440x1440", "2560x1600", "2560x1440", "2560x1080", "2048x1536",
@@ -777,13 +778,13 @@ def _hex(c, default="ffffff"):
     return c[1:7] if re.fullmatch(r"#[0-9a-fA-F]{6}", c) else default
 
 
-TEXT_POS = {"Top left": ("20", "20"), "Top centre": ("(w-text_w)/2", "20"),
-            "Top right": ("w-text_w-20", "20"), "Centre": ("(w-text_w)/2", "(h-text_h)/2"),
-            "Bottom left": ("20", "h-text_h-20"), "Bottom centre": ("(w-text_w)/2", "h-text_h-20"),
+TEXT_POS = {"Top left": ("20", "20"), "Top center": ("(w-text_w)/2", "20"),
+            "Top right": ("w-text_w-20", "20"), "Center": ("(w-text_w)/2", "(h-text_h)/2"),
+            "Bottom left": ("20", "h-text_h-20"), "Bottom center": ("(w-text_w)/2", "h-text_h-20"),
             "Bottom right": ("w-text_w-20", "h-text_h-20"),
             "Lower third": ("w*0.06", "h*0.78")}
 CORNERS = {"Top left": ("20", "20"), "Top right": ("W-w-20", "20"), "Bottom left": ("20", "H-h-20"),
-           "Bottom right": ("W-w-20", "H-h-20"), "Centre": ("(W-w)/2", "(H-h)/2")}
+           "Bottom right": ("W-w-20", "H-h-20"), "Center": ("(W-w)/2", "(H-h)/2")}
 
 
 def _edge(c):
@@ -966,26 +967,26 @@ _FONT = ("font", "font", "Font", "")
 _MOVE = (_N("mx", "Move left / right (% of width)", -100, 100, 0, 0.1), _N("my", "Move up / down (% of height)", -100, 100, 0, 0.1))
 _BOX_LOOK = (_N("border", "Border around the text (% of height)", 0.0, 10.0, 1.2, 0.1), _N("opacity", "Box opacity (%)", 0, 100, 55, 5))
 VFX = {
-    "eq": {"label": "Brightness / contrast / saturation", "group": "Colour", "params": [
+    "eq": {"label": "Brightness / contrast / saturation", "group": "Color", "params": [
         _N("brightness", "Brightness", -1.0, 1.0, 0.0), _N("contrast", "Contrast", 0.0, 2.0, 1.0),
         _N("saturation", "Saturation", 0.0, 3.0, 1.0), _N("gamma", "Gamma", 0.1, 3.0, 1.0)],
         "build": lambda p, c: (f"eq=brightness={_n(p['brightness'])}:contrast={_n(p['contrast'])}:"
                                f"saturation={_n(p['saturation'])}:gamma={_n(p['gamma'])}")},
-    "balance": {"label": "Warmth and tint", "group": "Colour", "params": [
+    "balance": {"label": "Warmth and tint", "group": "Color", "params": [
         _N("warmth", "Warmth (cool - warm)", -1.0, 1.0, 0.2), _N("tint", "Tint (green - magenta)", -1.0, 1.0, 0.0)],
         "build": _vfx_balance},
-    "hue": {"label": "Hue", "group": "Colour", "params": [
+    "hue": {"label": "Hue", "group": "Color", "params": [
         _N("deg", "Hue shift (degrees)", -180, 180, 0, 1), _N("sat", "Saturation", 0.0, 3.0, 1.0)],
         "build": lambda p, c: f"hue=h={_n(p['deg'])}:s={_n(p['sat'])}"},
-    "curves": {"label": "Colour curve", "group": "Colour", "params": [
+    "curves": {"label": "Color curve", "group": "Color", "params": [
         _C("preset", "Curve", ["lighter", "darker", "increase_contrast", "medium_contrast",
                                "strong_contrast", "vintage", "cross_process", "color_negative"], "medium_contrast")],
         "build": lambda p, c: f"curves=preset={p['preset']}"},
-    "lut": {"label": "LUT (.cube colour grade)", "group": "Colour", "params": [
+    "lut": {"label": "LUT (.cube color grade)", "group": "Color", "params": [
         ("file", "file", "LUT file", "", "*.cube *.3dl *.dat"), _C("interp", "Interpolation", ["tetrahedral", "trilinear", "nearest"], "tetrahedral")],
         "build": lambda p, c: (f"lut3d=file={_fpath(p['file'])}:interp={p['interp']}"
                                if p.get("file") and os.path.exists(str(p["file"])) else "")},
-    "look": {"label": "Look (black and white, sepia, ...)", "group": "Colour", "params": [
+    "look": {"label": "Look (black and white, sepia, ...)", "group": "Color", "params": [
         _C("look", "Look", ["Black and white", "Sepia", "Negative", "Faded film"], "Black and white")],
         "build": _vfx_look},
     "denoise": {"label": "Denoise (fast)", "group": "Clean-up", "params": [
@@ -1001,7 +1002,7 @@ VFX = {
     "blur": {"label": "Blur (soft focus)", "group": "Clean-up", "params": [
         _N("sigma", "Blur", 0.0, 20.0, 2.0, 0.5)],
         "build": lambda p, c: f"gblur=sigma={_n(p['sigma'])}"},
-    "deshake": {"label": "Stabilise (deshake)", "group": "Clean-up", "params": [
+    "deshake": {"label": "Stabilize (deshake)", "group": "Clean-up", "params": [
         _N("range", "Search range (px)", 4, 64, 16, 1)],
         "build": lambda p, c: f"deshake=rx={int(p['range'])}:ry={int(p['range'])}", "heavy": True},
     "lens": {"label": "Lens correction (wide-angle)", "group": "Clean-up", "params": [
@@ -1018,13 +1019,13 @@ VFX = {
         "build": _vfx_zoom, "heavy": True},
     "text": {"label": "Text", "group": "Text and graphics", "params": [
         ("text", "text", "Text", "Your name"), _C("pos", "Place", list(TEXT_POS), "Lower third"),
-        *_MOVE, _FONT, _N("size", "Size (% of height)", 2.0, 20.0, 5.0, 0.5), ("colour", "colour", "Colour", "#ffffff"),
-        ("bool", "box", "Box behind the text", True), ("colour", "boxcolour", "Box colour", "#000000"), *_BOX_LOOK],
+        *_MOVE, _FONT, _N("size", "Size (% of height)", 2.0, 20.0, 5.0, 0.5), ("colour", "colour", "Color", "#ffffff"),
+        ("bool", "box", "Box behind the text", True), ("colour", "boxcolour", "Box color", "#000000"), *_BOX_LOOK],
         "build": _vfx_text},
     "clock": {"label": "Clock / date", "group": "Text and graphics", "params": [
         _C("format", "Show", ["Time (24 h)", "Time (hh:mm)", "Date and time", "Date"], "Time (24 h)"),
         _C("pos", "Place", list(TEXT_POS), "Top right"), *_MOVE, _FONT, _N("size", "Size (% of height)", 2.0, 20.0, 4.0, 0.5),
-        ("colour", "colour", "Colour", "#ffffff"), ("bool", "box", "Box behind the text", True), ("colour", "boxcolour", "Box colour", "#000000"), *_BOX_LOOK],
+        ("colour", "colour", "Color", "#ffffff"), ("bool", "box", "Box behind the text", True), ("colour", "boxcolour", "Box color", "#000000"), *_BOX_LOOK],
         "build": _vfx_clock},
     "logo": {"label": "Logo / watermark", "group": "Text and graphics", "params": [
         ("file", "file", "Picture or animation", "", "*.png *.apng *.jpg *.jpeg *.webp *.gif *.mov *.webm"),
@@ -1033,9 +1034,9 @@ VFX = {
         _N("opacity", "Opacity (%)", 5, 100, 90, 1)],
         "build": _vfx_logo},
     "key": {"label": "Green screen (replace the background)", "group": "Text and graphics", "params": [
-        _C("key", "Key colour", ["Green", "Blue", "Custom"], "Green"), ("colour", "custom", "Custom key colour", "#00ff00"),
+        _C("key", "Key color", ["Green", "Blue", "Custom"], "Green"), ("colour", "custom", "Custom key color", "#00ff00"),
         _N("similarity", "Similarity", 0.01, 0.5, 0.15), _N("blend", "Edge blend", 0.0, 0.5, 0.05),
-        _C("bg", "Replace with", ["Colour", "Picture"], "Colour"), ("colour", "colour", "Colour", "#000000"),
+        _C("bg", "Replace with", ["Color", "Picture"], "Color"), ("colour", "colour", "Color", "#000000"),
         ("file", "file", "Picture", "", "*.png *.jpg *.jpeg *.webp")],
         "build": _vfx_key, "heavy": True},
 }
@@ -1187,6 +1188,11 @@ def fx_defaults(catalog, fid):
     return out
 
 
+# Names in presets of up to v1.66.0, which had some British spelling
+US_SPELLING = {"Top centre": "Top center", "Centre": "Center", "Bottom centre": "Bottom center", "Colour": "Color",
+               "Camera 1 in the centre (1x1)": "Camera 1 in the center (1x1)", "Test picture: colour bars": "Test picture: color bars"}
+
+
 def fx_clean(catalog, stack):
     """A stack read from the settings, made safe: unknown filters dropped, values in range."""
     out = []
@@ -1208,6 +1214,7 @@ def fx_clean(catalog, stack):
                 except (TypeError, ValueError):
                     continue
             elif kind == "choice":
+                val = US_SPELLING.get(val, val) if isinstance(val, str) else val
                 if val not in prm[3]:
                     continue
             elif kind == "bool":
@@ -1421,7 +1428,7 @@ MAX_EXTRA_MICS = 3
 
 
 INPUTS_FILE = os.path.join(config_dir(), "inputs.json")
-TEST_SOURCES = [("Test picture: colour bars", "lavfi:smptebars"),
+TEST_SOURCES = [("Test picture: color bars", "lavfi:smptebars"),
                 ("Test picture: moving test card", "lavfi:testsrc2"),
                 ("Test picture: black", "lavfi:color=c=black")]
 SOURCE_DEVICES = ("decklink", "dc1394", "iec61883", "openal", "kmsgrab")
@@ -2761,7 +2768,7 @@ def res_wh(res):
 
 def zoom_crop(z, px=0.0, py=0.0):
     """ffmpeg crop filter keeping 1/z of the picture ('' when there is no zoom).
-    px/py move the kept area: -1 = against the left/top edge, 0 = centre, 1 = right/bottom."""
+    px/py move the kept area: -1 = against the left/top edge, 0 = center, 1 = right/bottom."""
     if z <= 1.001:
         return ""
     fx = (max(-1.0, min(1.0, px)) + 1) / 2
@@ -3161,7 +3168,7 @@ def layout_stack(layout, n, cells, W, H, positions=None, fps=30, grid=3, offsets
             pw, ph = cells[i]
             x0, y0, cw_, ch_ = pip_cell(pos[i], W, H, grid)
             dst = "m0" if j == len(rest) - 1 else f"o{j}"
-            # the picture is smaller than its place: centred in it, or moved by the user's
+            # the picture is smaller than its place: centered in it, or moved by the user's
             # fraction (-1..1) of the room it has there, so it never leaves its place
             fx, fy = offsets[i] if offsets else (0.0, 0.0)
             out.append(f"[{cur}][c{i}]overlay=x=min(max(0\\,{x0:.2f}+({cw_:.2f}-w)*{(1 + fx) / 2:.4f})"
@@ -3912,7 +3919,7 @@ class Recorder:
 
     def _move_frac(self, idx):
         """Where an inset sits inside its place, as fractions -1..1 of the room it has there
-        (0 = centred, +-1 = against the edge of the place)."""
+        (0 = centered, +-1 = against the edge of the place)."""
         try:
             fx = max(-100, min(100, int(self.v[MX_KEYS[min(idx, 3)]].get()))) / 100.0
             fy = max(-100, min(100, int(self.v[MY_KEYS[min(idx, 3)]].get()))) / 100.0
@@ -4347,7 +4354,7 @@ class Recorder:
                 continue
             p = float(self.v[key].get())
             names = ("left", "right") if key == "pan_x" else ("top", "bottom")
-            lv.config(text="centre" if abs(p) < 0.005 else f"{abs(p) * 100:.0f}% {names[0] if p < 0 else names[1]}")
+            lv.config(text="center" if abs(p) < 0.005 else f"{abs(p) * 100:.0f}% {names[0] if p < 0 else names[1]}")
 
     def _detect_zoom(self):
         dev = self._path_of(self.ctl)
@@ -4396,7 +4403,7 @@ class Recorder:
         self._sync_zoom_ui()
 
     def _screen_controls_off(self, _busy=False):
-        """A screen share has no zoom, pan, flip or focus: all off, and greyed out."""
+        """A screen share has no zoom, pan, flip or focus: all off, and grayed out."""
         self.zoom_scale.state(["disabled"])
         self.cb_zoom_mode.state(["disabled"])
         self.btn_zreset.state(["disabled"])
@@ -4555,7 +4562,7 @@ class Recorder:
 
     def _zoom_reset(self):
         if self._hw_mode():
-            self._send_hw(self._hw_defaults())  # widest view and centred pan/tilt
+            self._send_hw(self._hw_defaults())  # widest view and centered pan/tilt
         else:
             self.v["zoom_digital"].set(1.0)
             self.v["pan_x"].set(0.0)
@@ -4570,7 +4577,7 @@ class Recorder:
         self._restart_after = self.after(400, self._restart_preview)
 
     def _hw_defaults(self):
-        """Put the camera values back to 'no zoom, centred'; returns what must be sent."""
+        """Put the camera values back to 'no zoom, centered'; returns what must be sent."""
         out = []
         if self.hw_zoom:
             self.v["zoom_hw"].set(self.hw_zoom[3])
@@ -5490,11 +5497,11 @@ class Recorder:
 
     def _primary_vf(self, v, kind):
         """Filters of the main picture: flip, digital zoom (crop + scale) or a plain scale."""
-        # digital zoom: crop the centre, then scale back to the chosen size (none at 1.0x)
+        # digital zoom: crop the center, then scale back to the chosen size (none at 1.0x)
         wh = self.screen_out() if kind != "camera" else res_wh(v["res"])
         main = self.main_cam() or 0
         crop = self._cam_crop(main) if wh else ""
-        # Crop the centre and scale back up to the chosen size on the CPU. (scale_vaapi would
+        # Crop the center and scale back up to the chosen size on the CPU. (scale_vaapi would
         # do it on the GPU, but it needs video-processing support many drivers don't have.)
         flip = self._cam_flip(main)
         scale_only = ""
@@ -5677,7 +5684,7 @@ class Recorder:
                 box = self.box_filter(ids[i], cw, ch, k) if multi else ""
                 if box:
                     parts.append(box)
-                if not inset:  # (an inset is overlaid centred in its cell instead: no black bars)
+                if not inset:  # (an inset is overlaid centered in its cell instead: no black bars)
                     parts.append(f"pad={cw}:{ch}:(ow-iw)/2:(oh-ih)/2:black")
                 parts.append("setsar=1")
                 fc.append(f"[{source}]" + ",".join(parts) + f"[c{i}]")
@@ -6824,7 +6831,7 @@ class Recorder:
         msg = f"The desktop recording has stopped: {why}.\n\n{tail}"
         self._log("⚠ " + msg.replace("\n\n", " ").replace("\n", " "))
         self.lbl_status.config(text="Desktop recording stopped")
-        notify("Desktop recording has stopped")
+        notify(tr("Desktop recording has stopped"))
         self.share_lost = None
         self.bell()
         self._tray_show_window()

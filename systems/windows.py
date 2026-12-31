@@ -5,6 +5,7 @@ This file can also be loaded on Linux: the tests use what does not need Windows.
 import ctypes
 import functools
 import io
+import locale
 import os
 import queue
 import re
@@ -19,6 +20,8 @@ import time
 import wave
 from contextlib import contextmanager
 
+from languages import tr
+
 from . import DEFAULT_MIC
 
 __all__ = [
@@ -28,7 +31,7 @@ __all__ = [
     "kernel_modes", "KNOWN_ERRORS", "LACKS", "Link", "links_for", "list_ctrls", "list_loopbacks",
     "list_microphones", "list_screens", "list_speakers", "_list_v4l2_cameras", "MENU_ENTRY", "mic_stream", "native", "notify", "open_path", "probe_stream",
     "PROGRAM", "read_camera_control", "real_size", "CAMERAS_UNEVEN", "SCREEN_APART", "ScreenPortal", "session_type", "set_camera_control", "show_in_folder",
-    "source_info", "source_start", "started", "start_tray", "STDIN", "stop_ffmpeg", "TEXT", "TRAY_CODE", "user_temp_dir"
+    "source_info", "source_start", "started", "start_tray", "STDIN", "stop_ffmpeg", "system_language", "TEXT", "TRAY_CODE", "user_temp_dir"
 ]
 
 DEFAULT_CAMERA = ""                              # none has a name that is known before: the first one of the list
@@ -1164,12 +1167,12 @@ class _Tray:
             paint.setBrush(QColor("#dc2626"))
             paint.drawEllipse(4, 4, 56, 56)
         self.menu = QMenu()
-        self.info = self.menu.addAction("Recording")
+        self.info = self.menu.addAction(tr("Recording"))
         self.info.setEnabled(False)
-        self.menu.addAction("■  Stop recording").triggered.connect(lambda: self.said.put(b"stop"))
-        self.menu.addAction("Show ffrec window").triggered.connect(lambda: self.said.put(b"show"))
+        self.menu.addAction(tr("■  Stop recording")).triggered.connect(lambda: self.said.put(b"stop"))
+        self.menu.addAction(tr("Show ffrec window")).triggered.connect(lambda: self.said.put(b"show"))
         self.icon = QSystemTrayIcon(QIcon(dot))
-        self.icon.setToolTip("ffrec is recording")
+        self.icon.setToolTip(tr("ffrec is recording"))
         self.icon.setContextMenu(self.menu)
         self.icon.activated.connect(lambda why: why == QSystemTrayIcon.DoubleClick and self.said.put(b"show"))
         self.icon.show()
@@ -1218,6 +1221,14 @@ def open_path(target):
 def show_in_folder(path):
     """Open the folder of a file, with the file selected."""
     subprocess.Popen(f'explorer /select,"{os.path.normpath(path)}"')
+
+
+def system_language():
+    """The language of Windows itself, such as pt_BR (not the one of its dates and numbers, which can be another)."""
+    try:
+        return locale.windows_locale.get(ctypes.windll.kernel32.GetUserDefaultUILanguage(), "en_US")
+    except (AttributeError, OSError):
+        return "en_US"
 
 
 def notify(text):

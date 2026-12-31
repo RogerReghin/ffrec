@@ -14,6 +14,12 @@ Last updated 2026-12-31. Update this file when something here changes.
   `bg_audio` and `bg_audio_file` of older presets, and `list_old_backgrounds` puts their files into the list. Network cameras cannot be the background audio (ffrec would need a
   `SourceFeed` for them). The background picture or video itself is still chosen with Browse on the Layout page. The name "Other Sources" makes the bar on the left, and with it the
   smallest window, 38 pixels wider.
+- **v1.67.0, languages** (asked for by the user, 2026-12-31). `languages/__init__.py` reads the `.po` files itself (no gettext, nothing to compile). `use()` is called once,
+  when the program starts, with `system_language()` of `systems/` or `--lang`. `tr` looks for the whole text, then for one with places (`{}`), then line by line and sentence by
+  sentence, because many messages are put together in `ffrec.py`. Those are translated where the window shows them (`say`, `host.py`), so `ffrec.py` stays in
+  English and so does the log. The lists of the window (`ComboBox` in `qt/qtbase.py`) show the translation, but `currentText`, `setCurrentText`, `findText`... give and take
+  the English text: that is what the presets hold. `US_SPELLING` in `ffrec.py` reads the values that older presets have with "centre" and "colour".
+  Decided without asking the user: Portuguese of Portugal gets English too, there is no list to choose the language in the window, and command-line help is English.
 - **v1.66.0 is published** (2026-12-31), the first release for Linux and Windows together: `main` and the tag v1.66.0 are the same commit, and `windows-port` is part of it. The user tried earlier builds
   on both Windows PCs and on the Mac mini of 2011, not the final files, and chose to publish without the tests that were left (see "To check on the real machine").
 - **v1.66.0**, step 2b of `PORTING.md`, the first version for Windows. `native()` in `systems/` turns a finished

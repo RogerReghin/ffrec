@@ -6,7 +6,7 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 ## v1.67.0
 - "Detach preview" and the small arrow beside it are one button now: a click detaches the preview, its arrow (or Alt+Down) lists each camera when
   there are several. With one camera the arrow is gray and opens nothing.
-- The camera controls in the Preview tab are in three groups, "Zoom and pan", "Flip" and "Focus". A click on the title closes or opens a group, and ffrec remembers it.
+- The camera controls in the Preview tab are in three groups, "Zoom and pan", "Flip" and "Focus". A click on the title closes or opens a group, and ffrec remembers it. The frame "Camera controls" around them is gone.
 - Buttons have no blue frame any more. One that is reached with the keyboard has a darker background.
 - "Show camera controls": the right side of the controls was cut off until the window was resized. The window always has room for them now, also while they are hidden.
 - "Preview FPS" is at the right edge of its row.
@@ -20,6 +20,10 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
   video" is still one of the choices. Presets keep their background audio, and its file is added to "Other Sources".
 - The cameras (Video tab, Sources) and all groups of the Audio tab can be closed with a click on their title. A closed one says what it holds, such as
   "Microphone 2: not used". ffrec remembers which ones are closed.
+- ffrec speaks Brazilian Portuguese when that is the language of the system. With any other language it is in US English, as before. `--lang pt_BR` or
+  `--lang en_US` chooses by hand. The log and the settings in the presets file stay in English.
+- A new language is one text file in the folder `languages`; its `README.md` says how to make it.
+- US spelling everywhere: "center", "color", "stabilize". Settings saved with the old spelling are read as before.
 - `README.md` is new: what ffrec does, all its features, how to install and use it on Linux and Windows, and the command line options.
 
 ## v1.66.0

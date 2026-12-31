@@ -68,6 +68,8 @@ run pause     300 "$PY $ROOT/t_qt_files.py pause"
 run sizes     120 "$PY $ROOT/t_qt_sizes.py"
 run navbar    120 "$PY $ROOT/t_qt_navbar.py"
 run window    120 "$PY $ROOT/t_qt_window.py"
+run language  120 "$PY $ROOT/t_language.py"
+run languagewindow 120 "$PY $ROOT/t_qt_language.py"
 run commands  200 "$PY $ROOT/t_qt_commands.py"
 for t in "$ROOT"/engine/t_*.py; do
   n=${t##*/t_}; n=${n%.py}

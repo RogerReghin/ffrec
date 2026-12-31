@@ -181,9 +181,12 @@
      </item>
     </layout>
      </widget>
-    <widget class="QGroupBox" name="grp_ctl">
-     <property name="title"><string>Camera controls</string></property>
+    <widget class="QWidget" name="grp_ctl">
      <layout class="QGridLayout" name="grid_ctl" columnstretch="0,1,0">
+      <property name="leftMargin"><number>0</number></property>
+      <property name="topMargin"><number>0</number></property>
+      <property name="rightMargin"><number>0</number></property>
+      <property name="bottomMargin"><number>0</number></property>
       <item row="0" column="0">
        <widget class="QLabel" name="label_ctl">
         <property name="text"><string>Controls for</string></property>

@@ -38,7 +38,7 @@ from pages_fx import EffectsPage, EffectStackWidget
 from host import Host, normalise
 from navbar import MARGIN, MenuButton, NavBar
 from sources import SourcesPage
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QLibraryInfo, QTranslator, Signal
 from PySide6.QtGui import QTextCharFormat, QTextCursor
 import desktop
 import style
@@ -154,7 +154,7 @@ class OutputPage(SettingsPage):
         if wd is None:
             return
         start = wd.text() or self.cfg.get("folder", "")
-        d = QFileDialog.getExistingDirectory(self.widget, "Choose a folder", start)
+        d = QFileDialog.getExistingDirectory(self.widget, tr("Choose a folder"), start)
         if d:
             wd.setText(d)
 
@@ -207,7 +207,7 @@ class AudioPage(SettingsPage):
                 cb.addItems(names)
             cb.setCurrentIndex(cb.findText(str(self.cfg.get("bg_src") or "")))
             cb.blockSignals(False)
-            cb.setToolTip(cb.currentText())
+            cb.setToolTip(tr(cb.currentText()))
 
     def on_manage_src(self):
         if self.host is not None:
@@ -391,10 +391,10 @@ class PresetsPage(UiPage):
 
     # ---- messages (replaced in the tests)
     def notify(self, title, text):
-        QMessageBox.warning(self.widget, title, text)
+        QMessageBox.warning(self.widget, tr(title), tr(text))
 
     def confirm(self, title, text):
-        return QMessageBox.question(self.widget, title, text, QMessageBox.Yes | QMessageBox.No,
+        return QMessageBox.question(self.widget, tr(title), tr(text), QMessageBox.Yes | QMessageBox.No,
                                     QMessageBox.No) == QMessageBox.Yes
 
     # ---- the list
@@ -410,7 +410,7 @@ class PresetsPage(UiPage):
         self.lst.clear()
         for name in self.core.sorted_presets(store):
             cur = name == self.host.preset
-            it = QListWidgetItem(f"{name}   (in use)" if cur else name)
+            it = QListWidgetItem(tr("{}   (in use)", name) if cur else name)
             it.setData(Qt.UserRole, name)
             if cur:
                 f = it.font()
@@ -441,7 +441,7 @@ class PresetsPage(UiPage):
         for text, fn, on in (("Load", self.on_load, bool(name) and name != self.host.preset),
                              ("Rename", self.on_rename, bool(name)), ("Clone", self.on_clone, bool(name)),
                              ("Delete", self.on_delete, bool(name) and n > 1 and name != self.host.preset)):
-            act = menu.addAction(text)
+            act = menu.addAction(tr(text))
             act.setEnabled(on)
             act.triggered.connect(lambda _c=False, f=fn: f())
         return menu
@@ -455,7 +455,7 @@ class PresetsPage(UiPage):
     # ---- create / clone / delete
     def on_new(self):
         store = self.core.load_store()
-        name = self.core.unique_preset_name(store, "New preset")
+        name = self.core.unique_preset_name(store, tr("New preset"))
         store["presets"][name] = {}              # empty: every setting at its default
         self.core.save_store(store)
         self.refresh(select=name)
@@ -468,7 +468,7 @@ class PresetsPage(UiPage):
         if src == self.host.preset:
             self.host.save_current()             # the clone gets what is on screen now
         store = self.core.load_store()
-        name = self.core.unique_preset_name(store, f"Clone of {src}")
+        name = self.core.unique_preset_name(store, tr("Clone of {}", src))
         store["presets"][name] = json.loads(json.dumps(store["presets"][src]))
         self.core.save_store(store)
         self.refresh(select=name)
@@ -613,7 +613,7 @@ class Window(QMainWindow):
         top.setObjectName("preset_bar")
         row = QHBoxLayout(top)
         row.setContentsMargins(MARGIN, 4, 14, 4)
-        self.nav = NavBar([(k, t) for k, t, _f in self.TABS], core.APP_VERSION, self.REPOSITORY)
+        self.nav = NavBar([(k, tr(t)) for k, t, _f in self.TABS], core.APP_VERSION, self.REPOSITORY)
         self.nav.version.clicked.connect(self.open_repository)
         self.btn_menu = MenuButton(self.nav)     # above the icons of the bar on the left
         self.btn_menu.clicked.connect(lambda: self.set_icons_only(not self.nav.icons_only))
@@ -684,7 +684,7 @@ class Window(QMainWindow):
 
     def _show_title(self):
         self.setWindowTitle("ffrec")
-        self.lbl_preset.setText("Current preset: " + self.core.shorten(self.preset, 90))
+        self.lbl_preset.setText(tr("Current preset: {}", self.core.shorten(self.preset, 90)))
 
     @property
     def page(self):
@@ -934,7 +934,7 @@ class Window(QMainWindow):
                 self.tabs.removeTab(self.tabs.indexOf(old.widget))
                 old.widget.deleteLater()
                 old.deleteLater()
-            self.tabs.insertTab(idx, page.widget, title)
+            self.tabs.insertTab(idx, page.widget, tr(title))
             self.tabs.blockSignals(False)
             self.pages[key] = page
             if key in self.SETTINGS_TABS:
@@ -1018,11 +1018,13 @@ def main(argv=None):
     ap.add_argument("--dev", action="store_true", help="show the line about the .ui files, with Reload")
     ap.add_argument("--screenshot", metavar="PNG",
                     help="save a picture of the window and quit (of the tab chosen with --tab)")
+    ap.add_argument("--lang", choices=languages.available(), help="language of the window (default: the one of the system, or else en_US)")
     ap.add_argument("--tab", default="preview", help="tab to show first: preview, video, audio, sources, effects, output, presets or log")
     args = ap.parse_args(argv)
     if args.screenshot:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     core = load_core()
+    languages.use(args.lang or core.system_language())
     if core.HW_TESTED:
         core.test_encoders()                     # (they are ready when the Video tab asks)
     if args.presets:
@@ -1033,6 +1035,11 @@ def main(argv=None):
     # The window is hidden while a screen is recorded. Closing a preview window or a message then must not end
     # the program and leave ffmpeg running: only closing the main window ends it.
     app.setQuitOnLastWindowClosed(False)
+    for name in ("qtbase_" + languages.current, "qtbase_" + languages.current.split("_")[0]):       # the windows and buttons of Qt itself
+        words = QTranslator(app)
+        if languages.current != languages.ENGLISH and words.load(name, QLibraryInfo.path(QLibraryInfo.TranslationsPath)):
+            app.installTranslator(words)
+            break
     desktop.set_icon(app)
     if core.MENU_ENTRY and app.platformName() != "offscreen":
         desktop.write_menu_entry()

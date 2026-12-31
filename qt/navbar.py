@@ -7,6 +7,7 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QAbstractButton, QApplication, QButtonGroup, QFrame, QLabel, QSizePolicy, QVBoxLayout
 
 import style
+from languages import tr
 
 ICONS = {
     "menu": '<path d="M4 6.5h16M4 12h16M4 17.5h16"/>',
@@ -169,7 +170,7 @@ class MenuButton(NavButton):
         self.tell()
 
     def tell(self):
-        text = "Show the names" if self.bar.icons_only else "Show only the icons"
+        text = tr("Show the names" if self.bar.icons_only else "Show only the icons")
         self.setToolTip(text)
         self.setAccessibleName(text)
 

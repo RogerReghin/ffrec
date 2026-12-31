@@ -24,7 +24,7 @@ from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QComboBox, QLabel, QMessageBox, QSlider,
                                QWidget)
 
-from qtbase import AREA_UI, IMAGE_UI, regional, widget_set
+from qtbase import AREA_UI, IMAGE_UI, regional, tr, widget_set
 from windows import AreaDialog, ImageDialog, LabelAdapter, PictureWindow
 
 # Settings that are not in `Host.v`: they are lists, see `xcam`, `xmic` and `cams`.
@@ -39,6 +39,12 @@ def normalise(core, cfg):
     def pick(key, allowed, default=None):
         if cfg.get(key) not in allowed:
             cfg[key] = d[key] if default is None else default
+
+    for key in ("bg_arr", "device"):
+        cfg[key] = core.US_SPELLING.get(cfg.get(key), cfg.get(key))
+    for old, new in core.US_SPELLING.items():
+        if isinstance(cfg.get("xcams"), str):
+            cfg["xcams"] = cfg["xcams"].replace(json.dumps(old), json.dumps(new))
 
     def clamp(keys, lo, hi, kind=int, nd=None):
         for k in keys:
@@ -156,7 +162,7 @@ class Wrap(Dummy):
         if "text" in kw:
             self._text = kw["text"]
             if isinstance(w, (QLabel, QAbstractButton)):
-                w.setText(str(kw["text"]))
+                w.setText(tr(kw["text"]))
         if ("from_" in kw or "to" in kw) and isinstance(w, QSlider) and not w.property("divisor"):
             w.blockSignals(True)
             w.setRange(int(kw.get("from_", w.minimum())), int(kw.get("to", w.maximum())))
@@ -300,7 +306,7 @@ class Messages:
         self.calls.append((kind, title, text))
         if self.silent:
             return True if self.answers is None else self.answers
-        box = QMessageBox(icon, title, text, buttons, parent if isinstance(parent, QWidget) else self.parent)
+        box = QMessageBox(icon, tr(title), tr(text), buttons, parent if isinstance(parent, QWidget) else self.parent)
         r = box.exec()
         return r in (QMessageBox.Yes, QMessageBox.Ok)
 

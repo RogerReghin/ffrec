@@ -72,6 +72,14 @@ for p in taken.values():
     places = [LIB] if here == LIB else [f"{SITE}/PySide6/Qt/lib", f"{SITE}/PySide6", f"{SITE}/shiboken6", LIB]
     patchelf("--force-rpath", "--set-rpath", ":".join("$ORIGIN/" + os.path.relpath(d, here) for d in places), p)
 
+# ---- the texts of Qt itself (buttons, the windows that choose files) in the languages of ffrec
+os.makedirs(f"{SITE}/PySide6/Qt/translations", exist_ok=True)
+for po in glob.glob(f"{PROJECT}/languages/*.po"):
+    code = os.path.basename(po)[:-3]
+    for name in (f"qtbase_{code}.qm", f"qtbase_{code.split('_')[0]}.qm"):
+        if os.path.exists(f"{PYSIDE}/Qt/translations/{name}"):
+            shutil.copy2(f"{PYSIDE}/Qt/translations/{name}", f"{SITE}/PySide6/Qt/translations")
+
 # ---- a shared window or a selected area is cut out by this part of GStreamer, which an older AppImage does not have
 crop = f"{LIB}/gstreamer-1.0/libgstvideocrop.so"
 if not os.path.exists(crop):

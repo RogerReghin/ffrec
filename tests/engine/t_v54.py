@@ -188,7 +188,7 @@ ffrec.INPUTS_FILE = os.path.join(T, "inputs.json")
 _fake = ffrec.list_cameras
 ffrec.list_cameras = lambda: _fake() + ffrec.list_extra_inputs()
 labels = [l for l, _ in ffrec.list_extra_inputs()]
-check("test pictures are offered", any("colour bars" in l for l in labels))
+check("test pictures are offered", any("color bars" in l for l in labels))
 for lab, path in ffrec.TEST_SOURCES:
     base = ["ffmpeg","-hide_banner","-nostdin","-thread_queue_size","64","-f","v4l2","-input_format","mjpeg","-video_size","640x360","-framerate","25","-i",path,"-t","1","-f","null","-"]
     c = ffrec.rewrite_inputs(base)

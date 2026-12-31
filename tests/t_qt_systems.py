@@ -163,7 +163,7 @@ spec.loader.exec_module(copier)
 app = tmp / "app"
 copier.copy_program(str(app))
 have = {str(p.relative_to(app)) for p in app.rglob("*") if p.is_file()}
-want = {"ffrec.py", "LICENSE"} | {str(p.relative_to(ROOT)) for d, e in (("systems", "*.py"), ("qt", "*.py"), ("qt", "*.png"), ("qt/ui", "*.ui"), ("models", "*.rnnn")) for p in (ROOT / d).glob(e)}
+want = {"ffrec.py", "LICENSE"} | {str(p.relative_to(ROOT)) for d, e in (("systems", "*.py"), ("languages", "*.py"), ("languages", "*.po"), ("qt", "*.py"), ("qt", "*.png"), ("qt/ui", "*.ui"), ("models", "*.rnnn")) for p in (ROOT / d).glob(e)}
 check("4a a package has every file of the program", have == want and len(have) > 15, str(have ^ want))
 try:
     import PySide6  # noqa: F401

@@ -6,7 +6,7 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QTreeWidget, QTreeWidgetItem
 from pages_video import EnginePage
 from qtbase import (NameDelegate, QAbstractItemView, QEvent, QFileDialog, QInputDialog, QKeySequence, QMenu, QMessageBox,
-                    QShortcut, QTimer, Qt, os, widget_set)
+                    QShortcut, QTimer, Qt, file_kinds, os, tr, widget_set)
 
 VIDEOS = "Videos (*.mp4 *.mkv *.webm *.mov *.avi *.m4v *.ts *.mts *.m2ts *.mpg *.mpeg *.wmv *.flv *.ogv *.gif)"
 
@@ -127,21 +127,21 @@ class SourcesPage(EnginePage):
 
     # ---- windows (replaced by the tests)
     def ask_text(self, title, text):
-        value, ok = QInputDialog.getText(self.widget, title, text)
+        value, ok = QInputDialog.getText(self.widget, tr(title), tr(text))
         return value if ok else ""
 
     def ask_file(self, title, start):
-        return QFileDialog.getOpenFileName(self.widget, title, start, VIDEOS + ";;All files (*)")[0]
+        return QFileDialog.getOpenFileName(self.widget, tr(title), start, file_kinds(VIDEOS + ";;All files (*)"))[0]
 
     def ask_audio(self, title, start):
         kinds = " ".join(f"*.{x} *.{x.upper()}" for x in self.core.AUDIO_ONLY)
-        return QFileDialog.getOpenFileName(self.widget, title, start, f"Audio files ({kinds})", options=QFileDialog.HideNameFilterDetails)[0]
+        return QFileDialog.getOpenFileName(self.widget, tr(title), start, tr("Audio files ({})", kinds), options=QFileDialog.HideNameFilterDetails)[0]
 
     def notify(self, title, text):
-        QMessageBox.warning(self.widget, title, text)
+        QMessageBox.warning(self.widget, tr(title), tr(text))
 
     def confirm(self, title, text):
-        return QMessageBox.question(self.widget, title, text, QMessageBox.Yes | QMessageBox.No,
+        return QMessageBox.question(self.widget, tr(title), tr(text), QMessageBox.Yes | QMessageBox.No,
                                     QMessageBox.No) == QMessageBox.Yes
 
     # ---- the list
@@ -166,16 +166,17 @@ class SourcesPage(EnginePage):
         lst = self.sources()
         if lst is None or self.src_editing is not None:       # (not under the field that is typed in)
             return
-        core, rows = self.core, []
+        core, rows, state = self.core, [], {}
         for x in sorted(core.load_custom_inputs(), key=lambda x: core.natural_key(x["label"])):
             url = x["url"]
             used = core.follow_source(self.cfg, {x["label"], "url:" + url}, None, change=False)
             if 1 in used and not self.cfg.get("cam1_on", True):
                 used.remove(1)
             status = core.source_status(url) if core.is_network(url) or lst.isVisible() else ""
-            rows.append((url, x["label"], self.kind_of(url), core.hide_password(url),
-                         status, ", ".join("Background audio" if n == "bg" else f"Camera {n}" for n in used)))
-        if any(row[1 + STATUS] == "Testing…" for row in rows):
+            state[url] = status
+            rows.append((url, tr(x["label"]), tr(self.kind_of(url)), core.hide_password(url),
+                         tr(status), ", ".join(tr("Background audio" if n == "bg" else f"Camera {n}") for n in used)))
+        if "Testing…" in state.values():
             self.src_timer.start(300)
         now = [(it.data(0, Qt.UserRole), *(it.text(c) for c in range(lst.columnCount())))
                for it in (lst.topLevelItem(i) for i in range(lst.topLevelItemCount()))]
@@ -188,11 +189,11 @@ class SourcesPage(EnginePage):
                 it.setData(0, Qt.UserRole, url)
                 for column in (NAME, ADDRESS, STATUS):
                     it.setToolTip(column, texts[column])
-                if texts[STATUS].endswith(" error"):
+                if state[url].endswith(" error"):
                     it.setForeground(STATUS, QColor("#f87171" if self.widget.palette().window().color().lightness() < 128 else "#b91c1c"))
-                    code = texts[STATUS].split()[0]
+                    code = state[url].split()[0]
                     if code.isdigit() and int(code) in HTTPStatus._value2member_map_:
-                        it.setToolTip(STATUS, f"The camera or its server answered: {code} {HTTPStatus(int(code)).phrase}")
+                        it.setToolTip(STATUS, tr("The camera or its server answered: {}", f"{code} {HTTPStatus(int(code)).phrase}"))
                 lst.addTopLevelItem(it)
             lst.blockSignals(False)
             self.arrange()
@@ -214,10 +215,10 @@ class SourcesPage(EnginePage):
             return
         lst.setCurrentItem(lst.itemAt(pos))
         menu = QMenu(self.widget)
-        menu.addAction("Rename").triggered.connect(lambda *_a: self.on_src_rename())
-        menu.addAction("Edit").triggered.connect(lambda *_a: self.on_src_edit())
-        menu.addAction("Test connection").triggered.connect(lambda *_a: self.on_src_test())
-        menu.addAction("Delete").triggered.connect(lambda *_a: self.on_src_delete())
+        menu.addAction(tr("Rename")).triggered.connect(lambda *_a: self.on_src_rename())
+        menu.addAction(tr("Edit")).triggered.connect(lambda *_a: self.on_src_edit())
+        menu.addAction(tr("Test connection")).triggered.connect(lambda *_a: self.on_src_test())
+        menu.addAction(tr("Delete")).triggered.connect(lambda *_a: self.on_src_delete())
         menu.exec(lst.viewport().mapToGlobal(pos))
 
     def on_manage_src(self):
@@ -309,7 +310,7 @@ class SourcesPage(EnginePage):
         """Returns why it cannot have this name, or "". Without a name it gets the automatic one again."""
         name = " ".join(text.split())[:60].strip()
         was = next((x["label"] for x in self.core.load_custom_inputs() if x["url"] == url), None)
-        if was is None or name == was:
+        if was is None or name in (was, tr(was)):
             return ""
         if name in (*(self.video().cam_labels if self.video() is not None else ()), self.core.BG_CLIP) or any(x["label"] == name for x in self.core.load_custom_inputs()):
             return "There is already a source, camera or screen with this name."

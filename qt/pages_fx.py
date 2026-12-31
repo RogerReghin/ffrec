@@ -12,7 +12,7 @@ from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QMenu, QPushButton, QSlider,
                                QVBoxLayout, QWidget)
-from qtbase import EFFECTS_UI, SettingsPage, even_out, guard_wheel, regional, widget_set
+from qtbase import EFFECTS_UI, ComboBox, SettingsPage, even_out, file_kinds, guard_wheel, regional, tr, widget_set
 
 
 class EffectStackWidget(QWidget):
@@ -36,23 +36,23 @@ class EffectStackWidget(QWidget):
         self.lst.setMinimumHeight(140)
         top.addWidget(self.lst, 1)
         side = QVBoxLayout()
-        self.btn_add = QPushButton("Add")
+        self.btn_add = QPushButton(tr("Add"))
         self.btn_add.setObjectName("btn_fx_add")
         self.menu_add = QMenu(self.btn_add)
         groups = {}
         for fid, spec in catalog.items():
             groups.setdefault(spec["group"], []).append(fid)
         for g, ids in groups.items():
-            sub = self.menu_add.addMenu(g)
+            sub = self.menu_add.addMenu(tr(g))
             for fid in ids:
-                act = sub.addAction(catalog[fid]["label"])
+                act = sub.addAction(tr(catalog[fid]["label"]))
                 act.triggered.connect(lambda _c=False, f=fid: self.add(f))
         self.btn_add.setMenu(self.menu_add)
-        self.btn_pre = QPushButton("Presets")
+        self.btn_pre = QPushButton(tr("Presets"))
         self.btn_pre.setObjectName("btn_fx_presets")
         self.menu_pre = QMenu(self.btn_pre)
         for name in presets:
-            self.menu_pre.addAction(name).triggered.connect(lambda _c=False, n=name: self.preset(n))
+            self.menu_pre.addAction(tr(name)).triggered.connect(lambda _c=False, n=name: self.preset(n))
         self.btn_pre.setMenu(self.menu_pre)
         side.addWidget(self.btn_add)
         side.addWidget(self.btn_pre)
@@ -60,7 +60,7 @@ class EffectStackWidget(QWidget):
         for key, text, fn in (("remove", "Remove", self.remove), ("up", "▲ Up", lambda: self.move_item(-1)),
                               ("down", "▼ Down", lambda: self.move_item(1)), ("reset", "Reset values", self.reset_sel),
                               ("clear", "Clear all", self.clear)):
-            b = QPushButton(text)
+            b = QPushButton(tr(text))
             b.setObjectName("btn_fx_" + key)
             b.clicked.connect(lambda _c=False, f=fn: f())
             side.addWidget(b)
@@ -68,7 +68,7 @@ class EffectStackWidget(QWidget):
         side.addStretch(1)
         top.addLayout(side)
         col.addLayout(top)
-        self.grp = QGroupBox("Settings of the selected effect")
+        self.grp = QGroupBox(tr("Settings of the selected effect"))
         self.grp.setObjectName("grp_fx_params")
         self.form = QFormLayout(self.grp)
         col.addWidget(self.grp)
@@ -94,7 +94,7 @@ class EffectStackWidget(QWidget):
         self._filling = True
         self.lst.clear()
         for it in self.stack:
-            row = QListWidgetItem(self.catalog[it["f"]]["label"])
+            row = QListWidgetItem(tr(self.catalog[it["f"]]["label"]))
             row.setFlags(row.flags() | Qt.ItemIsUserCheckable)
             row.setCheckState(Qt.Checked if it["on"] else Qt.Unchecked)
             self.lst.addItem(row)
@@ -103,7 +103,7 @@ class EffectStackWidget(QWidget):
             self.lst.setCurrentRow(min(max(0, keep if keep is not None else 0), len(self.stack) - 1))
         self.select()
         heavy = [self.catalog[it["f"]]["label"] for it in self.stack if it["on"] and self.catalog[it["f"]].get("heavy")]
-        self.lbl_note.setText(("Heavy on the CPU: " + ", ".join(heavy)) if heavy else "")
+        self.lbl_note.setText(tr("Heavy on the CPU: {}", ", ".join(map(tr, heavy))) if heavy else "")
         self.lbl_note.setVisible(bool(heavy))
 
     def index(self):
@@ -167,7 +167,7 @@ class EffectStackWidget(QWidget):
             self.form.removeRow(0)
         i = self.index()
         if i is None:
-            self.form.addRow(QLabel("Add an effect, or pick a preset."))
+            self.form.addRow(QLabel(tr("Add an effect, or pick a preset.")))
             return
         it = self.stack[i]
         spec = self.catalog[it["f"]]
@@ -175,7 +175,7 @@ class EffectStackWidget(QWidget):
         if spec.get("learn") and self.learn:
             self._learn_row(i, it)
         for prm in spec["params"]:
-            kind, key, label = prm[0], prm[1], prm[2]
+            kind, key, label = prm[0], prm[1], tr(prm[2])
             if key in only and it["p"][only[key][0]] != only[key][1]:
                 continue
             val = it["p"][key]
@@ -199,16 +199,16 @@ class EffectStackWidget(QWidget):
                 rl.addWidget(lbl)
                 self.form.addRow(label, row)
             elif kind == "choice":
-                cb = QComboBox()
+                cb = ComboBox()
                 cb.setObjectName("fx_" + key)
                 cb.addItems([str(x) for x in prm[3]])
                 cb.setCurrentText(str(val))
-                cb.currentTextChanged.connect(lambda t, k=key, ii=i: self._set(ii, k, t))
+                cb.currentTextChanged.connect(lambda _t, k=key, ii=i, c=cb: self._set(ii, k, c.currentText()))
                 if any(key == other for other, _value in only.values()):
                     cb.currentTextChanged.connect(lambda _t, k=key: QTimer.singleShot(0, self, lambda: self._again(k)))
                 self.form.addRow(label, cb)
             elif kind == "font":
-                cb = QComboBox()
+                cb = ComboBox()
                 cb.setObjectName("fx_" + key)
                 cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
                 cb.setMinimumContentsLength(20)
@@ -259,10 +259,10 @@ class EffectStackWidget(QWidget):
             if key in tips:
                 row = self.form.rowCount() - 1
                 for part in (QFormLayout.LabelRole, QFormLayout.FieldRole):
-                    self.form.itemAt(row, part).widget().setToolTip(tips[key])
+                    self.form.itemAt(row, part).widget().setToolTip(tr(tips[key]))
         if "note" in spec:
             text, address = spec["note"]
-            note = QLabel(f'{text} <a href="{address}">{address}</a>')
+            note = QLabel(f'{tr(text)} <a href="{address}">{address}</a>')
             note.setObjectName("fx_note")
             note.setWordWrap(True)
             note.setTextInteractionFlags(Qt.TextBrowserInteraction)              # (it can also be copied)
@@ -285,9 +285,9 @@ class EffectStackWidget(QWidget):
             wd.setFocus()
 
     def _learn_row(self, i, it):
-        btn = QPushButton("Learn the noise")
+        btn = QPushButton(tr("Learn the noise"))
         btn.setObjectName("btn_fx_learn")
-        btn.setToolTip("Records 3 seconds of silence and sets the noise floor and the kind of noise from it. It is kept in the preset.")
+        btn.setToolTip(tr("Records 3 seconds of silence and sets the noise floor and the kind of noise from it. It is kept in the preset."))
         btn.clicked.connect(lambda _c=False: self.learn(i))
         lbl = QLabel()
         lbl.setObjectName("lbl_fx_learn")
@@ -303,7 +303,7 @@ class EffectStackWidget(QWidget):
     def say_learn(self, text, bad=False):
         lbl = self.grp.findChild(QLabel, "lbl_fx_learn")
         if lbl is not None:
-            lbl.setText(text)
+            lbl.setText(tr(text))
             lbl.setStyleSheet("color: #b91c1c;" if bad else "color: gray;")
 
     def set_learned(self, item, res):
@@ -345,11 +345,11 @@ class EffectStackWidget(QWidget):
             why = "" if path and os.path.isfile(path) else "The file was not found." if path else "Without a file this effect does nothing."
         else:
             why = self.core.animation(path)["error"] if path else ""
-        note.setText(f"⚠ {why}" if why else "")
+        note.setText(tr(f"⚠ {why}") if why else "")
         note.setVisible(bool(why))
 
     def _pick_file(self, i, key, ent, patterns):
-        f, _flt = QFileDialog.getOpenFileName(self, "Choose a file", ent.text(), f"Files ({patterns});;All files (*)")
+        f, _flt = QFileDialog.getOpenFileName(self, tr("Choose a file"), ent.text(), file_kinds(f"Files ({patterns});;All files (*)"))
         if f:
             ent.setText(f)
             ent.editingFinished.emit()             # (keeps it, and checks it)
@@ -568,7 +568,7 @@ class EffectsPage(SettingsPage):
     def say_test(self, text, bad=False):
         lab = self.get("lbl_atest")
         if lab is not None:
-            lab.setText(text)
+            lab.setText(tr(text))
             lab.setVisible(bool(text))
             lab.setStyleSheet("color: #b91c1c;" if bad else "color: gray;")
 
@@ -676,7 +676,7 @@ class EffectsPage(SettingsPage):
             path = res["proc"]
             used = [(who, [self.core.AFX[x["f"]]["label"] for x in self.core.fx_clean(self.core.AFX, s) if x["on"]])
                     for who, s in self.test_stacks()]
-            self.say_test("Applied: " + ("; ".join(f"{who}: {', '.join(names)}" for who, names in used if names) or "nothing") + ".   " + res["msg"])
+            self.say_test("Applied: " + ("; ".join(f"{tr(who)}: {', '.join(map(tr, names))}" for who, names in used if names) or tr("nothing")) + ".   " + res["msg"])
         self.player = (self.play_fn or self.core.audio_play)(path)
         if not self.player:
             self.say_test("Nothing to play the sound with (ffplay or paplay is needed).", bad=True)
@@ -685,7 +685,7 @@ class EffectsPage(SettingsPage):
         if wd is not None:
             wd.setMinimumWidth(wd.width())       # the other buttons stay where they are
             self.playing, self.play_text = button, wd.text()
-            wd.setText("■ Stop")
+            wd.setText(tr("■ Stop"))
         self.play_poll = QTimer(self)
         self.play_poll.timeout.connect(self.sound_poll)
         self.play_poll.start(150)

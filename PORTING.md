@@ -15,6 +15,7 @@ Run ffrec on Windows and macOS as well as Linux, from the same code, without cha
 
 - `systems/__init__.py` picks the module of the system. `ffrec.py` takes from it the names in `systems/linux.py`'s `__all__`.
   A new system needs a module with the same names. `t_qt_systems.py` checks this for Linux.
+- `system_language()` in `systems/` gives the language of the system, such as `pt_BR`. The window is translated by `languages/`.
 - The tests replace names in `ffrec.py` (`core.list_cameras = ...`), so `ffrec.py` must keep calling them by name.
 - `rewrite_inputs()` changes the inputs of a finished command (today for `lavfi:`, `url:` and `dev:`). The recording, preview and
   camera test commands all go through it. The `-f v4l2` and `-f pulse` in the commands can be translated there.

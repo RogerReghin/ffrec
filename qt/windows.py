@@ -4,7 +4,7 @@ from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QLabel, QSlider, QVBoxLayout, QWidget
 
-from qtbase import UiPage, even_out, widget_set
+from qtbase import UiPage, even_out, tr, widget_set
 
 IMAGE_UI = None          # set by qtbase.DEFAULT_UI_DIR
 
@@ -14,9 +14,9 @@ class PictureWindow(QWidget):
 
     def __init__(self, title, size, on_close, on_resize, parent=None):
         super().__init__(parent, Qt.Window)
-        self.setWindowTitle(title)
+        self.setWindowTitle(tr(title))
         self._on_close, self._on_resize = on_close, on_resize
-        self.label = QLabel("Preview off")
+        self.label = QLabel(tr("Preview off"))
         self.label.setAlignment(Qt.AlignCenter)
         self.label.setStyleSheet("background-color: #111111; color: #8a8a8a;")
         from PySide6.QtWidgets import QSizePolicy
@@ -45,7 +45,7 @@ class PictureWindow(QWidget):
 
     def show_text(self, text):
         self.label.setPixmap(QPixmap())
-        self.label.setText(text)
+        self.label.setText(tr(text))
 
     def show_frame(self, img):
         pm = QPixmap.fromImage(img)
@@ -93,7 +93,7 @@ class ImageDialog(UiPage):
         have = [n for n, _l in core.IMAGE_CTRLS if n in self.ctrls] + \
                ([core.WB_TEMP] if core.WB_TEMP in self.ctrls else []) + ([self.wb_auto] if self.wb_auto else [])
         self.say("lbl_note", "This camera does not offer any image controls, so they are disabled." if not have else
-                 "Greyed-out controls are not offered by this camera. Changes apply live, also while "
+                 "Grayed-out controls are not offered by this camera. Changes apply live, also while "
                  "recording, and are remembered.")
         self.widget.finished.connect(self.finished)
         even_out(self.widget)
@@ -389,7 +389,7 @@ class AreaDialog(UiPage):
     # ---- the buttons
     def again_ready(self):
         self.count.stop()
-        self.get("btn_area_again").setText("New picture in 3 s")
+        self.get("btn_area_again").setText(tr("New picture in 3 s"))
         self.get("btn_area_again").setEnabled(True)
 
     def on_area_again(self):
@@ -401,7 +401,7 @@ class AreaDialog(UiPage):
 
     def tick(self):
         self.left -= 1
-        self.get("btn_area_again").setText(f"{self.left}…" if self.left else "Taking it…")
+        self.get("btn_area_again").setText(f"{self.left}…" if self.left else tr("Taking it…"))
         if self.left <= 0:
             self.count.stop()
             if not self.engine.grab_screen(self.engine._area_picture):

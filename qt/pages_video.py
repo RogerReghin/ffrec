@@ -8,7 +8,7 @@ from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import QCheckBox, QLabel, QMenu, QSizePolicy, QSplitter, QToolButton
 from qtbase import (QComboBox, QFileDialog, QGridLayout, QPushButton, QSlider, QVBoxLayout, control_height,
-                    QWidget, SettingsPage, VIDEO_UI, PREVIEW_UI, OpenFilter, least_width, widget_get, widget_set)
+                    QWidget, SettingsPage, VIDEO_UI, PREVIEW_UI, OpenFilter, file_kinds, least_width, tr, widget_get, widget_set)
 
 
 def fill_combo(cb, items, data=None):
@@ -231,7 +231,7 @@ class VideoPage(EnginePage):
         if cur not in data and data:
             cur = data[0]
         widget_set(cb, cur)
-        cb.setToolTip(cb.currentText())              # (it can be cut off in a narrow window)
+        cb.setToolTip(tr(cb.currentText()))              # (it can be cut off in a narrow window)
         self.put_setting(key, cur)
 
     def fill_source_modes(self, key, path, modes, fps_only=False):
@@ -337,7 +337,7 @@ class VideoPage(EnginePage):
             if items_of(cb) != labels:
                 fill_combo(cb, labels, vals)
             widget_set(cb, self.cfg.get(f"aud{n}"))
-            cb.setToolTip(cb.currentText())          # a long microphone name does not fit in the box
+            cb.setToolTip(tr(cb.currentText()))          # a long microphone name does not fit in the box
             cb.view().setMinimumWidth(cb.view().sizeHintForColumn(0) + 24)
 
     # ------------------------------------------------------------ what changes what
@@ -501,7 +501,7 @@ class VideoPage(EnginePage):
                     grid.addWidget(b, r, k)
                     btns[code] = b
             host.layout().addWidget(grid_w)
-            full = QPushButton("Full picture")
+            full = QPushButton(tr("Full picture"))
             full.setProperty("place", True)
             full.setFixedHeight(control_height())
             full.clicked.connect(lambda _c=False, i=c: self.set_pos(i, "full"))
@@ -552,25 +552,25 @@ class VideoPage(EnginePage):
                 cell = code != "full"
                 if not used:
                     b.setEnabled(False)
-                    b.setText("" if cell else "Full picture")
+                    b.setText("" if cell else tr("Full picture"))
                     b.setStyleSheet("")
                     continue
                 if code == mine:
                     b.setStyleSheet("background-color: #3b82f6; color: white;")
-                    b.setText("" if cell else "Full picture")
+                    b.setText("" if cell else tr("Full picture"))
                     b.setEnabled(active)
                 elif code in others:
                     b.setStyleSheet("")
-                    b.setText("✕" if cell else "Full picture")
+                    b.setText("✕" if cell else tr("Full picture"))
                     b.setEnabled(False)
                 else:
                     b.setStyleSheet("")
-                    b.setText("" if cell else "Full picture")
+                    b.setText("" if cell else tr("Full picture"))
                     b.setEnabled(active)
 
     # ---- buttons of the Layout tab
     def on_bg_browse(self):
-        path, _f = QFileDialog.getOpenFileName(self.widget, "Background picture or video", self.cfg.get("bg_image", ""),
+        path, _f = QFileDialog.getOpenFileName(self.widget, tr("Background picture or video"), self.cfg.get("bg_image", ""),
                                                "Pictures and videos (*.png *.jpg *.jpeg *.bmp *.webp *.mp4 *.mkv *.mov *.webm *.avi *.m4v *.gif);;"
                                                "Pictures (*.png *.jpg *.jpeg *.bmp *.webp);;All files (*)")
         if path and "bg_image" in self.bound:
@@ -587,7 +587,7 @@ class VideoPage(EnginePage):
             self.log(f"Background {wh[0]}x{wh[1]}: video size set to {size}.")
 
     def _browse_frame(self, n):
-        path, _f = QFileDialog.getOpenFileName(self.widget, f"Picture frame of camera {n}", self.cfg.get(f"frame{n}") or "",
+        path, _f = QFileDialog.getOpenFileName(self.widget, tr("Picture frame of camera {}", n), self.cfg.get(f"frame{n}") or "",
                                                "Pictures with transparency (*.png *.webp *.gif *.apng);;All files (*)")
         if path and f"frame{n}" in self.bound:
             self.bound[f"frame{n}"].setText(path)
@@ -725,8 +725,8 @@ class VideoPage(EnginePage):
             self.show(f"label_pos{n}", pip)
         grp = self.get("grp_pip")
         if grp is not None:
-            grp.setTitle("Picture-in-picture places / position inside the cell" if pip
-                         else "Position inside the cell")
+            grp.setTitle(tr("Picture-in-picture places / position inside the cell" if pip
+                            else "Position inside the cell"))
         self.say("lbl_pip_note", (
             "One camera can fill the picture; the others sit on it as small insets. Two cameras cannot "
             "share a place. The sliders move a camera inside its place." if pip else
@@ -762,7 +762,7 @@ class VideoPage(EnginePage):
         if lay == core.LAYOUT_BG:
             return (("Background image layout: the cameras sit on the picture in a table (see the Layout "
                      "tab). Camera 1 is the big one. " if any_cam else
-                     "Background image layout: camera 1 sits in the centre of the table on the picture "
+                     "Background image layout: camera 1 sits in the center of the table on the picture "
                      "(see the Layout tab). Tick Use on Camera 2, 3 or 4 to add more cameras. ") + bw)
         if not self.camera_ids():
             kind = core.AUDIO_FILES.get(self.cfg.get("acodec"), "m4a")
@@ -772,7 +772,7 @@ class VideoPage(EnginePage):
             return "Tick Use on Camera 2, 3 or 4 to record more than one camera at the same time."
         note = ("All cameras are joined into one picture of the selected resolution, each (Auto "
                 "resolution = the smallest camera mode that is not enlarged to fill its box.) inside "
-                "its own box (colour and style per camera). Zoom, pan, flip, focus and image settings "
+                "its own box (color and style per camera). Zoom, pan, flip, focus and image settings "
                 "are per camera: pick the camera under 'Controls for' on the Preview tab. To save each camera "
                 "by itself too, see the Layout page.")
         return (note + "  Cameras on the same USB controller share its bandwidth: if one fails with 'No "
@@ -932,9 +932,9 @@ class PreviewPage(EnginePage):
             wd.setVisible(self.core.is_source(path))
             feed = eng.feed_of(i) if self.core.is_source(path) else None
             wd.setEnabled(feed is not None)
-            wd.setText(f"▶ Resume Camera {i + 1}" if feed is not None and feed.paused else f"⏸ Pause Camera {i + 1}")
-            wd.setToolTip("Its picture stands still, without sound. " + ("When it goes on, it is live again." if self.core.is_network(path[4:])
-                                                                         else "The video goes on from the same point."))
+            wd.setText(tr(f"▶ Resume Camera {i + 1}" if feed is not None and feed.paused else f"⏸ Pause Camera {i + 1}"))
+            wd.setToolTip(tr("Its picture stands still, without sound. " + ("When it goes on, it is live again." if self.core.is_network(path[4:])
+                                                                         else "The video goes on from the same point.")))
 
     def toggle_pause(self, i):
         eng = self.engine()
@@ -1027,7 +1027,7 @@ class PreviewPage(EnginePage):
         cb.blockSignals(True)
         cb.setCurrentIndex(max(0, cb.findData(self.ctl)))
         cb.blockSignals(False)
-        cb.setToolTip(cb.currentText())
+        cb.setToolTip(tr(cb.currentText()))
 
     def pick_camera(self):
         cb = self.get("cb_ctl")
@@ -1104,7 +1104,7 @@ class PreviewPage(EnginePage):
         box.setVisible(bool(on))
         self.keep_room()
         if btn is not None:
-            btn.setText("Hide camera controls" if on else "Show camera controls")
+            btn.setText(tr("Hide camera controls" if on else "Show camera controls"))
 
     def on_ctl_panel(self):
         on = self.get("grp_ctl").isHidden()
@@ -1124,7 +1124,7 @@ class PreviewPage(EnginePage):
         lbl = self.picture()
         if lbl is not None:
             lbl.setPixmap(QPixmap())
-            lbl.setText(text)
+            lbl.setText(tr(text))
             lbl.setAlignment(Qt.AlignCenter)
             lbl.setStyleSheet(self.look)
             self.fit_picture()
@@ -1161,7 +1161,7 @@ class PreviewPage(EnginePage):
         colours = {"error": "#c0392b", "ok": "#1e8449", "warn": "#b9770e", "info": ""}
         lbl = self.get("lbl_result")
         if isinstance(lbl, QLabel):
-            lbl.setText(text)
+            lbl.setText(tr(text))
             lbl.setStyleSheet(f"color: {colours.get(level, '')};" if colours.get(level) else "")
             lbl.setVisible(bool(text))
 
@@ -1229,7 +1229,7 @@ class PreviewPage(EnginePage):
         menu.clear()
         eng = self.engine()
         for key, text in eng.detach_menu_items() if eng is not None else ():
-            act = menu.addAction(text)
+            act = menu.addAction(tr(text))
             act.setEnabled(not eng.window_locked(key))
             act.triggered.connect(lambda _c=False, k=key: eng.toggle_cam_window(k))
 
@@ -1265,7 +1265,7 @@ class PreviewPage(EnginePage):
             eng._schedule_preview_restart()
         elif key in ("pan_x", "pan_y"):
             if abs(float(self.get_setting(key))) < 0.04 and float(self.get_setting(key)) != 0.0:
-                self.set_value(key, 0.0)                  # snap to the centre
+                self.set_value(key, 0.0)                  # snap to the center
             eng._show_pan_labels()
             eng._schedule_preview_restart()
         elif key in self.HW_AFTER:

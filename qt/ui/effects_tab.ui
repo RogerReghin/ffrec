@@ -52,7 +52,7 @@
        </item>
        <item>
         <widget class="QLabel" name="lbl_fx_help">
-         <property name="text"><string>Effects are applied to the camera chosen above, in the order of the list, in the preview and in the recording. Tick/untick to try them and use the arrows to reorder. Text, clocks and logos scale with the picture. A green screen replaces the background with a colour or a picture (best with even lighting).</string></property>
+         <property name="text"><string>Effects are applied to the camera chosen above, in the order of the list, in the preview and in the recording. Tick/untick to try them and use the arrows to reorder. Text, clocks and logos scale with the picture. A green screen replaces the background with a color or a picture (best with even lighting).</string></property>
          <property name="wordWrap"><bool>true</bool></property>
          <property name="styleSheet"><string notr="true">color: gray;</string></property>
         </widget>

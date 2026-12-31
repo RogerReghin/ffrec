@@ -14,6 +14,8 @@ import threading
 import time
 from pathlib import Path
 
+from languages import tr
+
 from . import DEFAULT_MIC
 
 __all__ = [
@@ -23,7 +25,7 @@ __all__ = [
     "kernel_modes", "KNOWN_ERRORS", "LACKS", "Link", "links_for", "list_ctrls", "list_loopbacks",
     "list_microphones", "list_screens", "list_speakers", "_list_v4l2_cameras", "MENU_ENTRY", "mic_stream", "native", "notify", "open_path", "probe_stream",
     "PROGRAM", "read_camera_control", "real_size", "CAMERAS_UNEVEN", "SCREEN_APART", "ScreenPortal", "session_type", "set_camera_control", "show_in_folder",
-    "source_info", "source_start", "started", "start_tray", "STDIN", "stop_ffmpeg", "TEXT", "TRAY_CODE", "user_temp_dir"
+    "source_info", "source_start", "started", "start_tray", "STDIN", "stop_ffmpeg", "system_language", "TEXT", "TRAY_CODE", "user_temp_dir"
 ]
 
 DEFAULT_CAMERA = "/dev/video0"
@@ -919,6 +921,8 @@ def start_tray(code):
     """Start the tray icon: a program that says and hears what is written above TRAY_CODE. OSError: it cannot be started."""
     icon_dir = user_temp_dir("tray")
     write_tray_icon(icon_dir)
+    for text in ("Recording", "■  Stop recording", "Show ffrec window"):
+        code = code.replace(f'label="{text}"', f"label={tr(text)!r}")
     return subprocess.Popen([sys.executable, "-c", code, icon_dir, "ffrec-rec"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
 
@@ -1060,6 +1064,14 @@ def show_in_folder(path):
         except Exception:
             pass
     open_path(os.path.dirname(path))
+
+
+def system_language():
+    """The language of the desktop, such as pt_BR (not the one of its dates and numbers, which can be another)."""
+    chosen = next((os.environ[k] for k in ("LC_ALL", "LC_MESSAGES", "LANG") if os.environ.get(k)), "C").split(".")[0].split("@")[0]
+    if chosen in ("C", "POSIX"):
+        return "en_US"
+    return (os.environ.get("LANGUAGE") or chosen).split(":")[0].split(".")[0].split("@")[0] or chosen
 
 
 def notify(text):
