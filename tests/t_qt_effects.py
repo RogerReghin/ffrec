@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -364,10 +365,10 @@ check("2a the final mix and the microphones in use", items(cb) == [fx.MIX, "Micr
 fx.fx_sound.add("highpass")
 cb.setCurrentIndex(2)
 check("2b each microphone has its own list", fx.fx_sound.stack == [])
-check("2c the sound test follows the choice", fx.get("cb_atest_src").currentText() == "Mic C")
+check("2c the sound test is for the chosen microphone", fx.mic_input(fx.mic_target)[0][3] == "srcC" and fx.get("cb_atest_src") is None and not fx.get("grp_atest").isHidden())
 fx.fx_sound.add("lowpass")
 cb.setCurrentIndex(0)
-check("2d and the final mix too", fx.fx_sound.stack == [] and fx.get("cb_atest_src").currentText() == "Mic C")
+check("2d and the final mix too, without a sound test", fx.fx_sound.stack == [] and fx.get("grp_atest").isHidden())
 fx.fx_sound.add("volume")
 each, mix = sounds(w)
 check("2e in the recording, every microphone has only its own effects", "highpass" in each["srcB"] and "lowpass" not in each["srcB"]
@@ -390,17 +391,52 @@ check("2i its effects are kept", [x["f"] for x in fx.fx_sound.stack] == ["lowpas
 
 # the sound test: what step 3 applies
 used = {}
-for label, target in (("Mic C", 0), ("Mic B", 0), ("Mic B", 2), (core.DEFAULT_MIC, 1), (core.DEFAULT_MIC, "all"), (fx.SYSTEM, 0)):
-    fx.job, fx.mic_target = {"label": label}, target
-    used[label[:6], target] = [who for who, _s in fx.test_stacks()], [n for n in ("highpass", "lowpass", "volume") if n in fx.audio_filters()]
-check("2j the sound test: the effects of the recorded microphone and of the final mix", used["Mic C", 0] == (["Microphone 2", "Final mix"], ["lowpass", "volume"])
-      and used["Mic B", 0] == (["Microphone 1", "Final mix"], ["highpass", "volume"]), str(used))
-check("2k the same microphone twice, or one not in use: the chosen one", used["Mic B", 2][0][0] == "Microphone 3" and used[core.DEFAULT_MIC[:6], 1][0][0] == "Microphone 2", str(used))
-check("2l without a chosen one, and for the system sound: only the final mix", used[core.DEFAULT_MIC[:6], "all"] == used[fx.SYSTEM[:6], 0] == (["Final mix"], ["volume"]), str(used))
+for target in (0, 1, 2):
+    cb.setCurrentIndex(cb.findData(target))
+    used[target] = [who for who, _s in fx.test_stacks()], [n for n in ("highpass", "lowpass", "volume") if n in fx.audio_filters()]
+check("2j the sound test: the effects of the chosen microphone and of the final mix", used[0] == (["Microphone 1", "Final mix"], ["highpass", "volume"])
+      and used[1] == (["Microphone 2", "Final mix"], ["lowpass", "volume"]) and used[2] == (["Microphone 3", "Final mix"], ["volume"]), str(used))
+
+# its recording belongs to the microphone it was made of
+rec, orig, proc, said = (fx.get(n) for n in ("btn_atest", "btn_aplay_o", "btn_aplay_e", "lbl_atest"))
+state = lambda: (rec.isEnabled(), orig.isEnabled(), proc.isEnabled(), said.text()[:9])
+def recorded(answer):
+    from_ = []
+    gate = threading.Event()
+    fx.record_fn = lambda inputs, n: (from_.append(inputs), gate.wait(5), answer)[2]
+    rec.click()
+    during = state()
+    return from_, during, gate
+def finish(gate):
+    gate.set()
+    end = time.time() + 5
+    while not rec.isEnabled() and time.time() < end:
+        app.processEvents()
+        time.sleep(0.02)
+cb.setCurrentIndex(cb.findData(1))
+check("2k nothing is recorded yet: only step 1", state() == (True, False, False, ""), str(state()))
+from_, during, gate = recorded(("raw.wav", ""))
+finish(gate)
+check("2l the chosen microphone is recorded", from_[0][3] == "srcC" and during == (False, False, False, "Recording") and state() == (True, True, True, "Recorded."), f"{from_} {during} {state()}")
+cb.setCurrentIndex(cb.findData(0))
+other = state()
+cb.setCurrentIndex(cb.findData("all"))
+hidden = fx.get("grp_atest").isHidden(), said.isHidden()
+cb.setCurrentIndex(cb.findData(1))
+check("2l2 it cannot be played for another microphone, and is kept for its own", other == (True, False, False, "") and hidden == (True, True) and state() == (True, True, True, "Recorded."), f"{other} {hidden} {state()}")
+from_, during, gate = recorded((None, "gone"))
+cb.setCurrentIndex(cb.findData(0))
+during = state()
+finish(gate)
+after = state()
+cb.setCurrentIndex(cb.findData(1))
+check("2l3 another microphone chosen while it records: one recording at a time, and the message stays with its microphone",
+      during == (False, False, False, "") and after == (True, False, False, "") and state() == (True, False, False, "✖ gone"), f"{during} {after} {state()}")
 w.close()
 
 w = make(**{**TWO, "audio": False, "xmics": "[]", "audio_sys": True})
 check("2m without a microphone there is only the final mix", items(w.effects.get("cb_fxmic")) == [w.effects.MIX] and w.effects.mic_target == "all")
+check("2m2 no sound test then", w.effects.get("grp_atest").isHidden())
 w.close()
 
 w = make(**TWO, afx_mic=json.dumps(HP))
@@ -524,12 +560,18 @@ check("3r an error is shown, and what was known stays", "is gone" in child("lbl_
 
 
 fx.get("cb_fxmic").setCurrentIndex(0)
-fx.get("cb_atest_src").setCurrentText("Mic B")
 snd.add("afftdn")
 del asked[:]
+off = [child("btn_fx_learn").isEnabled(), child("lbl_fx_learn").text()]
+child("btn_fx_learn").click()
+fx.on_learn(0)
+check("3s the final mix has no microphone: the noise cannot be learned, and it is said", off[0] is False and "only be learned from a microphone" in off[1] and not asked and snd.isEnabled(), f"{off} {asked}")
+fx.get("cb_fxmic").setCurrentIndex(2)
+snd.add("afftdn")
+on = child("btn_fx_learn").isEnabled(), child("lbl_fx_learn").text()[:5]
 learn(silence)
-check("3s the final mix learns from the source of the sound test, after the effects of its microphone", asked and asked[0][0][3] == "srcB"
-      and json.loads(fx.cfg["afx_master"])[0]["p"]["type"] == core.NOISE_OWN, str(asked))
+check("3s2 another microphone: the button works, and records that one", on == (True, "Click") and [a[0][3] for a in asked] == ["srcC"], f"{on} {asked}")
+fx.get("cb_fxmic").setCurrentIndex(0)
 snd.add("arnndn")
 seen = [child("fx_file") is None]
 child("fx_model").setCurrentText(core.RNN_FILE)

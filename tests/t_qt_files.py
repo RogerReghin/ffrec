@@ -422,7 +422,10 @@ def background_sound():
     graph = " ".join(w.engine.build_command(str(tmp / "o.mp4")))
     stacks = core.mic_stacks(w.cfg["afx_mic"])
     check("12f3 they are its own, and in the recording", [bool(stacks[k]) for k in ("0", "bg")] == [False, True] and graph.count(core.fx_chain(core.AFX, stacks["bg"])) == 1, graph)
-    check("12f4 the sound test takes it too", fx.get("cb_atest_src").currentText() == fx.BACK and core.audio_record(fx.test_input()[0], 1)[0] and fx.learn_input()[0] == fx.test_input()[0], str(fx.test_input()))
+    fx.fx_sound.add("afftdn")
+    learn = fx.fx_sound.grp.findChildren(q.QPushButton, "btn_fx_learn")[-1], fx.fx_sound.grp.findChildren(q.QLabel, "lbl_fx_learn")[-1]
+    check("12f4 it has no sound test, and no noise can be learned from it", fx.get("grp_atest").isHidden() and not learn[0].isEnabled() and "only be learned from a microphone" in learn[1].text(), learn[1].text())
+    fx.fx_sound.remove()
     v.get("cfg_aud1").setCurrentIndex(v.get("cfg_aud1").findData("Background audio"))
     check("12f5 and the Sound of a camera", w.cfg["aud1"] == "Background audio" and w.engine._camera_sound(0, w.engine.sounds_in_use()) == "bg", w.cfg["aud1"])
     au.get("cfg_bg_on").setChecked(False)

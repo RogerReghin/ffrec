@@ -346,6 +346,29 @@ pump(0.05)
 check("10a10 without an effect", head.text() == "Settings of the selected effect" and not head.isChecked())
 check("10a11 the sound effects have a group of their own", w3.effects.folds["grp_fx_sound"].isChecked() and w3._look()["folded"] == ["grp_fx_video"], str(w3._look()))
 head.click()
+
+# nothing above the settings moves when another effect is selected, in a low and in a high window
+before = w3.size()
+for tab, stack, catalog in ((0, w3.effects.fx_video, w3.core.VFX), (1, w3.effects.fx_sound, w3.core.AFX)):
+    w3.effects.get("fx_tabs").setCurrentIndex(tab)
+    stack.stack = [{"f": f, "on": True, "p": w3.core.fx_defaults(catalog, f)} for f in catalog]
+    stack.fill(0)
+    for high in (600, 800, 1000):
+        w3.resize(1150, high)
+        pump(0.1)
+        lists, groups, right = set(), set(), set()
+        for k in range(len(stack.stack)):
+            stack.lst.setCurrentRow(k)
+            pump(0.03)
+            lists.add(stack.lst.geometry().getRect())
+            groups.add((stack.grp.x(), stack.grp.y(), stack.grp.width()))
+            right.add(stack.parentWidget().parentWidget().width() - stack.parentWidget().geometry().right())
+        check(f"10a12 page {tab}, height {high}: the list and the place of the settings do not move", len(lists) == 1 and len(groups) == 1, f"{lists} {groups}")
+        check(f"10a13 page {tab}, height {high}: the settings are as wide as the page", next(iter(groups))[2] == stack.width() and max(right) < 20, f"{groups} {stack.width()} {right}")
+    stack.clear()
+w3.effects.get("fx_tabs").setCurrentIndex(0)
+w3.resize(before)
+pump(0.05)
 check("10b all are open at first", all(h.isChecked() for p in (w3.video, w3.audio) for h in p.folds.values()))
 w3.show_tab("audio")
 app.processEvents()

@@ -1098,8 +1098,8 @@ msgstr "Comparar: mostrar sem efeitos"
 msgid "Start / stop preview"
 msgstr "Iniciar / parar antevisão"
 
-msgid "Start the preview to see the effects here"
-msgstr "Inicie a antevisão para ver os efeitos aqui"
+msgid "Show detached preview"
+msgstr "Mostrar antevisão separada"
 
 msgid "Effects are applied to the camera chosen above, in the order of the list, in the preview and in the recording. Tick/untick to try them and use the arrows to reorder. Text, clocks and logos scale with the picture. A green screen replaces the background with a color or a picture (best with even lighting)."
 msgstr "Os efeitos são aplicados à câmara escolhida acima, pela ordem da lista, na antevisão e na gravação. Marque/desmarque para experimentar e use as setas para reordenar. Textos, relógios e logótipos acompanham o tamanho da imagem. Um ecrã verde troca o fundo por uma cor ou imagem (melhor com luz uniforme)."
@@ -1119,9 +1119,6 @@ msgstr "Intensidade"
 msgid "Test the sound"
 msgstr "Testar o som"
 
-msgid "Sound to test"
-msgstr "Som a testar"
-
 msgid "● 1. Record 5 s"
 msgstr "● 1. Gravar 5 s"
 
@@ -1139,9 +1136,6 @@ msgstr "Vídeo inteiro (o layout completo)"
 
 msgid "Everything recorded (final mix)"
 msgstr "Tudo o que é gravado (mistura final)"
-
-msgid "System sound (what the computer is playing)"
-msgstr "Som do sistema (o que o computador está a reproduzir)"
 
 msgid "Add"
 msgstr "Adicionar"
@@ -1206,17 +1200,14 @@ msgstr "O ruído é conhecido. Aprenda-o novamente quando o ambiente, o microfon
 msgid "Click, and be silent for 3 seconds: ffrec records the noise of the room and learns to remove it."
 msgstr "Clique e fique em silêncio durante 3 segundos: o ffrec grava o ruído do ambiente e aprende a removê-lo."
 
+msgid "The noise can only be learned from a microphone, not from what is selected in \"Apply to\"."
+msgstr "O ruído só pode ser aprendido a partir de um microfone, não do que está selecionado em \"Aplicar a\"."
+
 msgid "Silence please: recording {} seconds from {*}…"
 msgstr "Silêncio, por favor: a gravar {} segundos de {*}…"
 
 msgid "{*} (volume {}%)"
 msgstr "{*} (volume {}%)"
-
-msgid "the background audio"
-msgstr "o áudio de fundo"
-
-msgid "the system sound"
-msgstr "o som do sistema"
 
 msgid "Recording 5 seconds from {*}: speak or play something now…"
 msgstr "A gravar 5 segundos de {*}: fale ou reproduza algo agora…"

@@ -351,10 +351,8 @@ cmd = " ".join(map(str, e.build_command(None, preview=True, test=True)))
 check("4b the camera test hears microphone 2 when microphone 1 is off", "srcB" in cmd and "volume=0.40" in cmd, cmd)
 w.pages["audio"].get("cfg_audio").setChecked(True)
 fx = w.effects
-src = fx.get("cb_atest_src")
-for label, vol in ((core.DEFAULT_MIC, "0.60"), ("Mic B", "0.40"), ("Mic C", "2.00")):
-    src.setCurrentText(label)
-    got = " ".join(fx.test_input()[0])
+for k, (label, vol) in enumerate(((core.DEFAULT_MIC, "0.60"), ("Mic B", "0.40"), ("Mic C", "2.00"))):
+    got = " ".join(fx.mic_input(k)[0])
     check(f"4c the sound test uses the volume of {label}", f"volume={vol}" in got, got)
 w.close()
 

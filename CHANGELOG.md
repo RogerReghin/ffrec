@@ -8,6 +8,13 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
   there are several. With one camera the arrow is gray and opens nothing.
 - All groups of all tabs look the same: the title is inside the frame, and a click on it closes or opens the group. ffrec remembers which ones are closed. "Pictures" (Video tab, Appearance)
   always stays open: its arrow is gray. "Settings of the selected effect", when closed, says which effect is selected.
+- Effects tab: the picture effects are arranged like the sound effects, with the settings in a panel of their own over the whole width. The list of effects keeps its size
+  and place when another effect is selected. The text "Start the preview to see the effects here" is gone; the preview was never shown there.
+- Effects tab, Picture: "Show detached preview" opens the preview window of the camera chosen in "Apply to", or brings it to the front. For the whole video, and with only one
+  camera, that is the detached preview.
+- Effects tab, Sound: "Test the sound" records the microphone chosen in "Apply to"; the list "Sound to test" is gone. For the final mix and the background audio the group is not shown.
+  A recording stays with its microphone. "Learn the noise" also records only that microphone. For the final mix and the background audio its button is off, and
+  ffrec says why.
 - The camera controls in the Preview tab are in three groups, "Zoom and pan", "Flip" and "Focus". A click on the title closes or opens a group, and ffrec remembers it. The frame "Camera controls" around them is gone.
 - Buttons have no blue frame any more. One that is reached with the keyboard has a darker background.
 - "Show camera controls": the right side of the controls was cut off until the window was resized. The window always has room for them now, also while they are hidden.

@@ -7,7 +7,7 @@
     <widget class="QTabWidget" name="fx_tabs">
      <widget class="QWidget" name="page_fx_picture">
       <attribute name="title"><string>Picture</string></attribute>
-      <layout class="QVBoxLayout" name="layout_fx_picture">
+      <layout class="QVBoxLayout" name="layout_fx_picture" stretch="0,0,0,1">
        <item>
         <layout class="QHBoxLayout" name="row_fx_top">
          <item>
@@ -21,8 +21,8 @@
           </widget>
          </item>
          <item>
-          <widget class="QCheckBox" name="cfg_fx_bypass">
-           <property name="text"><string>Compare: show without effects</string></property>
+          <widget class="QPushButton" name="btn_fx_window">
+           <property name="text"><string>Show detached preview</string></property>
           </widget>
          </item>
          <item>
@@ -31,24 +31,19 @@
           </widget>
          </item>
          <item>
+          <widget class="QCheckBox" name="cfg_fx_bypass">
+           <property name="text"><string>Compare: show without effects</string></property>
+          </widget>
+         </item>
+         <item>
           <spacer name="spacer_fx_top"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
          </item>
         </layout>
        </item>
        <item>
-        <layout class="QHBoxLayout" name="row_fx_body">
-         <item>
-          <widget class="QWidget" name="host_fx_video">
-           <property name="minimumSize"><size><width>420</width><height>0</height></size></property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QLabel" name="lbl_fx_mini">
-           <property name="text"><string>Start the preview to see the effects here</string></property>
-           <property name="styleSheet"><string notr="true">color: gray;</string></property>
-          </widget>
-         </item>
-        </layout>
+        <widget class="QWidget" name="host_fx_video">
+         <property name="minimumSize"><size><width>420</width><height>0</height></size></property>
+        </widget>
        </item>
        <item>
         <widget class="QLabel" name="lbl_fx_help">
@@ -64,7 +59,7 @@
      </widget>
      <widget class="QWidget" name="page_fx_sound">
       <attribute name="title"><string>Sound</string></attribute>
-      <layout class="QVBoxLayout" name="layout_fx_sound">
+      <layout class="QVBoxLayout" name="layout_fx_sound" stretch="0,0,0,0,0,1">
        <item>
         <layout class="QHBoxLayout" name="row_afx_top">
          <item>
@@ -117,20 +112,6 @@
         <widget class="QGroupBox" name="grp_atest">
          <property name="title"><string>Test the sound</string></property>
          <layout class="QVBoxLayout" name="layout_atest">
-          <item>
-           <layout class="QHBoxLayout" name="row_atest_src" stretch="0,1">
-            <item>
-             <widget class="QLabel" name="label_atest_src">
-              <property name="text"><string>Sound to test</string></property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QComboBox" name="cb_atest_src">
-              <property name="editable"><bool>false</bool></property>
-             </widget>
-            </item>
-           </layout>
-          </item>
           <item>
            <layout class="QHBoxLayout" name="row_atest_btn">
             <item>

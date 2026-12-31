@@ -930,6 +930,9 @@ class Window(QMainWindow):
             even_out(page.widget)
             if key in self.SETTINGS_TABS:
                 make_scrollable(page)
+                if key == "effects":             # the settings of each effect are of another height
+                    for area in page.widget.findChildren(TabScroll):
+                        area.keep_room()
             idx = [k for k, _t, _f in self.TABS].index(key)
             self.tabs.blockSignals(True)
             if old:

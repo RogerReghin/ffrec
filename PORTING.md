@@ -19,7 +19,7 @@ Run ffrec on Windows and macOS as well as Linux, from the same code, without cha
 - The tests replace names in `ffrec.py` (`core.list_cameras = ...`), so `ffrec.py` must keep calling them by name.
 - `rewrite_inputs()` changes the inputs of a finished command (today for `lavfi:`, `url:` and `dev:`). The recording, preview and
   camera test commands all go through it. The `-f v4l2` and `-f pulse` in the commands can be translated there.
-- These commands do not go through it: `grab_zoom_frame()` (in `systems/`), and the sound test (`test_input()` in
+- These commands do not go through it: `grab_zoom_frame()` (in `systems/`), and the sound test (`mic_input()` in
   `qt/pages_fx.py`, run by `audio_record()`).
 - `tests/commands.json` has the ffmpeg commands of 76 presets. They must stay identical on Linux.
 

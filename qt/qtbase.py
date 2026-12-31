@@ -351,6 +351,13 @@ class TabScroll(QScrollArea):
         self.setWidgetResizable(True)
         self.setWidget(content)
 
+    def keep_room(self):
+        """The place of the scroll bar stays free while there is nothing to scroll: the content is always equally wide."""
+        bar = self.verticalScrollBar()
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
+        bar.rangeChanged.connect(lambda low, high: bar.setEnabled(high > low))
+        bar.setEnabled(bar.maximum() > bar.minimum())       # (disabled, it is not drawn: style.py)
+
     def eventFilter(self, obj, ev):
         if ev.type() == QEvent.LayoutRequest and obj is self.widget():
             self.updateGeometry()            # something was shown or hidden: the window may need to be wider now

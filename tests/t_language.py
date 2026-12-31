@@ -170,7 +170,7 @@ for text in ("No background audio is chosen.", "No background video is chosen.",
              "The camera test is not available here.", "Permission denied error", "Microphone 7 – 7", "Background audio – 7", "Mic 7: 7", "Auto (7)", "7 (original)", "File: 7", "Audio: 7", "Network: 7",
              "Desktop recording stopped", "Recording", "■  Stop recording", "Show ffrec window", "ffrec is recording", "No preview: ffrec was hidden when the recording started", "Waiting for screen sharing permission…",
              "Default microphone", "Screen: all displays", "Screen: display 7", "Screen (Wayland, PipeWire)", "Screen: 7 (XWayland, may be black)", "Rescan", "Whole video (the complete layout)", "Everything recorded (final mix)",
-             "System sound (what the computer is playing)", "Videos (*.mp4)", "Settings of the selected effect", "Remove", "▲ Up", "▼ Down", "Reset values", "Clear all", "Presets", "Add", "Sound of the background video",
+             "Videos (*.mp4)", "Settings of the selected effect", "Remove", "▲ Up", "▼ Down", "Reset values", "Clear all", "Presets", "Add", "Sound of the background video",
              "center", "7% left", "7% right", "7% top", "7% bottom", "n/a", "Free", "9:16 (vertical)", "7 (not installed)", "7 (volume 7%)", "Screen", "Screen: 7", "Automatic", "No background audio", "Same as recording",
              *(x + " error" for x in ("Unknown host", "Connection refused", "Network unreachable", "Unknown protocol", "Not a video", "Not a sound", "No sound", "No video", "File not found", "Not a file")), "OK", "Final mix"):
     shown(text, "put together")

@@ -31,8 +31,8 @@ Last updated 2026-12-31. Update this file when something here changes.
   a screen, H.265 on the graphics card, and the zoom, focus and picture settings of a camera.
 - **v1.66.0, the noise reductions** (Linux too). `learn_noise` in `ffrec.py`: `afftdn` prints its noise profile (`bn=`) after the commands `sn start` and `sn stop`; that
   goes into the preset as `nt=custom:bn=...`, so the silence is recorded once and not in every recording. The noise floor is the lowest `nf` with which that silence is
-  reduced by 18 of 20 dB, found by trying. The noise is learned behind the effects before it (`learn_input`, `on_learn` in `qt/pages_fx.py`); the final mix takes the source
-  of the sound test. Measured with made-up noise of -46 dB and a synthetic voice, the same with ffmpeg 6.1 and 8.1: in the pauses 1.4 dB less noise with the usual settings and
+  reduced by 18 of 20 dB, found by trying. The noise is learned behind the effects before it (`on_learn` in `qt/pages_fx.py`), only for a microphone,
+  not for the final mix or the background audio (`has_mic`). Measured with made-up noise of -46 dB and a synthetic voice, the same with ffmpeg 6.1 and 8.1: in the pauses 1.4 dB less noise with the usual settings and
   6 to 8 dB with the learned ones; during the voice 8 dB less hiss, but the low tones under the voice stay. `afftdn` delays the sound by 25 ms, `arnndn` by 10.
   In the catalogue of effects, `only` hides a setting until another one has a certain value, `tips` are the tooltips, and `before` reads older presets. The presets "Clean voice" and
   "Streaming" are as they were: without learning, their noise reduction does little. Tried by the user with real microphones on both Windows PCs.

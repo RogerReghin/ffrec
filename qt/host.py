@@ -942,6 +942,21 @@ class Host(QObject):
         win.show()
         self._cam_windows_changed()
 
+    def show_detached(self, target):
+        """The window with the picture of a camera (its number) or of the whole video ("all"): opened, or brought to the front when it is open.
+        The only camera has no window of its own: the detached preview shows it."""
+        one = target in [key for key, _text in self.detach_menu_items()]
+        if one and target not in self.cam_win:
+            self.toggle_cam_window(target)
+        elif not one and self._pv_win is None:
+            self.toggle_detach()
+        else:
+            win = self.cam_win[target]["win"] if one else self._pv_win
+            win.setWindowState(win.windowState() & ~Qt.WindowMinimized)
+            win.show()
+            win.raise_()
+            win.activateWindow()
+
     def _cam_resized(self, i, w, h):
         info = self.cam_win.get(i)
         if not info:

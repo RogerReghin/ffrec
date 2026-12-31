@@ -1203,12 +1203,12 @@ class PreviewPage(EnginePage):
         if self.host is not None:
             self.host.log(msg)
 
-    def run(self, method, what):
+    def run(self, method, what, *args):
         eng = self.engine()
         if eng is None:
             self.not_yet(what)
         else:
-            getattr(eng, method)()
+            getattr(eng, method)(*args)
 
     def on_preview(self):
         self.run("toggle_preview", "The live preview")

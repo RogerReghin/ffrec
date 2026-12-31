@@ -427,8 +427,7 @@ if PART in ("", "record", "again", "desktop"):
     check("4b what Windows cannot do is not shown", not shown, str(shown))
     v = w.pages["video"]
     sounds = [v.get("cfg_aud1").itemText(i) for i in range(v.get("cfg_aud1").count())]
-    check("4c the system sound is a choice", core.AUD_MICS_SYS in sounds and "System sound" in sounds and w.effects.SYSTEM in
-          [w.effects.get("cb_atest_src").itemText(i) for i in range(w.effects.get("cb_atest_src").count())], str(sounds))
+    check("4c the system sound is a choice", core.AUD_MICS_SYS in sounds and "System sound" in sounds, str(sounds))
     check("4d the cameras and the screen are in the list", all(x in w.pages["video"].cam_labels for x in ("Desk Camera", "Desk Camera (2)")) and any(x.startswith("Screen") for x in v.cam_labels), str(v.cam_labels))
 if PART == "record":
     e = w.engine

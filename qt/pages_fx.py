@@ -20,9 +20,10 @@ class EffectStackWidget(QWidget):
     stores it; `changed` is sent after every change."""
     changed = Signal()
 
-    def __init__(self, core, catalog, presets, load, save, parent=None, learn=None):
+    def __init__(self, core, catalog, presets, load, save, parent=None, learn=None, can_learn=None):
         super().__init__(parent)
         self.learn, self.learned = learn, None   # learn(number of the effect): records a silence for it; (effect, what to say)
+        self.can_learn = can_learn               # is there a microphone to learn from?
         self.core, self.catalog, self.presets = core, catalog, presets
         self._load, self._save = load, save
         self.stack = []
@@ -310,6 +311,10 @@ class EffectStackWidget(QWidget):
         lbl.setObjectName("lbl_fx_learn")
         lbl.setWordWrap(True)
         self.form.addRow(btn, lbl)
+        if not self.can_learn():
+            btn.setEnabled(False)
+            self.say_learn('The noise can only be learned from a microphone, not from what is selected in "Apply to".', True)
+            return
         text, bad = "", False
         if self.learned and self.learned[0] is it:
             text, bad = self.learned[1:]
@@ -377,14 +382,12 @@ class EffectsPage(SettingsPage):
     or the final mix), ducking and the sound test."""
     WHOLE = "Whole video (the complete layout)"
     MIX = "Everything recorded (final mix)"
-    SYSTEM = "System sound (what the computer is playing)"
-    BACK = "Background audio"
 
     def __init__(self, core, cfg, preset, ui_path=EFFECTS_UI, host=None, parent=None):
         self.host = host
         self.fx_target = 0               # a camera number (0..3) or "all"
         self.mic_target = 0              # a microphone number (0..3), "bg": the background audio, or "all": the final mix
-        self.job = {}
+        self.job, self.tested = {}, 0            # the last sound test, and the microphone (number, name) that is shown
         self.player = self.playing = None        # the sound that plays, and the button that started it
         self.record_fn, self.apply_fn, self.play_fn = None, None, None   # replaced by the tests
         super().__init__(core, cfg, preset, ui_path, parent)
@@ -447,7 +450,8 @@ class EffectsPage(SettingsPage):
     def after_fill(self):
         core = self.core
         self.fx_video = EffectStackWidget(core, core.VFX, core.VFX_PRESETS, self.vfx_load, self.vfx_save)
-        self.fx_sound = EffectStackWidget(core, core.AFX, core.AFX_PRESETS, self.afx_load, self.afx_save, learn=self.on_learn)
+        self.fx_sound = EffectStackWidget(core, core.AFX, core.AFX_PRESETS, self.afx_load, self.afx_save, learn=self.on_learn,
+                                          can_learn=self.has_mic)
         self._put("host_fx_video", self.fx_video)
         self._put("host_fx_sound", self.fx_sound)
         for name, stack in (("grp_fx_video", self.fx_video), ("grp_fx_sound", self.fx_sound)):
@@ -455,15 +459,12 @@ class EffectsPage(SettingsPage):
         self.fx_video.changed.connect(self.changed.emit)
         self.fx_sound.changed.connect(self.changed.emit)
         self.refresh_targets()
+        if self.get("cb_fxcam") is not None:
+            self.get("cb_fxcam").setMinimumWidth(150)                # its row is full: in a narrow window the list gives way
         for name, pick in (("cb_fxcam", self.pick_target), ("cb_fxmic", self.pick_mic)):
             cb = self.get(name)
             if isinstance(cb, QComboBox):
                 cb.currentIndexChanged.connect(lambda _i, fn=pick: fn())
-        src = self.get("cb_atest_src")
-        if isinstance(src, QComboBox):
-            self.fill_test_sources()
-            self._filter = qb.OpenFilter(self.fill_test_sources, src)   # read again when the list opens
-            src.installEventFilter(self._filter)
 
     def targets(self):
         return [("all", self.WHOLE)] + [(i, self.camera_label(i)) for i in self.camera_ids()]
@@ -475,6 +476,7 @@ class EffectsPage(SettingsPage):
         """The two "Apply to" lists: they follow what is ticked on the Video and the Audio tab."""
         self._fill_targets("cb_fxcam", self.targets(), "fx_target", self.fx_video)
         self._fill_targets("cb_fxmic", self.mic_targets(), "mic_target", self.fx_sound)
+        self.show_test()
 
     def _fill_targets(self, name, tg, attr, effects):
         cb = self.get(name)
@@ -511,48 +513,44 @@ class EffectsPage(SettingsPage):
             return
         self.mic_target = t
         self.fx_sound.reload()
-        src = self.get("cb_atest_src")
-        self.fill_test_sources()
-        name = self.BACK if t == "bg" else self.mic_name(t) if t != "all" else ""
-        if name and isinstance(src, QComboBox) and src.findText(name) >= 0:
-            src.setCurrentText(name)                 # the sound test follows
+        self.show_test()
 
     # ---- the sound test: record once, listen to the original and to the processed sound
     def mic_map(self):
         return dict(self.core.sorted_devices(self.core.list_microphones()))
 
-    def fill_test_sources(self):
-        cb = self.get("cb_atest_src")
-        if not isinstance(cb, QComboBox):
-            return
-        cur = cb.currentText() or self.cfg.get("asource", "")
-        names = list(self.mic_map()) + ([] if "system sound" in self.core.LACKS else [self.SYSTEM]) + ([self.BACK] if self.bg_file() else [])
-        cb.blockSignals(True)
-        cb.clear()
-        cb.addItems(names)
-        cb.setCurrentText(cur if cur in names else (self.cfg.get("asource") if self.cfg.get("asource") in names else names[0]))
-        cb.blockSignals(False)
+    def has_mic(self):
+        """Is a real microphone chosen in "Apply to"? The final mix and the background audio have none to record."""
+        return self.mic_target not in ("all", "bg")
 
-    def bg_file(self):
-        """The file that is the background audio, or None."""
-        return self.core.bg_sound(self.cfg.get("bg_src"), self.cfg.get("layout"), self.cfg.get("bg_image"))[0] if self.cfg.get("bg_on") else None
+    def test_of(self):
+        """The microphone that the sound test is for: its number and its name."""
+        return self.mic_target, self.mic_name(self.mic_target)
 
-    def bg_input(self):
-        """The same as sound_input for the background audio: a part of its file."""
-        gain = max(0, min(200, int(self.cfg.get("bg_gain", 100))))
-        return ["-stream_loop", "-1", "-i", str(self.bg_file() or ""), "-map", "0:a:0", "-af", f"volume={gain / 100:.2f}"], "the background audio" + (
-            f" (volume {gain}%)" if gain != 100 else "")
+    def show_test(self):
+        """The sound test is for the microphone chosen in "Apply to"."""
+        mic = self.has_mic()
+        new = self.test_of() if mic else None
+        box = self.get("grp_atest")
+        if box is not None:
+            box.setVisible(mic)
+        if new != self.tested:                   # another microphone: what was recorded from the last one is not for this one
+            self.tested = new
+            self.stop_sound()
+            self.show_job()
 
-    def test_input(self):
-        """(ffmpeg input with the volume set on the Audio tab, what it is called)."""
-        label = self.get("cb_atest_src").currentText()
-        if label == self.BACK:
-            return self.bg_input()
-        if label.startswith("System sound"):
-            src, shown, gain = self.core.default_monitor(), "the system sound", self.cfg.get("mon_gain", 100)
-        else:
-            src, shown, gain = self.mic_map().get(label, "default"), label, self.mic_gain(label)
-        return self.sound_input(shown, src, gain)
+    def show_job(self):
+        """What can be done with the last recording, when it is of this microphone, and what is said about it."""
+        job = self.job
+        mine = job.get("of") == self.tested
+        self.set_test_buttons(job.get("done", True), bool(mine and job.get("done") and job.get("raw")))
+        self.say_test(job.get("text", "") if mine else "", bad=bool(mine and job.get("done") and not job.get("raw")))
+
+    def mic_input(self, i):
+        """(ffmpeg input of a microphone with its volume, what it is called)."""
+        name = self.mic_name(i)
+        gain = self.cfg.get("mic_gain", 100) if i == 0 else self.extras("mic")[i - 1]["gain"]
+        return self.sound_input(name, self.mic_map().get(name, "default"), gain)
 
     def sound_input(self, shown, src, gain):
         try:
@@ -563,24 +561,11 @@ class EffectsPage(SettingsPage):
             return ["-f", "pulse", "-i", src], shown
         return ["-f", "pulse", "-i", src, "-af", f"volume={gain / 100:.2f}"], f"{shown} (volume {gain}%)"
 
-    def mic_gain(self, label):
-        """The volume of the microphone with this name: of the ticked one when several rows have the same name."""
-        rows = [{"on": self.cfg.get("audio"), "src": self.cfg.get("asource"), "gain": self.cfg.get("mic_gain", 100)}]
-        rows = [r for r in rows + self.extras("mic") if r["src"] == label]
-        return next((r["gain"] for r in rows if r["on"]), rows[0]["gain"] if rows else 100)
-
     def test_stacks(self):
         """[(whose effects, the list)] for the recording of the sound test, as in a real recording: those of its microphone,
-        then those of the final mix. The system sound has only the last ones."""
-        label, out = self.job.get("label", ""), []
-        if label == self.BACK:
-            out = [(self.BACK, self.afx_stack("bg"))]
-        elif not label.startswith("System sound"):
-            same = [i for i in self.mic_ids() if self.mic_name(i) == label]
-            if self.mic_target in same or not same:  # (the same microphone twice, or one that is not in use: the chosen one)
-                same = [self.mic_target] if self.mic_target not in ("all", "bg") else []
-            out = [(f"Microphone {i + 1}", self.afx_stack(i)) for i in same[:1]]
-        return out + [("Final mix", self.afx_stack("all"))]
+        then those of the final mix."""
+        i = self.mic_target
+        return ([(f"Microphone {i + 1}", self.afx_stack(i))] if self.has_mic() else []) + [("Final mix", self.afx_stack("all"))]
 
     def audio_filters(self):
         return ",".join(p for p in (self.core.fx_chain(self.core.AFX, s) for _who, s in self.test_stacks()) if p)
@@ -599,28 +584,15 @@ class EffectsPage(SettingsPage):
                 wd.setEnabled(on)
 
     # ---- the noise of the room, for the noise reduction
-    def learn_input(self):
-        """(ffmpeg input, what it is called, filters before the final mix) for the sound that the effects are for. The final mix has no
-        microphone of its own: the source of the sound test is taken for it, with the effects of that microphone."""
-        if self.mic_target == "bg":
-            return (*self.bg_input(), [])
-        if self.mic_target != "all":
-            name = self.mic_name(self.mic_target)
-            row = {"src": self.cfg.get("asource"), "gain": self.cfg.get("mic_gain", 100)} if self.mic_target == 0 else self.extras("mic")[self.mic_target - 1]
-            return (*self.sound_input(name, self.mic_map().get(name, "default"), row["gain"]), [])
-        label = self.get("cb_atest_src").currentText()
-        if label == self.BACK:
-            return (*self.test_input(), self.afx_stack("bg"))
-        mics = [] if label == self.SYSTEM else [i for i in self.mic_ids() if self.mic_name(i) == label]
-        return (*self.test_input(), self.afx_stack(mics[0]) if mics else [])
-
     def on_learn(self, i):
-        """Record a silence and give what is learned from it to the effect with this number."""
+        """Record a silence of the microphone chosen in "Apply to", and give what is learned from it to the effect with this number."""
+        if not self.has_mic():
+            return
         self.stop_sound()
         core, effects = self.core, self.fx_sound
-        inputs, shown, mic = self.learn_input()
+        inputs, shown = self.mic_input(self.mic_target)
         # the noise as the effect gets it: after the effects before it
-        before = ",".join(p for p in (core.fx_chain(core.AFX, mic), core.fx_chain(core.AFX, effects.stack[:i])) if p)
+        before = core.fx_chain(core.AFX, effects.stack[:i])
         item, job = effects.stack[i], {}
         record = self.record_fn or core.audio_record
         busy = [w for w in (effects, self.get("cb_fxmic"), self.get("btn_atest")) if w is not None]
@@ -643,6 +615,7 @@ class EffectsPage(SettingsPage):
             self.learn_poll.stop()
             for wd in busy:
                 wd.setEnabled(True)
+            self.show_job()
             effects.set_learned(item, job["res"])
         threading.Thread(target=work, daemon=True).start()
         self.learn_poll = QTimer(self)
@@ -650,12 +623,13 @@ class EffectsPage(SettingsPage):
         self.learn_poll.start(100)
 
     def on_atest(self):
-        """Step 1: record a few seconds from the chosen source; it is kept for steps 2 and 3."""
+        """Step 1: record a few seconds from the microphone of the effects; they are kept for steps 2 and 3."""
+        if not self.has_mic():
+            return
         self.stop_sound()
-        inputs, shown = self.test_input()
-        self.set_test_buttons(False, False)
-        self.say_test(f"Recording 5 seconds from {shown}: speak or play something now…")
-        job = self.job = {"done": False, "label": self.get("cb_atest_src").currentText()}
+        inputs, shown = self.mic_input(self.mic_target)
+        job = self.job = {"done": False, "of": self.test_of(), "text": f"Recording 5 seconds from {shown}: speak or play something now…"}
+        self.show_job()
         record = self.record_fn or self.core.audio_record
 
         def work():
@@ -672,11 +646,10 @@ class EffectsPage(SettingsPage):
             return
         self.poll.stop()
         if job.get("raw"):
-            self.say_test("Recorded. Step 2 plays the original, step 3 plays it with the effects now in the list.")
-            self.set_test_buttons(True, True)
+            job["text"] = "Recorded. Step 2 plays the original, step 3 plays it with the effects now in the list."
         else:
-            self.say_test("✖ " + str(job.get("err")), bad=True)
-            self.set_test_buttons(True, False)
+            job["text"] = "✖ " + str(job.get("err"))
+        self.show_job()
 
     def play(self, which, button):
         """Play the recording; the button that plays now stops it."""
@@ -734,6 +707,10 @@ class EffectsPage(SettingsPage):
     def on_fx_prev(self):
         if self.host is not None and self.host.pages.get("preview") is not None:
             self.host.pages["preview"].on_preview()
+
+    def on_fx_window(self):
+        if self.host is not None and self.host.pages.get("preview") is not None:
+            self.host.pages["preview"].run("show_detached", "Detaching the preview", self.fx_target)
 
     # ---- what is usable when
     def reload_from_cfg(self):
