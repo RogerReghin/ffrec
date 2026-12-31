@@ -235,6 +235,8 @@ Still open: the .zip contains an ffmpeg under the GPL (its license and the addre
 - v1.65.14, with simulated devices, ffmpeg 6.1 and 8.1: the 42 tests that run without xvfb. `t_qt_frames.py` is about the picture frames. (With 5 tests at a time on 6 CPUs `savetracks` fails: too much load for its recording of four videos. The normal number, 3, is fine.) `t_qt_effects.py` measures the box of a text in recordings and
   previews, and checks which effects each microphone gets; it also plays animated logos of every kind that is offered. `filesrec` failed once with 8.1 in the full run: under load ffrec took the encoder for late and went on
   recording after Stop for longer than the 20 s that the test waits. It passed when repeated, and so did 50 more such recordings under load. To check on the real machine: the list of fonts, also in the AppImage, and two real microphones.
+- v1.67.0 on Zorin OS 18, 2026-12-31: 53 of 54 tests passed, with the six screen cases. `preview` failed in one check, because its window was too low for the font there;
+  it passed after the test was corrected. With ffmpeg 6.1 and 8.1 here: the 48 tests that run without xvfb.
 - v1.65.14 on Zorin OS 18: all 48 tests passed, with the six screen cases, and both AppImages of the release were tried there.
 - v1.65.13 on Zorin OS 18: all 46 tests passed, with the six screen cases, and listening to a real HDMI capture card works.
   The gaps in the background audio are gone there too (see v1.65.13 above). More use of the CPU was seen before that repair, and no longer after it;

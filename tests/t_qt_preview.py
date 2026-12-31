@@ -283,7 +283,7 @@ def settle():
         app.processEvents()
 
 
-for size in ((1000, 1000), (1500, 1100), (1004, 760)):
+for size in ((1000, 1000), (1500, 1200), (1004, 760)):     # (high enough for a 4:3 picture, also with a narrow font: the panel is wider then)
     w.resize(*size)
     for sw, sh in ((1920, 1080), (1080, 1350)):  # the size of the shared screen
         w.engine.last_screen = (sw, sh)
