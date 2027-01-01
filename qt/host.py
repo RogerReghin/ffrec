@@ -28,7 +28,7 @@ from qtbase import AREA_UI, IMAGE_UI, regional, tr, widget_set
 from windows import AreaDialog, ImageDialog, LabelAdapter, PictureWindow
 
 # Settings that are not in `Host.v`: they are lists, see `xcam`, `xmic` and `cams`.
-NOT_VARS = ("xmics", "xcams", "camcfg")
+NOT_VARS = ("xmics", "xcams", "camcfg", "folded")
 
 
 def normalise(core, cfg):
@@ -55,6 +55,9 @@ def normalise(core, cfg):
             val = max(lo, min(hi, val))
             cfg[k] = round(val, nd) if nd is not None else val
 
+    clamp(("preview_cam",), 0, 5)
+    if not isinstance(cfg.get("folded"), list):
+        cfg["folded"] = None
     pick("codec", core.VIDEO_CODECS, "H.264")
     pick("hwapi", core.HW_APIS, core.HW_APIS[0])
     pick("rc", core.RATE_MODES, core.RATE_MODES[0])
@@ -370,6 +373,7 @@ class Host(QObject):
         self._box_size = core.PREVIEW_MAX
         self._main_box = core.PREVIEW_MAX
         self._pv_win = self._pv_label_d = None
+        self._tested = None                      # the camera of the test whose picture is on the Preview tab
         self.cam_win, self._cam_taps, self._cam_readers, self._cam_sizes = {}, {}, {}, {}
         self._players, self._player_links = [], []   # the sound that is played (SoundPlayer)
         self._player_file = self._player_bg = None   # the background audio that play_file will play, or its link with ffmpeg
@@ -744,7 +748,8 @@ class Host(QObject):
         self._detect_zoom()
         if self._pv_win is not None:             # the tab was rebuilt while the preview is detached
             self.btn_detach.config(text="⧈ Attach preview")
-            self.page("preview").show_text("The preview is in its own window.")
+            if self.panel_cam() is None:
+                self.page("preview").show_text("The preview is in its own window.")
 
     def _fill_cam_modes(self, i, fps_only=False):
         v = self.page("video")
@@ -771,7 +776,7 @@ class Host(QObject):
     def preview_state(self):
         """Every setting that changes the picture of the live preview."""
         c = self.core
-        keys = (("cam1_on", "device", "area", "res", "fps", "layout", "pip_grid", "preview_fps", "fx_bypass", "vfx") + c.BG_KEYS
+        keys = (("cam1_on", "device", "area", "res", "fps", "layout", "pip_grid", "fx_bypass", "vfx") + c.BG_KEYS
                 + c.BOX_KEYS + c.BOXS_KEYS + c.POS_KEYS + c.SHAPE_KEYS + c.FRAME_KEYS + c.ROUND_KEYS + c.BSIZE_KEYS
                 + c.MX_KEYS + c.MY_KEYS)
         if self.v["listen"].get():               # also what is heard
@@ -783,14 +788,13 @@ class Host(QObject):
     def settings_changed(self):
         """A setting changed on any tab: a running preview restarts when its picture depends on it, and the window
         of a camera that is no longer in use is closed."""
-        ids = self._ctl_ids()
         for i in list(self.cam_win):
-            if i not in ids or len(ids) < 2:
+            if i not in self.parts():
                 self._close_cam_window(i, restart=False)
         self._mics_seen = 0                      # (the microphones that are played: at the next tick)
         self._mute_background()
         if (self.preview_proc and not self.proc and not self.test_proc
-                and self.preview_state() != self._pv_state):
+                and (self.preview_state() != self._pv_state or self.view_cam() not in (None, *self._cam_readers))):
             self._schedule_preview_restart()
 
     def _start_preview_go(self):
@@ -798,18 +802,44 @@ class Host(QObject):
         self._pv_state = self.preview_state()
 
     # the preview picture (in the tab, or in its own window)
+    def panel_cam(self):
+        """The camera whose own picture is on the Preview tab now, or None: the whole video, or the picture of a camera test."""
+        return None if self._tested is not None else self.view_cam()
+
+    def can_view(self, i):
+        """During a recording nothing can be added to ffmpeg: only a camera whose picture it already makes can be shown alone."""
+        return i is None or not self.proc or i in self._cam_readers
+
+    def show_view(self):
+        """The Preview tab changes to what is chosen there: at once when that picture is being made, otherwise the live preview restarts."""
+        self._tested = None
+        i, pv = self.view_cam(), self.page("preview")
+        here = i is not None or self._pv_win is None
+        img = self._photo if i is None else self._cam_photos.get(i)
+        if not here:
+            pv.show_text("The preview is in its own window.")
+        elif img is not None:
+            pv.show_frame(img)
+        else:
+            pv.show_text("Starting camera…" if self.preview_proc or self.proc else "Preview off")
+        pv.tell_view()
+        if i is not None and i not in self._cam_readers:
+            self._cam_windows_changed()
+
     def _pv_label(self):
         return self.preview_label
 
     def _show_placeholder(self, text):
         self._photo = None
+        self._cam_photos.clear()
+        self._tested = self._test_idx if self.test_proc else None
         if self._pv_win is not None:
             self._pv_win.show_text(text)
         pv = self.page("preview")
         if pv is not None:
-            pv.show_text(text if self._pv_win is None else "The preview is in its own window.")
-        for i, info in list(self.cam_win.items()):
-            self._cam_photos.pop(i, None)
+            pv.show_text(text if self._pv_win is None or self.panel_cam() is not None else "The preview is in its own window.")
+            pv.tell_view()
+        for info in list(self.cam_win.values()):
             info["win"].show_text(text)
 
     def _set_result(self, level, text):
@@ -824,8 +854,8 @@ class Host(QObject):
             self.messagebox.showwarning("Videos in full screen", self.core.STILL_NOTE + "\n\n" + self.core.STILL_HELP + "\n\nThe recording starts when you close this message. It is shown only once.")
 
     def recorded_fps(self):
-        """The rate of the recording or camera test that runs, or None. The preview has the same one, see preview_fps."""
-        p = self.proc or self.test_proc
+        """The rate of the recording, camera test or preview that runs, or None."""
+        p = self.proc or self.test_proc or self.preview_proc
         if p is not self._fps_of[0]:             # (asked for every picture: not looked up each time)
             self._fps_of = (p, self.main_mode()[1] if p else None)
         return self._fps_of[1]
@@ -839,7 +869,7 @@ class Host(QObject):
                 self._photo = img
                 if self._pv_win is not None:
                     self._pv_win.show_frame(img)
-                else:
+                elif self.panel_cam() is None:
                     pv = self.page("preview")
                     if pv is not None:
                         pv.show_frame(img)
@@ -848,25 +878,29 @@ class Host(QObject):
             self._mics_seen = time.time()
             self._follow_mics()
         running = getattr(self.proc or self.preview_proc, "feeds", None) or ()
-        now = [(id(f), f.paused, f.stopped) for f in running]
-        if now != self._feeds_seen:              # the buttons that pause them
+        now = [(id(f), f.paused, f.stopped) for f in running] + [bool(self.test_proc)]
+        if now != self._feeds_seen:              # the buttons that pause them, and the choice of the picture
             self._feeds_seen = now
             pv = self.page("preview")
             if pv is not None:
                 pv.refresh_pause(self)
-        self.after(max(5, min(70, 700 // self.preview_fps(self.recorded_fps()))), self._tick_preview)     # more often than pictures arrive
+                pv.tell_view()
+        self.after(max(5, min(70, 700 // self.preview_fps(self.recorded_fps() or 10))), self._tick_preview)     # more often than pictures arrive
 
     def _tick_cam_windows(self):
+        """The pictures of single cameras: for their windows, and for the Preview tab when it shows one."""
+        if not (self.preview_proc or self.proc):
+            return                               # (a last picture would hide what is said there)
         for i, rd in list(self._cam_readers.items()):
-            info = self.cam_win.get(i)
-            if not info:
-                continue
             frame = rd.take()
             if frame is None:
                 continue
             img = QImage(frame, rd.w, rd.h, rd.w * 3, QImage.Format_RGB888).copy()
             self._cam_photos[i] = img
-            info["win"].show_frame(img)
+            if i in self.cam_win:
+                self.cam_win[i]["win"].show_frame(img)
+            if i == self.panel_cam() and self.page("preview") is not None:
+                self.page("preview").show_frame(img)
 
     # detached preview and one window per camera
     def window_locked(self, key):
@@ -905,7 +939,7 @@ class Host(QObject):
         self._photo = None
         win.show_text("Preview off" if not self.preview_proc else "Starting camera…")
         pv = self.page("preview")
-        if pv is not None:
+        if pv is not None and self.panel_cam() is None:
             pv.show_text("The preview is in its own window.")
         win.show()
         if self.preview_proc or self.proc or self.test_proc:
@@ -928,10 +962,27 @@ class Host(QObject):
         self._photo = None
         busy = self.preview_proc or self.proc or self.test_proc
         pv = self.page("preview")
-        if pv is not None:
+        if pv is not None and self.panel_cam() is None:
             pv.show_text("Starting camera…" if busy else "Preview off")
         if busy:
             self._box_after = self.after(600, self._box_settled)
+
+    def all_detached(self):
+        """Has every camera a window of its own?"""
+        return all(i in self.cam_win for i in self._ctl_ids())
+
+    def toggle_all_windows(self):
+        """A window for every camera that has none, or all of them closed when every camera has one. The preview restarts once."""
+        close = self.all_detached()
+        if close and self.proc:
+            self._may_close(self.cam_win[self._ctl_ids()[0]]["win"])
+            return
+        for i in self._ctl_ids():
+            if close:
+                self._close_cam_window(i, restart=False)
+            elif i not in self.cam_win:
+                self._open_cam_window(i)
+        self._cam_windows_changed()
 
     def toggle_cam_window(self, i):
         if self.window_locked(i):
@@ -940,7 +991,12 @@ class Host(QObject):
         if i in self.cam_win:
             self._close_cam_window(i)
             return
-        win = PictureWindow(f"ffrec – camera {i + 1}", (480, 300), lambda i=i: self._close_cam_window(i),
+        self._open_cam_window(i)
+        self._cam_windows_changed()
+
+    def _open_cam_window(self, i):
+        """The window of one picture: of a camera, or of the background."""
+        win = PictureWindow("ffrec – background" if i == self.core.BEHIND else f"ffrec – camera {i + 1}", (480, 300), lambda i=i: self._close_cam_window(i),
                             lambda w, h, i=i: self._cam_resized(i, w, h))
         win.may_close = lambda: self._may_close(win)
         info = {"win": win, "label": LabelAdapter(win), "box": None, "size": (480, 300), "after": None}
@@ -948,7 +1004,6 @@ class Host(QObject):
         if self.proc or self.test_proc:
             win.show_text("Shown from the next preview or recording")
         win.show()
-        self._cam_windows_changed()
 
     def show_detached(self, target):
         """The window with the picture of a camera (its number) or of the whole video ("all"): opened, or brought to the front when it is open.
@@ -1055,7 +1110,9 @@ class Host(QObject):
     def box_resized(self, w, h):
         """The picture area changed size: after it settles, a running preview is restarted so that
         ffmpeg delivers pictures of the new size."""
-        self._box_size = (max(1, w), max(1, h))
+        self._main_box = (max(1, w), max(1, h))
+        if self._pv_win is None:                 # (the whole video has the size of its own window otherwise)
+            self._box_size = self._main_box
         if self._box_after:
             self.after_cancel(self._box_after)
         self._box_after = self.after(600, self._box_settled)

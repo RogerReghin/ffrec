@@ -51,6 +51,7 @@ q.use_presets_file(core, PRES)
 core.INPUTS_FILE = str(tmp / "inputs.json")
 MODES = {"1920x1080": [30, 15], "1280x720": [60, 30], "640x480": [90, 30]}
 CAMS = [("CamA", "/dev/video0"), ("CamB", "/dev/video2")]
+REAL_CAMERAS = core.list_cameras
 core.list_cameras = lambda: CAMS + [(x["label"], "url:" + x["url"]) for x in core.load_custom_inputs()]
 core.list_screens = lambda *a, **k: [("Screen X", "screen:x11:1920x1080+0+0")]
 core.detect_modes = lambda d: {k: list(v) for k, v in MODES.items()} if str(d).startswith("/dev/") else {}
@@ -376,44 +377,39 @@ o.get("btn_src_delete").click()
 check("5f the file itself is still there", renamed.exists() and "not deleted" in w.asked[-1] and w.cfg["device"] == "CamA", w.cfg["device"])
 close(w)
 
-# ------------------------------------------------------------------ 6. what the Preview tab offers
-w = make()
-v, o, pv, e = w.video, w.sources, w.preview, w.engine
-cb = pv.get("cfg_preview_fps")
-items = lambda: [cb.itemText(i) for i in range(cb.count())]
-check("6a Auto and every rate of the main camera", items() == ["Auto (10)", "60", "30", "15"] and w.cfg["preview_fps"] == "Auto", str(items()))
+# ------------------------------------------------------------------ 6. the preview has the FPS selected for the main camera
+w = make({"preview_fps": "10"})                  # (a setting up to v1.66.0)
+v, pv, e = w.video, w.preview, w.engine
+preview = lambda: " ".join(e.build_preview_command())
+check("6a there is nothing to choose any more", pv.get("cfg_preview_fps") is None and "preview_fps" not in core.DEFAULTS and not pv.problems, str(pv.problems))
+cmd = preview()
+check("6b the rate of Camera 1, whatever an older preset says", e.preview_fps() == 30 and "fps=30" in cmd and "fps=10" not in cmd, cmd)
 v.get("cfg_res").setCurrentText("640x480")
-check("6b of modes with the shape of the picture", items() == ["Auto (10)", "90", "30"], str(items()))
-cb.setCurrentIndex(cb.findData("90"))
-check("6c the choice is saved", w.cfg["preview_fps"] == "90" and (w.save_current(), stored("P")["preview_fps"])[1] == "90")
-v.get("cfg_res").setCurrentText("1920x1080")
-check("6d a rate that is not there any more becomes Auto", w.cfg["preview_fps"] == "Auto" and cb.currentIndex() == 0)
+v.get("cfg_fps").setCurrentText("90")
+cmd = preview()
+check("6c it follows a change", "-video_size 640x480 -framerate 90" in cmd and "fps=90" in cmd, cmd)
 v.get("chk_cam1_use").setChecked(False)
-check("6f no camera: its controls and the rate are off", not pv.get("cb_ctl").isEnabled() and not pv.get("btn_image").isEnabled() and not cb.isEnabled())
+check("6f no camera: its controls are off", not pv.get("cb_ctl").isEnabled() and not pv.get("btn_image").isEnabled())
 v.get("cfg_cam2_on").setChecked(True)
-check("6g the main camera can be Camera 2", pv.get("cb_ctl").isEnabled() and cb.isEnabled() and items() == ["Auto (10)", "60", "30", "15"], str(items()))
+check("6g the main camera can be Camera 2", pv.get("cb_ctl").isEnabled() and e.preview_fps() == int(e.main_mode()[1]) != 90, str(e.preview_fps()))
 v.get("cfg_cam2_on").setChecked(False)
 v.get("chk_cam1_use").setChecked(True)
 v.get("cfg_device").setCurrentText("Screen X")
-check("6h a screen has the usual rates", items() == ["Auto (10)", "60", "30", "25", "15", "10", "5"], str(items()))
-cb.setCurrentIndex(cb.findData("60"))
-cmd = " ".join(e.build_preview_command())
+v.get("cfg_fps").setCurrentText("60")
+cmd = preview()
 check("6i a screen is read at that rate", "-framerate 60" in cmd and "fps=60" in cmd, cmd)
 v.get("cfg_device").setCurrentText("CamA")
-cb.setCurrentIndex(cb.findData("60"))
-cmd = " ".join(e.build_preview_command())
+v.get("cfg_res").setCurrentText("1280x720")
+v.get("cfg_fps").setCurrentText("60")
+cmd = preview()
 check("6j a camera is opened in a mode that has it", "-video_size 1280x720 -framerate 60" in cmd and "fps=60" in cmd, cmd)
-cmd = " ".join(e.build_command(str(tmp / "o.mp4"), preview=True))
-check("6k in a recording, what is recorded", "fps=30" in cmd and "fps=60" not in cmd and "-video_size 1920x1080 -framerate 30" in cmd, cmd)
-cb.setCurrentIndex(0)
+v.get("cfg_res").setCurrentText("1920x1080")
+v.get("cfg_fps").setCurrentText("30")
 for two, save in ((False, core.SAVE_NO), (True, core.SAVE_NO), (True, core.SAVE_TRACKS)):
     v.get("cfg_cam2_on").setChecked(two)
     v.get("cfg_save_sources").setCurrentText(save)
     cmd = " ".join(e.build_command(str(tmp / "o.mp4"), preview=True))
-    check(f"6m also on Auto: two cameras {two}, each saved: {save}", "fps=30,scale" in cmd and "fps=10" not in cmd, cmd)
-close(w)
-w = make({"preview_fps": "60"})
-check("6l a saved rate is there after a restart", w.cfg["preview_fps"] == "60" and w.preview.get("cfg_preview_fps").currentText() == "60")
+    check(f"6m the same in a recording: two cameras {two}, each saved: {save}", "fps=30,scale" in cmd and "fps=10" not in cmd, cmd)
 close(w)
 
 # ------------------------------------------------------------------ 7. real pictures of a video file, at each rate
@@ -421,7 +417,7 @@ core.save_custom_inputs([{"label": "File: clip", "url": str(clip2)}])
 w = make({"device": "File: clip", "res": "1280x720"})
 pv, e = w.preview, w.engine
 w.show_tab("preview")
-cb, shown, show = pv.get("cfg_preview_fps"), [], pv.show_frame
+shown, show = [], pv.show_frame
 pv.show_frame = lambda img: (shown.append(time.time()), show(img))
 
 
@@ -435,28 +431,94 @@ def rate():
     return (len(shown) - n) / 2
 
 
-items_now = lambda: [cb.itemText(i) for i in range(cb.count())]
 pv.get("btn_preview").click()
 got = rate()
-check("7a Auto shows about 10 pictures per second of the file", 8 <= got <= 12, str(got))
-first = e.preview_proc
-cb.setCurrentIndex(cb.findData("30"))
-check("7b another rate restarts the preview", pump(5, lambda: e.preview_proc not in (None, first)))
-got = rate()
-check("7c 30 are shown, not only made", 24 <= got <= 33, str(got))
-print("     shown with 30:", got)
-cb.setCurrentIndex(0)
-check("7d Auto again", pump(5, lambda: e.preview_proc is not None) and w.cfg["preview_fps"] == "Auto")
+check("7a all pictures of the file are shown, not only made", 24 <= got <= 33, str(got))
+print("     shown:", got)
+pv.get("btn_preview").click()
+pump(5, lambda: e.preview_proc is None)
 w.controls.get("btn_start").click()
 pump(5, lambda: e.proc is not None)
 got = rate()
 print("     shown in a recording:", got)
-check("7e a recording with 30 is shown with 30, with Auto chosen", 24 <= got <= 33, str(got))
-check("7f the list shows it and cannot be changed", items_now() == ["30"] and not cb.isEnabled() and w.cfg["preview_fps"] == "Auto", str(items_now()))
+check("7e a recording too", 24 <= got <= 33, str(got))
 w.controls.get("btn_stop").click()
-pump(25, lambda: e.proc is None and cb.isEnabled())
-check("7g afterwards the choice is back", cb.currentText() == "Auto (10)" and cb.count() > 1 and w.cfg["preview_fps"] == "Auto", str(items_now()))
+pump(25, lambda: e.proc is None)
 close(w)
+
+# ------------------------------------------------------------------ 8. a file of the list behind the cameras
+def film(path, size):
+    subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", f"testsrc2=s={size}:r=10:d=1", "-pix_fmt", "yuv420p", str(path)], check=True)
+    return str(path)
+
+
+film2, film10, moved, still = film(tmp / "b2.mp4", "1280x720"), film(tmp / "b10.mp4", "640x360"), film(tmp / "moved.mp4", "640x360"), str(tmp / "still.png")
+subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "color=blue:s=1920x1080", "-frames:v", "1", still], check=True)
+core.save_custom_inputs([{"label": "Film 10", "url": film10}, {"label": "Film 2", "url": film2}, {"label": "Tune", "url": str(tmp / "t.mp3")}, {"label": "Net", "url": "http://host/x.mp4"}])
+BG = {"layout": core.LAYOUT_BG, "bg_size": "1920x1080"}
+w = make(BG, Other={**BG, "bg_image": film10}, Still={**BG, "bg_image": still})
+v, o = w.video, w.sources
+box = v.get("cfg_bg_image")
+listed = lambda: [box.itemText(i) for i in range(box.count())]
+NONE = "No background (black)"
+check("8a the video files of Other Sources, no sounds and no network cameras", listed() == [NONE, "Film 2", "Film 10"] and box.currentText() == NONE and w.cfg["bg_image"] == "", str(listed()))
+box.setCurrentIndex(1)
+check("8b one of them is the background, and sets the size of the video", w.cfg["bg_image"] == film2 and w.engine._bg_video() == (1280, 720) and w.cfg["bg_size"] == core.pick_bg_size(1280, 720) != "1920x1080"
+      and film2 in w.engine.build_command(str(tmp / "o.mp4")), f"{w.cfg['bg_image']} {w.cfg['bg_size']}")
+check("8c it is saved as its path", (w.save_current(), stored("P")["bg_image"])[1] == film2)
+o.refresh()
+check("8d Other Sources says so", cell(o, film2, 4) == "Background image" and cell(o, film10, 4) == "", str(rows(o)))
+import pages_video
+old, pages_video.QFileDialog = pages_video.QFileDialog, type("D", (), {"getOpenFileName": staticmethod(lambda *a, **k: (still, ""))})
+v.on_bg_browse()
+check("8e a picture from the disk with Browse", w.cfg["bg_image"] == still and listed() == [NONE, "Film 2", "Film 10", "still.png"] and box.currentText() == "still.png" and still in box.toolTip()
+      and w.engine._bg_video() is None and still in w.engine.build_command(str(tmp / "o.mp4")), f"{listed()} {w.cfg['bg_image']}")
+pages_video.QFileDialog = type("D", (), {"getOpenFileName": staticmethod(lambda *a, **k: ("", ""))})
+v.on_bg_browse()
+check("8f Cancel changes nothing", w.cfg["bg_image"] == still and box.currentText() == "still.png")
+pages_video.QFileDialog = type("D", (), {"getOpenFileName": staticmethod(lambda *a, **k: (film10, ""))})
+v.on_bg_browse()
+check("8g a file of the list with Browse is not there twice", listed() == [NONE, "Film 2", "Film 10"] and box.currentText() == "Film 10" and w.cfg["bg_image"] == film10, str(listed()))
+pages_video.QFileDialog = old
+v.get("btn_bg_clear").click()
+check("8h Clear", w.cfg["bg_image"] == "" and box.currentIndex() == 0)
+w.save_current()
+for name, path, text in (("Still", still, "still.png"), ("Other", film10, "Film 10"), ("P", "", NONE)):
+    w.load_preset(name)                      # (the tabs are made again)
+    v, o, box = w.video, w.sources, w.video.get("cfg_bg_image")
+    w.save_current()
+    check(f"8i another preset shows its own background: {text}", w.cfg["bg_image"] == path == stored(name)["bg_image"] and box.currentText() == text, f"{w.cfg['bg_image']} {box.currentText()}")
+w.load_preset("Other")
+v, o, box = w.video, w.sources, w.video.get("cfg_bg_image")
+o.confirm = lambda title, text: True
+v.on_manage_src()
+pick(o, film10)
+o.ask_file = lambda title, start: moved
+o.get("btn_src_edit").click()
+check("8j the background follows its file to a new path", w.cfg["bg_image"] == moved == stored("Other")["bg_image"] and box.currentData() == moved and stored("Still")["bg_image"] == still, f"{w.cfg['bg_image']} {listed()}")
+pick(o, moved)
+o.get("btn_src_delete").click()
+check("8k taken off the list, the file stays the background", moved not in saved() and w.cfg["bg_image"] == moved and listed() == [NONE, "Film 2", "moved.mp4"] and box.currentText() == "moved.mp4", str(listed()))
+close(w)
+
+# ------------------------------------------------------------------ 9. "Camera: " in front of the real cameras
+mocked, core.list_cameras, real = core.list_cameras, REAL_CAMERAS, core._list_v4l2_cameras
+core._list_v4l2_cameras = lambda: [("Zoom cam", "/dev/video0"), ("Alpha cam", "/dev/video2"), ("USB Camera 10", "/dev/video4"), ("USB Camera 2", "/dev/video6")]
+core.save_custom_inputs([{"label": "File: b.mp4", "url": film2}, {"label": "Network: x", "url": "http://host/x"}])
+w = make({"device": "Zoom cam", "xcams": json.dumps([{"on": True, "dev": "/dev/video2", "res": "Auto", "fps": "Auto"}, {"on": True, "dev": "USB Camera 2", "res": "Auto", "fps": "Auto"}])})
+v = w.video
+names = [v.get("cfg_device").itemText(i) for i in range(v.get("cfg_device").count())]
+cams = ["Camera: Alpha cam", "Camera: USB Camera 2", "Camera: USB Camera 10", "Camera: Zoom cam"]
+check("9a the real cameras are together, in order, and only they have the prefix", names[:4] == cams and not any(x.startswith("Camera: ") for x in names[4:]) and "File: b.mp4" in names and "Screen X" in names, str(names))
+check("9b a preset with the old names keeps its cameras", (w.cfg["device"], v.get_setting("cam2_dev"), v.get_setting("cam3_dev")) == (cams[3], cams[0], cams[1]) and w.engine.cam_path() == "/dev/video0"
+      and v.get("cfg_device").currentText() == cams[3], f"{w.cfg['device']} {w.cfg['xcams']}")
+check("9c the titles do not say it twice", v.camera_label(0) == "Camera 1 – Zoom cam" and "Camera:" not in v.folds["grp_cam1"].holds and "Zoom cam" in v.folds["grp_cam1"].holds, f"{v.camera_label(0)} {v.folds['grp_cam1'].holds}")
+w.cfg["template"] = "{cam1}_{cam2}"
+check("9c2 nor do the names of the files", w.engine._name_tokens()["cam1"] == core.clean_part("Zoom cam") and w.engine._file_name() == w.pages["output"].file_name() and "Camera" not in w.engine._file_name()[:20], w.engine._file_name())
+w.save_current()
+check("9d it is saved with its new name, and found again", stored("P")["device"] == cams[3] and core.match_label(cams[3], v.cam_map, "") == cams[3] and core.match_label("Gone", v.cam_map, "none") == "none")
+close(w)
+core.list_cameras, core._list_v4l2_cameras = mocked, real
 
 print("\n" + ("ALL QT SOURCES PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
 sys.exit(1 if fails else 0)

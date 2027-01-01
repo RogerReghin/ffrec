@@ -172,10 +172,13 @@ class SourcesPage(EnginePage):
             used = core.follow_source(self.cfg, {x["label"], "url:" + url}, None, change=False)
             if 1 in used and not self.cfg.get("cam1_on", True):
                 used.remove(1)
+            use = [tr("Background audio" if n == "bg" else f"Camera {n}") for n in used]
+            if self.cfg.get("layout") == core.LAYOUT_BG and core.is_background(self.cfg, url):
+                use.append(tr("Background image"))
             status = core.source_status(url) if core.is_network(url) or lst.isVisible() else ""
             state[url] = status
             rows.append((url, tr(x["label"]), tr(self.kind_of(url)), core.hide_password(url),
-                         tr(status), ", ".join(tr("Background audio" if n == "bg" else f"Camera {n}") for n in used)))
+                         tr(status), ", ".join(use)))
         if "Testing…" in state.values():
             self.src_timer.start(300)
         now = [(it.data(0, Qt.UserRole), *(it.text(c) for c in range(lst.columnCount())))
@@ -250,7 +253,8 @@ class SourcesPage(EnginePage):
         label = self.core.add_source(url)
         self.rescan()
         self.test_source(url)
-        self.log(f"Added: {label}. Choose it as " + ("the background audio on the Audio tab." if self.core.is_audio_file(url) else "a camera on Video > Sources."))
+        self.log(f"Added: {label}. Choose it as " + ("the background audio on the Audio tab." if self.core.is_audio_file(url) else "a camera on Video > Sources."
+                                                       if self.core.is_network(url) else "a camera on Video > Sources, or as the background on Video > Layout."))
 
     def on_addnet(self):
         text = "" if self.locked() else self.ask_text("Add network camera", "Address (rtsp://user:pass@host/stream, "
@@ -391,6 +395,10 @@ class SourcesPage(EnginePage):
             self.host.save_current()             # what is on screen, before the presets are changed
         was, now = core.change_source(old, new, name)
         names, store = {was, "url:" + old}, core.load_store()
+        behind = new is not None and core.is_background(self.cfg, old)
+        for settings in (*store["presets"].values(), self.cfg):
+            if new is not None and core.is_background(settings, old):
+                settings["bg_image"] = "" if core.is_network(new) or core.is_audio_file(new) else new      # the background goes with its file; deleted from the list, it stays
         for settings in store["presets"].values():
             core.follow_source(settings, names, now)
         core.save_store(store)
@@ -402,8 +410,10 @@ class SourcesPage(EnginePage):
         if "bg" in used and getattr(self.host, "audio", None) is not None:
             self.host.audio.fill_background()    # (before the tabs are asked for what they show)
         self.log(f"Deleted: {was}." if new is None else f"Changed: {now}." if new != old else f"Renamed: {was} is now {now}.")
+        if behind and self.video() is not None:
+            self.video().fill_bg_picture()       # (also before)
         self.rescan()
-        if used and eng is not None:
+        if (used or behind) and eng is not None:
             eng._refresh_ctl_list()
             if new != old:
                 eng._restart_preview()           # (also when only the password changed)

@@ -547,7 +547,7 @@ menu = w.preview.get("btn_detach").menu()
 menu.aboutToShow.emit()
 can = {a.text(): a.isEnabled() for a in menu.actions()}
 check("6e the menu of the button says the same, and the camera without a window can still get one", w.preview.get("btn_detach").isEnabled()
-      and can == {"Detach camera 1": True, "Attach camera 2": False}, str(can))
+      and can == {"Detach all cameras": True, "": True, "Detach camera 1": True, "Attach camera 2": False}, str(can))
 check("6f the recording goes on", e.proc is not None and e.proc.poll() is None)
 w.controls.get("btn_stop").click()
 pump(25, lambda: e.proc is None)

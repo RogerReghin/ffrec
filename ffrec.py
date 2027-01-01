@@ -127,6 +127,7 @@ ZOOM_CAMERA = "Camera (hardware)"
 
 DEFAULTS = {
     "cam1_on": True,           # Camera 1 (or the screen chosen there) is used; off: the additional cameras, or only sound
+    "folded": None,     # the groups of the tabs that are closed in this preset (names in the .ui files); None: nobody closed or opened one yet
     "device": DEFAULT_CAMERA,
     "res": "3840x2160",
     "fps": "30",
@@ -162,7 +163,7 @@ DEFAULTS = {
     "container": "mp4",
     "stop_delay": 5,
     "rec_preview": True,       # (not used while tray_hide hides the windows)
-    "preview_fps": "Auto",     # pictures per second of the preview; Auto: PREVIEW_FPS
+    "preview_cam": 0,          # what the Preview tab shows: 0 the whole video, 1 to 4 that camera alone, 5 the background
     "listen": False,           # play the own sound of video files and network cameras, and the microphones with mic_hear, with the preview
     "listen_rec": False,       # ...and during a recording
     "listen_vol": 100,         # percent, only of what is played
@@ -198,7 +199,7 @@ DEFAULTS = {
     "audio_delay": 0,   # ms: positive delays the audio, negative delays the video
     "sound_tracks": False,  # after the mix, also a track for each of its sounds
     "auto_sync": True,  # put all sources on one clock (one camera: fix the sound after recording)
-    "layout": "Side by side",  # how several cameras share the picture
+    "layout": "Picture-in-picture",  # how several cameras share the picture
     "save_sources": "No",      # see SAVE_SOURCES
     "save_bg": True,           # the background is one of these sources
     "look": 2,          # how the shapes and boxes are saved; presets up to v1.65.10 do not have it, see new_look
@@ -232,6 +233,7 @@ DEFAULTS = {
 
 LAYOUTS = LAYOUT_SIDE, LAYOUT_STACK, LAYOUT_GRID, LAYOUT_PIP, LAYOUT_BG = (
     "Side by side", "Stacked", "Grid", "Picture-in-picture", "Background image")
+BEHIND = "bg"                                    # the picture or video behind the cameras, where others have the number of a camera
 # what is recorded besides the joined picture: every camera and the background, each by itself
 SAVE_SOURCES = SAVE_NO, SAVE_FILES, SAVE_TRACKS = "No", "In separate files", "In separate tracks (mkv)"
 OLD_LAYOUTS = {"Separate files": SAVE_FILES, "Separate video tracks (mkv)": SAVE_TRACKS}   # layouts up to v1.65.11, see old_layout
@@ -1763,6 +1765,11 @@ def change_source(old, new, name=None):
     return was, now
 
 
+def is_background(settings, path):
+    """Is this file the picture or video behind the cameras in these settings?"""
+    return bool(path) and os.path.expanduser(str(settings.get("bg_image") or "").strip()) == path
+
+
 def follow_source(settings, names, new, change=True):
     """What uses an extra source in one preset: the cameras (1 to 4) and "bg", the background audio. The source is known by its `names`
     (name and path). With `change` they use it under its new name; when it was deleted (None), cameras 2 to 4 and the background audio
@@ -2689,8 +2696,16 @@ def sorted_devices(pairs):
     return sorted(pairs, key=lambda p: natural_key(p[0]))
 
 
+CAMERA_PREFIX = "Camera: "                       # so that the real cameras stay together in the lists, like "File: " and "Network: "
+
+
 def list_cameras():
-    return _list_v4l2_cameras() + list_extra_inputs()
+    return [(CAMERA_PREFIX + label, path) for label, path in _list_v4l2_cameras()] + list_extra_inputs()
+
+
+def plain_camera(label):
+    """The name of a camera where it is already said that it is one."""
+    return str(label or "").removeprefix(CAMERA_PREFIX)
 
 
 APP_NOISE = re.compile(r"unable to decode APP fields")
@@ -2753,6 +2768,8 @@ def match_label(current, mapping, default_label):
     for label, value in mapping.items():
         if value == current:
             return label
+    if f"{CAMERA_PREFIX}{current}" in mapping:       # saved up to v1.66.0
+        return f"{CAMERA_PREFIX}{current}"
     return default_label
 
 
@@ -2822,8 +2839,7 @@ def unique_path(path):
 PREVIEW_MAX = (480, 270)  # size of the preview box in pixels
 PREVIEW_CAP = (3840, 2160)  # a safety limit only: the preview follows the size of its area
 PREVIEW_MIN = (320, 180)
-PREVIEW_FPS = 10          # frames per second sent to the preview on Auto (cheap on the CPU)
-SCREEN_RATES = (60, 30, 25, 15, 10, 5)   # offered for a screen
+STILL_FPS = 10            # at which a screen is read for one picture of it
 TEST_SECONDS = 5          # length of the camera test
 
 
@@ -2848,31 +2864,17 @@ def preview_rates(modes, res):
     return sorted(out, reverse=True)
 
 
-def pick_preview_mode(modes, res, fps, want_w=640, rate=None):
-    """Camera mode for the live preview: the smallest mode with the same aspect ratio as the
-    selected one (same field of view) that is at least as wide as the picture shown (want_w,
-    and 640 at least), so a big preview area gets the detail it can show. With a `rate` chosen for the
-    preview, a mode that is fast enough comes first, then its size."""
-    if rate:
-        same = [(-min(max(modes[m]), rate), res_wh(m)[0] < want_w, res_wh(m)[0], m) for m in modes
-                if preview_rates({m: modes[m]}, res)]
-        if same:
-            size = min(same)[3]
-            fast = [f for f in modes[size] if f >= rate] or [max(modes[size])]
-            return size, min(fast, key=lambda f: abs(f - 30))
+def pick_preview_mode(modes, res, fps, want_w=640):
+    """Camera mode for the live preview: one with the same aspect ratio as the selected one (same field of view) that is fast enough for `fps`.
+    Of these, the smallest that is at least as wide as the picture shown (want_w, and 640 at least), so a big preview area gets the
+    detail it can show."""
+    same = [(-min(max(modes[m]), fps), res_wh(m)[0] < min(want_w, (res_wh(res) or (want_w,))[0]), res_wh(m)[0], m) for m in modes
+            if preview_rates({m: modes[m]}, res)]
+    if not same:
         return res, fps
-    try:
-        w, h = (int(x) for x in res.split("x"))
-    except ValueError:
-        return res, fps
-    best = None
-    for size, fps_list in modes.items():
-        mw, mh = (int(x) for x in size.split("x"))
-        if mw * h == mh * w and mw >= max(640, min(want_w, w)) and (best is None or mw * mh < best[0]):
-            best = (mw * mh, size, fps_list)
-    if not best:
-        return res, fps
-    return best[1], min(best[2], key=lambda f: abs(f - 30))
+    size = min(same)[3]
+    fast = [f for f in modes[size] if f >= fps] or [max(modes[size])]
+    return size, min(fast, key=lambda f: abs(f - 30))
 
 
 def screen_sizes(w, h):
@@ -3614,16 +3616,29 @@ class Recorder:
 
     # ---- one preview window per camera
     def detach_menu_items(self):
-        """(number of the camera, text) of the menu of the detach button: each camera when two or more cameras are in use.
+        """(number of the camera or BEHIND, text) of the menu of the detach button: every picture of `parts`.
         (The preview is what the button itself is for.)"""
+        return [(i, ("Attach" if i in self.cam_win else "Detach") + (" background" if i == BEHIND else f" camera {i + 1}")) for i in self.parts()]
+
+    def parts(self):
+        """The pictures of the whole video that can be shown alone: each camera in use (0 = Camera 1), and BEHIND for the picture or video of the
+        "Background image" layout. None when there is only one: that is the whole video."""
         ids = self._ctl_ids()
-        return [(i, ("Attach" if i in self.cam_win else "Detach") + f" camera {i + 1}") for i in ids] if len(ids) >= 2 else []
+        out = ids + ([BEHIND] if ids and self.v["layout"].get() == LAYOUT_BG and self._bg_file() else [])
+        return out if len(out) >= 2 else []
+
+    def view_cam(self):
+        """The one of `parts` that the Preview tab shows alone, or None: the whole video."""
+        i = self.v["preview_cam"].get() - 1
+        i = BEHIND if i == 4 else i
+        return i if i in self.parts() else None
 
     def _cam_box_settled(self, i):
         info = self.cam_win.get(i)
-        if not info:
+        if info:
+            info["after"] = None
+        elif i is None or i != self.view_cam():
             return
-        info["after"] = None
         sz = self._cam_sizes.get(i)
         if sz and self.preview_proc and not self.proc and not self.test_proc:
             w, h = self._cam_tap_size(i)
@@ -3631,41 +3646,47 @@ class Recorder:
                 self._restart_preview()
 
     def _cam_windows_changed(self):
-        """A window was opened or closed: a running live preview restarts to feed it."""
+        """A window was opened or closed, or the tab shows another camera: a running live preview restarts to feed it."""
         if self.preview_proc and not self.proc and not self.test_proc:
             self._restart_preview()
 
     def _cam_tap_size(self, i):
-        """Size of the picture ffmpeg makes for camera i's window (that camera's proportions)."""
-        if i == 0:
+        """Size of the picture ffmpeg makes of camera i alone (that camera's proportions), for its window and for the Preview tab: one picture
+        for both, of the larger size."""
+        if i == BEHIND:
+            info = media_info("url:" + self._bg_file()) if self._bg_file() else None
+            res = "%dx%d" % ((info["w"], info["h"]) if info else self._bg_size())
+        elif i == 0:
             res = self._mode_of(0)[0] if self.src_kind() == "camera" else "%dx%d" % self.screen_out()
         else:
             res = self._mode_of(i)[0]
             if "x" not in str(res):
                 modes = self._modes_for(self._path_of(i))
                 res = max(modes, key=lambda m: int(m.split("x")[0]) * int(m.split("x")[1]))
-        bw, bh = self.cam_win[i]["size"]
+        boxes = ([self.cam_win[i]["size"]] if i in self.cam_win else []) + ([self._main_box] if i not in self.cam_win or i == self.view_cam() else [])
+        bw, bh = (max(side) for side in zip(*boxes))
         return preview_size(res, (min(PREVIEW_CAP[0], max(PREVIEW_MIN[0], bw)),
                                   min(PREVIEW_CAP[1], max(PREVIEW_MIN[1], bh))))
 
-    def _prepare_cam_taps(self):
-        """Before starting ffmpeg: one link for each camera that has its own window."""
+    def _prepare_cam_taps(self, panel=True):
+        """Before starting ffmpeg: one link for each camera that has its own window, and for the one that the Preview tab shows (`panel`: when
+        it shows anything)."""
         self._close_cam_taps()
-        ids = self._ctl_ids()
-        if len(ids) < 2 or self.tray_hidden:
+        if self.tray_hidden:
             return
-        for i in ids:
-            if i in self.cam_win:
-                self._cam_taps[i] = {"link": Link(), "size": self._cam_tap_size(i)}
+        for i in self.parts():
+            if i in self.cam_win or (panel and i == self.view_cam()):
+                still = i == BEHIND and not self._bg_video()         # one picture: ffmpeg 6.1 would keep it back, see _attach_cam_readers
+                self._cam_taps[i] = {"link": None if still else Link(), "size": self._cam_tap_size(i)}
 
     def _close_cam_taps(self):
-        for t in self._cam_taps.values():
-            t["link"].close()
+        for link in self._spawn_taps():
+            link.close()
         self._cam_taps = {}
 
     def _spawn_taps(self):
         """The links made by _prepare_cam_taps."""
-        return [t["link"] for t in self._cam_taps.values()]
+        return [t["link"] for t in self._cam_taps.values() if t["link"]]
 
     def _attach_cam_readers(self):
         """After ffmpeg started: read the pictures."""
@@ -3676,7 +3697,13 @@ class Recorder:
                 pass
         self._cam_readers = {}
         for i, t in self._cam_taps.items():
-            rd = FrameReader(t["link"].open(), *t["size"])
+            if t["link"]:
+                stream = t["link"].open()
+            else:
+                stream = subprocess.Popen(["ffmpeg", "-nostdin", "-v", "error", "-i", self._bg_file(), "-vf", "scale=%d:%d" % t["size"], "-frames:v", "1", "-pix_fmt", "rgb24",
+                                           "-f", "rawvideo", "pipe:1"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                          env=ffmpeg_env(), **PROGRAM).stdout
+            rd = FrameReader(stream, *t["size"])
             rd.start()
             self._cam_readers[i] = rd
             if i in self.cam_win:
@@ -3691,6 +3718,8 @@ class Recorder:
             pw, ph = self._preview_dims()
             if abs(pw - r.w) > 0.05 * r.w or abs(ph - r.h) > 0.05 * r.h:
                 self._restart_preview()
+            else:
+                self._cam_box_settled(self.view_cam())
 
     def extra_cams(self):
         """Device paths of the cameras in use besides the main one (no duplicates, no screens)."""
@@ -3878,20 +3907,14 @@ class Recorder:
         fc.append(f"[bk{tag}][{last}]overlay=0:0:shortest=1,format=yuv420p[{dst}]")
         return fc, (w, h)
 
-    def chosen_preview_fps(self):
-        """The rate chosen for the preview, or None (Auto)."""
-        try:
-            return max(1, int(self.v["preview_fps"].get()))
-        except (TypeError, ValueError):
-            return None
-
     def preview_fps(self, recorded=None):
-        """Pictures per second of the preview. While recording it is the rate of the recording (`recorded`), whatever is
-        chosen: what is seen is what is recorded."""
-        try:
-            return max(1, int(recorded))
-        except (TypeError, ValueError):
-            return self.chosen_preview_fps() or PREVIEW_FPS
+        """Pictures per second of the preview: those of the recording (`recorded`, while there is one), so the FPS selected for the main camera."""
+        for rate in (recorded, self.main_mode()[1]):
+            try:
+                return max(1, int(rate))
+            except (TypeError, ValueError):
+                pass
+        return 30
 
     def _pv_one(self, idx, pre, pw, ph, rec_w):
         """filter_complex for a preview of one picture [0:v]: `pre` (flip, zoom, scale to pw x ph)
@@ -4069,7 +4092,7 @@ class Recorder:
         for k, row in enumerate(self.xmic):
             mics[k + 2] = row["src"].get() if f"x{k}" in used else ""
         for n in range(1, 5):
-            t[f"cam{n}"] = clean_part(cams.get(n, ""))
+            t[f"cam{n}"] = clean_part(plain_camera(cams.get(n, "")))
             t[f"mic{n}"] = clean_part(mics.get(n, ""))
         return t
 
@@ -4825,7 +4848,7 @@ class Recorder:
             self._whole_done = None
             try:
                 w, h = self.whole_screen()[:2]
-                src = self._video_input(PREVIEW_FPS)
+                src = self._video_input(STILL_FPS)
                 pw, ph = self._feed_size if self.src_kind() == "wayland" else (w, h)
                 cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error"] + src + [
                     "-vf", "select=gte(n\\,4)", "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]
@@ -5263,7 +5286,7 @@ class Recorder:
         if p or self.frame_reader:
             self.frame_reader = None
             self._show_placeholder("Preview off")
-        self.btn_preview.config(text="▶ Live preview")
+        self.btn_preview.config(text="▶ Start preview")
 
     def _restart_preview(self):
         if self.preview_proc and not self.proc and not self.test_proc:
@@ -5465,7 +5488,7 @@ class Recorder:
             self._release(p)
             self.preview_proc = None
             self.frame_reader = None
-            self.btn_preview.config(text="▶ Live preview")
+            self.btn_preview.config(text="▶ Start preview")
             self._show_placeholder("Preview stopped")
             self._set_result("error", "✖ " + explain_error(text, False))
         t = self.test_proc
@@ -6251,20 +6274,21 @@ class Recorder:
         return tuple(self._feed_size) if self.src_kind() == "wayland" else tuple(self.screen_geom()[:2])
 
     def _tap_graph(self, fc, ids, recorded=None, sizes=None):
-        """Cameras that have their own preview window get their own picture out of ffmpeg: the input
+        """Cameras that are shown alone (in their own preview window, or in the Preview tab) get their own picture out of ffmpeg: the input
         is split, one copy feeds the normal graph, the other goes to a pipe of its own.
         Returns (filter chains, extra output arguments)."""
-        taps = {i: t for i, t in self._cam_taps.items() if i in ids}
+        taps = {i: t for i, t in self._cam_taps.items() if t["link"] and (i in ids or i == BEHIND)}
+        number = {**{i: k for k, i in enumerate(ids)}, BEHIND: len(ids)}        # of the input: the background comes after the cameras
         if not taps:
             return fc, []
         extra = []
         for i in taps:
-            k = ids.index(i)
+            k = number[i]
             fc = [f.replace(f"[{k}:v]", f"[x{k}a]") for f in fc]
         for i, t in taps.items():
-            k = ids.index(i)
+            k = number[i]
             w, h = t["size"]
-            view = self._cam_view(i, sizes[k] if sizes else None)
+            view = "" if i == BEHIND else self._cam_view(i, sizes[k] if sizes else None)
             used = any(f"[x{k}a]" in f for f in fc)  # does the normal graph still use this input?
             if used:
                 fc.append(f"[{k}:v]split=2[x{k}a][x{k}b]")
@@ -6299,7 +6323,7 @@ class Recorder:
         cmd = (["ffmpeg", "-hide_banner"] + ([] if kind == "wayland" else ["-nostdin"]) +
                ["-loglevel", "warning", "-fflags", "nobuffer"])
         if kind == "camera":
-            mode_res, mode_fps = pick_preview_mode(self._modes_for(self.cam_path()), v["res"], fps, cells[0][0], self.chosen_preview_fps())
+            mode_res, mode_fps = pick_preview_mode(self._modes_for(self.cam_path()), v["res"], fps, cells[0][0])
             if self._cam_hw(ids[0]):  # the camera's zoom depends on the mode: use the recorded one
                 mode_res, mode_fps = v["res"], fps
             cmd += ["-f", "v4l2", "-input_format", "mjpeg", "-video_size", mode_res,
@@ -6310,7 +6334,7 @@ class Recorder:
         for k, path in enumerate(cams, start=1):
             size, rate = rec_modes[k - 1]
             if not self._cam_hw(ids[k]):
-                size, rate = pick_preview_mode(self._modes_for(path), size, rate, cells[k][0], self.chosen_preview_fps())
+                size, rate = pick_preview_mode(self._modes_for(path), size, rate, cells[k][0])
             opened.append(res_wh(size))
             cmd += ["-f", "v4l2", "-input_format", "mjpeg", "-video_size", size,
                     "-framerate", str(rate), "-i", path]
@@ -6358,7 +6382,7 @@ class Recorder:
         except ValueError:
             fps = 30
         res = self.main_mode()[0]
-        mode_res, mode_fps = pick_preview_mode(self._modes_for(self.cam_path()), res, fps, self._preview_dims()[0], self.chosen_preview_fps())
+        mode_res, mode_fps = pick_preview_mode(self._modes_for(self.cam_path()), res, fps, self._preview_dims()[0])
         if self._cam_hw(main):
             # The camera's own zoom is not the same amount in every camera mode (many cameras
             # limit or change it at higher resolutions). So with camera zoom the preview opens
@@ -6548,7 +6572,7 @@ class Recorder:
         if self.proc or self.test_proc:
             return
         want_preview = bool(self.v["rec_preview"].get()) and not self.rec_sound_only and not self.tray_hidden
-        self._prepare_cam_taps()
+        self._prepare_cam_taps(panel=want_preview)
         cmd = self.build_command(self.out_path, preview=want_preview)
         if self.v["listen"].get() and self.v["listen_rec"].get():
             cmd = self._add_players(cmd, True, recording=True)

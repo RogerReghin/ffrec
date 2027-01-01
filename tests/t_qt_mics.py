@@ -190,6 +190,13 @@ kept = json.loads(PRES.read_text())["presets"]["P"]
 check("1r saved in the preset", kept["mic_hear"] is True and [r["hear"] for r in json.loads(kept["xmics"])] == [True, False, False], str(kept["xmics"]))
 close(w)
 
+# the microphone of the system had another name up to v1.66.0
+w = make(asource="Default microphone", aud1="Microphone 1", xmics=XM(("Default microphone", 70, False), ("Webcam mic", 100, False)))
+v = w.engine.v
+check("1s a preset with the old name of the default microphone keeps it", core.DEFAULT_MIC == "System default microphone" == w.cfg["asource"] == w.audio.get("cfg_asource").currentText()
+      and [r["src"] for r in json.loads(w.cfg["xmics"])][:2] == [core.DEFAULT_MIC, "Webcam mic"] and w.cfg["aud1"] == "Microphone 1" and w.engine.mic_map[w.cfg["asource"]] == "default", str(w.cfg["xmics"]))
+close(w)
+
 # ------------------------------------------------------------------ 2. which ones
 w = make(listen=True, mic_hear=True, xmics=XM(("Webcam mic", 100, False), (core.DEFAULT_MIC, 100, True)))
 w.preview.get("btn_preview").click()

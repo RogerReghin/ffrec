@@ -217,6 +217,11 @@ tmpf.write_text(src)
 os.replace(tmpf, live)          # how many editors save: a new file replaces the old one
 pump(1500)
 check("7g a file replaced by an editor is picked up again", win2.reloads > n1 and "Loaded" in win2.status.text())
+n2, stack = win2.reloads, livedir / "effect_stack.ui"
+stack.write_text(stack.read_text().replace("Clear all", "Empty the list"))
+pump(1500)
+check("7g2 effect_stack.ui reloads the Effects tab, for the picture and the sound", win2.reloads == n2 + 1
+      and [s.btns[-1].text() for s in (win2.effects.fx_video, win2.effects.fx_sound)] == ["Empty the list"] * 2, f"{n2}->{win2.reloads}")
 win2.save_current()
 check("7h Saving writes the typed value", json.loads(PRES.read_text())["presets"]["Work"]["template"] == "typed_but_not_saved")
 texts = [b.text() for b in win2.findChildren(q.QPushButton)]
@@ -489,7 +494,7 @@ check("11f the second extra microphone keeps its own values",
 cb = ap.get("cfg_asource")
 items = [cb.itemText(i) for i in range(cb.count())]
 check("11g microphones are listed alphabetically, numbers in order",
-      items == ["alpha Mic", "Default microphone", "Mic 2", "Mic 10", "Zeta mic"], str(items))
+      items == ["alpha Mic", "Mic 2", "Mic 10", "System default microphone", "Zeta mic"], str(items))
 check("11h a saved device name becomes its label (main and extra)",
       cb.currentText() == "Zeta mic" and ap.get("cfg_mic2_src").currentText() == "alpha Mic"
       and ap.cfg["asource"] == "Zeta mic")
@@ -529,9 +534,11 @@ check("11q an extra microphone that is ticked is usable, the others are not",
       ap.get("cfg_mic2_src").isEnabled() and ap.get("cfg_mic2_gain").isEnabled()
       and not ap.get("cfg_mic3_src").isEnabled() and not ap.get("cfg_mic4_delay").isEnabled())
 ap.get("cfg_mic3_on").setChecked(True)
-groups = [ap.get(n) for n in ("grp_audio", "grp_sys", "grp_mic1", "grp_mic2", "grp_mic3", "grp_mic4", "grp_bg_audio")]
+groups = [ap.get(n) for n in ("grp_audio", "grp_mic1", "grp_mic2", "grp_mic3", "grp_mic4", "grp_bg_audio", "grp_sys")]
+for g in groups:
+    ap.folds[g.objectName()].setChecked(True)     # (some are closed at first)
 check("11q2 a group for the system sound, one for each microphone and one for the background audio", [ap.folds[g.objectName()].text() for g in groups] ==
-      ["Audio", "System sound", "Microphone 1", "Microphone 2", "Microphone 3", "Microphone 4", "Background audio"],
+      ["Audio", "Microphone 1", "Microphone 2", "Microphone 3", "Microphone 4", "Background audio", "System sound"],
       str([ap.folds[g.objectName()].text() for g in groups]))
 ap.widget.resize(1000, 900)
 ap.widget.show()
@@ -540,9 +547,9 @@ for key, vol in (("mon", 200), ("mic", 5), ("mic2", 100)):
 app.processEvents()
 check("11q3 in this order", [g.y() for g in groups] == sorted({g.y() for g in groups}))
 check("11q4 each holds its own controls", all(g.isAncestorOf(ap.get(w)) for g, names in zip(groups[1:], (
-      ("cfg_mon_gain", "cfg_mon_delay"), ("cfg_audio", "cfg_asource", "cfg_mic_hear", "cfg_mic_gain", "cfg_mic_delay"),
+      ("cfg_audio", "cfg_asource", "cfg_mic_hear", "cfg_mic_gain", "cfg_mic_delay"),
       *([f"cfg_mic{n}_{f}" for f in ("on", "src", "hear", "gain", "delay")] for n in (2, 3, 4)),
-      ("cfg_bg_on", "cfg_bg_src", "cfg_bg_hear", "cfg_bg_gain", "cfg_bg_delay"))) for w in names))
+      ("cfg_bg_on", "cfg_bg_src", "cfg_bg_hear", "cfg_bg_gain", "cfg_bg_delay"), ("cfg_mon_gain", "cfg_mon_delay"))) for w in names))
 sliders = [ap.get(f"cfg_{k}_gain").geometry() for k in ("mon", "mic", "mic2", "mic3", "mic4")]
 check("11q5 the sliders line up with any volume", max(r.x() for r in sliders) - min(r.x() for r in sliders) <= 1
       and max(r.right() for r in sliders) - min(r.right() for r in sliders) <= 1, str([(r.x(), r.right()) for r in sliders]))

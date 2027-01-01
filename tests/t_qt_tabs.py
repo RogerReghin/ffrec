@@ -268,7 +268,7 @@ for f in sorted(UIDIR.glob("*.ui")):
         bad.append(f"{f.name}: names used twice")
 check("8a every .ui file is valid XML with unique names", not bad, str(bad))
 check("8b the ui files of all the tabs and the bar exist", all((UIDIR / n).exists() for n in
-      ("preview_tab.ui", "video_tab.ui", "audio_tab.ui", "effects_tab.ui", "output_tab.ui", "log_tab.ui", "presets_tab.ui", "controls_bar.ui")))
+      ("preview_tab.ui", "video_tab.ui", "audio_tab.ui", "effects_tab.ui", "effect_stack.ui", "output_tab.ui", "log_tab.ui", "presets_tab.ui", "controls_bar.ui")))
 known = set(core.DEFAULTS)
 unknown = []
 for f in sorted(UIDIR.glob("*.ui")):
@@ -280,18 +280,25 @@ check("8c every cfg_ name is a setting of ffrec", not unknown, str(unknown))
 
 # ------------------------------------------------ groups that can be closed
 store()
+START = ["grp_cam2", "grp_cam3", "grp_cam4", "grp_mic2", "grp_mic3", "grp_mic4", "grp_bg_audio", "grp_zoom", "grp_focus"]       # closed in a new preset
 w3 = window()
-CAMS, SOUNDS = [f"grp_cam{n}" for n in (1, 2, 3, 4)], ["grp_audio", "grp_sys", "grp_mic1", "grp_mic2", "grp_mic3", "grp_mic4", "grp_bg_audio"]
+w3.show_tab("preview")
+w3.show()
+for _ in range(20):
+    app.processEvents()
+high = w3.preview.get("lbl_picture").height()
+check("10a0 the closed camera controls do not make the picture small in the first window", high > 280, str(high))
+CAMS, SOUNDS = [f"grp_cam{n}" for n in (1, 2, 3, 4)], ["grp_audio", "grp_mic1", "grp_mic2", "grp_mic3", "grp_mic4", "grp_bg_audio", "grp_sys"]
 check("10a every camera, and every group of the Audio tab", [n for n in sorted(w3.video.folds) if n in CAMS] == CAMS and sorted(w3.audio.folds) == sorted(SOUNDS), f"{list(w3.video.folds)} {list(w3.audio.folds)}")
 heads = [h for p in w3.pages.values() for h in getattr(p, "heads", {}).values()]
 boxes = [b for p in w3.pages.values() for b in p.widget.findChildren(QGroupBox)]
 check("10a2 every group of every tab has the same title and the same frame", len(heads) == len(boxes) > 20 and all(b.property("dressed") and not b.title() for b in boxes), f"{len(heads)} {len(boxes)}")
 fixed = [h for h in heads if h.property("fixed")]
 high = lambda h: max(h.sizeHint().height(), h.minimumHeight())
-check("10a3 all can be closed, but for those with collapsible = false", sorted(h.objectName() for h in fixed) == ["fold_pictures"] and not fixed[0].isEnabled() and fixed[0].isChecked(), str([h.objectName() for h in fixed]))
+check("10a3 all can be closed, but for those with collapsible = false", sorted(h.objectName() for h in fixed) == ["fold_pictures", "fold_when"] and not any(h.isEnabled() for h in fixed) and all(h.isChecked() for h in fixed), str([h.objectName() for h in fixed]))
 check("10a4 the titles are as high with an arrow as without", max(map(high, heads)) - min(map(high, heads)) <= 2, str({h.objectName(): high(h) for h in heads}))
 w3.pages["output"].folds["grp_stream"].click()
-check("10a5 a group of the Output tab closes and opens", w3.pages["output"].get("cfg_stream_on").isHidden() is False and not w3.pages["output"].folds["grp_stream"].isChecked() and w3._look()["folded"] == ["grp_stream"], str(w3._look()))
+check("10a5 a group of the Output tab closes and opens", w3.pages["output"].get("cfg_stream_on").isHidden() is False and not w3.pages["output"].folds["grp_stream"].isChecked() and sorted(w3.cfg["folded"]) == sorted(["grp_stream"] + START), str(w3.cfg["folded"]))
 w3.pages["output"].folds["grp_stream"].click()
 def pump(seconds):
     end = time.time() + seconds
@@ -344,7 +351,7 @@ check("10a9 opened again, every effect has its settings, as always", not wrong, 
 fx.clear()
 pump(0.05)
 check("10a10 without an effect", head.text() == "Settings of the selected effect" and not head.isChecked())
-check("10a11 the sound effects have a group of their own", w3.effects.folds["grp_fx_sound"].isChecked() and w3._look()["folded"] == ["grp_fx_video"], str(w3._look()))
+check("10a11 the sound effects have a group of their own", w3.effects.folds["grp_fx_sound"].isChecked() and sorted(w3.cfg["folded"]) == sorted(["grp_fx_video"] + START), str(w3.cfg["folded"]))
 head.click()
 
 # nothing above the settings moves when another effect is selected, in a low and in a high window
@@ -369,7 +376,11 @@ for tab, stack, catalog in ((0, w3.effects.fx_video, w3.core.VFX), (1, w3.effect
 w3.effects.get("fx_tabs").setCurrentIndex(0)
 w3.resize(before)
 pump(0.05)
-check("10b all are open at first", all(h.isChecked() for p in (w3.video, w3.audio) for h in p.folds.values()))
+check("10b what most people do not use is closed at first, the rest is open", sorted(n for p in w3.settings_pages() for n, h in p.folds.items() if not h.isChecked()) == sorted(START)
+      and w3.audio.folds["grp_mic4"].text() == "Microphone 4: not used", str(w3.cfg["folded"]))
+for p in (w3.video, w3.audio):
+    for h in p.folds.values():
+        h.setChecked(True)
 w3.show_tab("audio")
 app.processEvents()
 high = w3.audio.get("grp_mic2").height()
@@ -380,14 +391,61 @@ check("10d its title says that it is not used", w3.audio.folds["grp_mic2"].text(
 w3.audio.set_value("mic2_src", w3.audio.mic_labels[-1])
 w3.audio.set_value("mic2_on", True)
 check("10e or what it is", w3.audio.folds["grp_mic2"].text() == "Microphone 2: " + w3.audio.mic_labels[-1].replace("&", "&&"), w3.audio.folds["grp_mic2"].text())
+head, sound = w3.audio.folds["grp_sys"], w3.video.get("cfg_aud1")
+head.click()
+was, said = w3.cfg["aud1"], []
+for what in ("None", "System sound", w3.core.AUD_MICS_SYS, w3.core.AUD_MICS):
+    w3.video.set_value("aud1", what)
+    app.processEvents()
+    said.append(head.text())
+check("10e2 the system sound says it when no camera uses it", said == ["System sound: not used", "System sound", "System sound", "System sound: not used"], str(said))
+w3.video.set_value("aud1", was)
+head.click()
+check("10e3 not while it is open", head.isChecked() and head.text() == "System sound", head.text())
 w3.video.folds["grp_cam1"].click()
 w3.preview.folds["grp_flip"].click()
 check("10f so does a camera", w3.video.folds["grp_cam1"].text() == "Camera 1: " + w3.core.shorten(w3.cfg["device"], 50), w3.video.folds["grp_cam1"].text())
 w3.close()
 w3 = window()
 closed = [n for p in (w3.preview, w3.video, w3.audio) for n, h in p.folds.items() if not h.isChecked()]
-check("10g the closed groups of all tabs are remembered", closed == ["grp_flip", "grp_cam1", "grp_mic2"], str(closed))
+check("10g the closed groups of all tabs are remembered", closed == ["grp_flip", "grp_focus", "grp_zoom", "grp_cam1", "grp_mic2"], str(closed))
 check("10h settings of a closed group are kept", w3.audio.collect()["asource"] == w3.cfg["asource"] and w3.audio.extras("mic")[0]["on"])
+
+# every preset has its own closed groups
+shut = lambda w: sorted(n for p in w.settings_pages() for n, h in p.folds.items() if not h.isChecked())
+mine = shut(w3)
+w3.save_current()
+presets = w3.pages["presets"]
+presets.on_new()
+new = next(n for n in core.load_store()["presets"] if n.startswith("New preset"))
+if w3.preset != new:
+    w3.load_preset(new)
+check("10i a new preset starts with its own", shut(w3) == sorted(START) and w3.cfg["folded"] is None, str(shut(w3)))
+w3.audio.folds["grp_mic3"].click()
+check("10j one click keeps the state of all tabs", sorted(w3.cfg["folded"]) == sorted(set(START) - {"grp_mic3"}), str(w3.cfg["folded"]))
+w3.load_preset("Work")
+check("10k the other preset still has its own", shut(w3) == mine, f"{shut(w3)} {mine}")
+w3.load_preset(new)
+check("10l and back", shut(w3) == sorted(set(START) - {"grp_mic3"}), str(shut(w3)))
+s = core.load_store()
+s["presets"]["Older"] = {"xcams": json.dumps([{"on": True, "dev": "x"}]), "xmics": json.dumps([{"on": False}, {"on": True}])}
+s["presets"]["Odd"] = {"folded": "rubbish"}
+core.save_store(s)
+w3.load_preset("Older")
+check("10m in an older preset, what is in use is open", shut(w3) == sorted(set(START) - {"grp_cam2", "grp_mic3"}), str(shut(w3)))
+w3.load_preset("Odd")
+check("10n rubbish is the same as nothing", shut(w3) == sorted(START))
+w3.close()
+s = core.load_store()
+for name in s["presets"]:
+    s["presets"][name].pop("folded", None)
+s["presets"]["Odd"]["folded"] = ["grp_mic1"]
+core.save_store(s)
+w3._look_file().write_text(json.dumps({"icons_only": False, "folded": ["grp_cam1"]}))
+w3 = window()
+s = core.load_store()["presets"]
+check("10o what was kept for the whole window goes to every preset without its own", shut(w3) == ["grp_cam1"] and s["Older"]["folded"] == ["grp_cam1"] and s["Odd"]["folded"] == ["grp_mic1"]
+      and w3._look() == {"icons_only": False}, f"{shut(w3)} {w3._look()}")
 w3.close()
 
 # a broken video .ui is reported, the other tabs still work
@@ -399,6 +457,21 @@ for f in UIDIR.glob("*.ui"):
 store()
 w2 = q.Window(core, broken, "Work", watch=False)
 check("9a a broken .ui is reported and the other tabs load", "video" not in w2.pages and "effects" in w2.pages)
+w2.close()
+# the list of effects has its own file: what is set there counts for both lists
+text = (UIDIR / "effect_stack.ui").read_text()
+(broken / "effect_stack.ui").write_text(text.replace('<widget class="QGroupBox" name="grp_fx_params">', '<widget class="QGroupBox" name="grp_fx_params"><property name="collapsed" stdset="0"><bool>true</bool></property>'))
+store()
+w2 = q.Window(core, broken, "Work", watch=False)
+both = [s.head.isChecked() for s in (w2.effects.fx_video, w2.effects.fx_sound)]
+check("9b the settings of the selected effect can start closed", both == [False, False], str(both))
+w2.close()
+for name, old in (("without one of its buttons", "btn_fx_clear"), ("without the form", "QFormLayout")):
+    (broken / "effect_stack.ui").write_text(text.replace(old, "QVBoxLayout" if old[0] == "Q" else "btn_other"))
+    store()
+    w2 = q.Window(core, broken, "Work", watch=False)
+    check(f"9c effect_stack.ui {name}: it is said, and the other tabs load", "effects" not in w2.pages and "audio" in w2.pages and old in w2.status.text(), w2.status.text())
+    w2.close()
 
 print("\n" + ("ALL QT TAB CHECKS PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
 sys.exit(1 if fails else 0)

@@ -148,6 +148,8 @@ def both(**preset):
     w = make(res="1280x720", look=2, **preset)
     got = [shot(w.engine.build_command(str(tmp / "f.mkv")), None), shot(w.engine.build_preview_command(), w.engine._preview_dims())]
     w.close()
+    d, err, (pw, ph) = got[1]
+    got[1] = (d and d[5 * pw * ph * 3:], err, (pw, ph))      # (the very first picture of a preview can come before the frame is drawn)
     return got
 
 

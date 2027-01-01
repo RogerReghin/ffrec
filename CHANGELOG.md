@@ -8,8 +8,9 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
   `ffrec.vX.Y.Z-ffmpeg8.windows.zip` has ffmpeg 8 and can also stream with WHIP.
 - "Detach preview" and the small arrow beside it are one button now: a click detaches the preview, its arrow (or Alt+Down) lists each camera when
   there are several. With one camera the arrow is gray and opens nothing.
-- All groups of all tabs look the same: the title is inside the frame, and a click on it closes or opens the group. ffrec remembers which ones are closed. "Pictures" (Video tab, Appearance)
-  always stays open: its arrow is gray. "Settings of the selected effect", when closed, says which effect is selected.
+- All groups of all tabs look the same: the title is inside the frame, and a click on it closes or opens the group. Every preset remembers which ones are closed.
+  In a new preset these are closed until you open them: Camera 2 to 4, Microphone 2 to 4, the background audio, "Focus" and "Zoom and pan"; in an older preset only those that are not in use. "Pictures" (Video tab, Appearance)
+  and "When to encode" (Video tab, Encoding) always stay open: their arrows are gray. "Settings of the selected effect", when closed, says which effect is selected.
 - Effects tab: the picture effects are arranged like the sound effects, with the settings in a panel of their own over the whole width. The list of effects keeps its size
   and place when another effect is selected. The text "Start the preview to see the effects here" is gone; the preview was never shown there.
 - Effects tab, Picture: "Show detached preview" opens the preview window of the camera chosen in "Apply to", or brings it to the front. For the whole video, and with only one
@@ -17,18 +18,32 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 - Effects tab, Sound: "Test the sound" records the microphone chosen in "Apply to"; the list "Sound to test" is gone. For the final mix and the background audio the group is not shown.
   A recording stays with its microphone. "Learn the noise" also records only that microphone. For the final mix and the background audio its button is off, and
   ffrec says why.
-- The camera controls in the Preview tab are in three groups, "Zoom and pan", "Flip" and "Focus". A click on the title closes or opens a group, and ffrec remembers it. The frame "Camera controls" around them is gone.
+- The camera controls in the Preview tab are in three groups, "Flip", "Focus" and "Zoom and pan". A click on the title closes or opens a group, and the preset remembers it. The frame "Camera controls" around them is gone.
 - Buttons have no blue frame any more. One that is reached with the keyboard has a darker background.
 - "Show camera controls": the right side of the controls was cut off until the window was resized. The window always has room for them now, also while they are hidden.
-- "Preview FPS" is at the right edge of its row.
+- A new preset joins several cameras as "Picture-in-picture" (it was "Side by side"). Presets keep their layout.
+- "Preview FPS" is gone: the preview always has the FPS selected for the main camera, as it already had during a recording. Before, it had 10 unless another rate was chosen.
+  This is smoother and uses more of the processor.
+- "Live preview" is called "Start preview".
+- New on the Preview tab: "Select preview", above the picture, shows the whole video, one camera alone, or the background of the "Background image" layout alone. What is shown is written beside it, also during a camera test.
+  It works together with the detached windows: the whole video can be in its own window while the tab shows one camera. Every preset remembers its choice, and the recording
+  does not change. During a recording, only the whole video and the pictures that are already being made can be chosen.
+- "Detach preview": its arrow can also open a window for every camera at once ("Detach all cameras"), close them all ("Attach all cameras"), and open one for the background.
 - "Add" and "Presets" in the Effects tab are buttons with a menu, with the same arrow as the lists.
 - "Other Sources" is a tab of its own, below Audio (it was a page of the Video tab). Every other row of its list has another color, and the columns can
   be made wider and narrower with the mouse. ffrec remembers their widths.
 - New in "Other Sources": audio files (mp3, flac, ogg...), with the button "Add audio file". They are not cameras; they are for the background audio.
 - Background audio is like one more microphone now: a group on the Audio tab, after Microphone 4, with "Use", "Allow preview", Volume and Delay, and with sound
   effects of its own (Effects tab, "Apply to"). Its source is an audio file or a video file from "Other Sources". It works with every layout and in recordings
-  of only sound; before, only with the "Background image" layout. There, the same setting is a list instead of two file fields; "Sound of the background
-  video" is still one of the choices. Presets keep their background audio, and its file is added to "Other Sources".
+  of only sound; before, only with the "Background image" layout. The fields for it on the Layout page are gone. With a background
+  video, "Sound of the background video" is one of the choices on the Audio tab. Presets keep their background audio, and its file is added to "Other Sources".
+- "Background image" layout: the picture or video behind the cameras is chosen in a list now, with the video files of "Other Sources". "Browse…" still takes any picture
+  or video of the computer. When the path of a file is changed in "Other Sources", the background follows.
+- The real cameras have "Camera: " in front of their name in the lists of Video > Sources, so they are together, like the files, network cameras and screens. Presets keep their cameras.
+- Linux: no microphone or speaker is called "-" or "null" any more. The "Loopback" card of ALSA (snd-aloop) says that it is one, and another device without a name shows its
+  internal name. "Dummy Output", which Linux makes up when there is no output, is not in the list.
+- "Default microphone" is called "System default microphone". Presets that use it keep it.
+- Audio tab: the system sound is the last group. Closed, its title says "not used" when no camera uses it.
 - A closed camera or microphone says what it holds in its title, such as "Microphone 2: not used".
 - ffrec speaks Brazilian Portuguese or European Portuguese when that is the language of the system. With any other language it is in US English, as before.
   `--lang pt_BR`, `--lang pt_PT` or `--lang en_US` chooses by hand. The log and the settings in the presets file stay in English.

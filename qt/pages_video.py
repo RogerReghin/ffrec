@@ -2,6 +2,7 @@
 The windows are in ui/video_tab.ui and ui/preview_tab.ui; this file connects them to ffrec's settings
 and to what ffrec knows about cameras, modes and encoders."""
 import json
+import os
 import re
 
 from PySide6.QtCore import QEvent, Qt, QTimer
@@ -34,7 +35,7 @@ class EnginePage(SettingsPage):
 
 class VideoPage(EnginePage):
     """Sources, Layout, Appearance and Encoding."""
-    NO_BG = "No background audio"
+    NO_BG = "No background (black)"
     STATIC = (("layout", "LAYOUTS"), ("save_sources", "SAVE_SOURCES"), ("bg_arr", "BG_ARRANGEMENTS"), ("bg_size", "BG_SIZES"),
               ("pip_grid", "PIP_GRIDS"), ("capture", "CAPTURE_MODES"), ("codec", "VIDEO_CODECS"),
               ("preset", "ENC_PRESETS"), ("hwapi", "HW_APIS"), ("rc", "RATE_MODES"),
@@ -68,6 +69,7 @@ class VideoPage(EnginePage):
         self.settle_cameras()
         self.fill_modes()
         self.fill_sound()
+        self.fill_bg_picture()
         super().reload_from_cfg()
         self._pip_prev = self.pip_n()
         self.build_pos_grids()
@@ -91,6 +93,7 @@ class VideoPage(EnginePage):
                     self.bound[key].setProperty("by_data", True)
         self.scan_cameras()
         self.fill_sound()
+        self.fill_bg_picture()
 
     def after_fill(self):
         core = self.core
@@ -99,9 +102,9 @@ class VideoPage(EnginePage):
         self._pip_prev = self.pip_n()
         self.build_pos_grids()
         self.settle()
-        cb = self.get("cb_bg_sound")
-        if isinstance(cb, QComboBox):
-            cb.currentIndexChanged.connect(lambda _i: self.pick_bg_sound())
+        cb = self.bound.get("bg_image")
+        if isinstance(cb, QComboBox):            # (only a choice in the list: the lists are filled without signals)
+            cb.currentIndexChanged.connect(lambda _i: self.fit_to_background(self.cfg.get("bg_image")))
         self.remember_folds()
         self._filters = []
         for n in (2, 3, 4):                       # the modes of an additional camera are read when its list opens
@@ -574,11 +577,13 @@ class VideoPage(EnginePage):
                                                "Pictures and videos (*.png *.jpg *.jpeg *.bmp *.webp *.mp4 *.mkv *.mov *.webm *.avi *.m4v *.gif);;"
                                                "Pictures (*.png *.jpg *.jpeg *.bmp *.webp);;All files (*)")
         if path and "bg_image" in self.bound:
-            self.bound["bg_image"].setText(path)
+            self.set_value("bg_image", path)
             self.fit_to_background(path)
 
     def fit_to_background(self, path):
         """A new background picture: record in the next larger size of the list."""
+        if not path:
+            return
         info = self.core.media_info("url:" + path)
         wh = (info["w"], info["h"]) if info and not info.get("still") else self.core.image_size(path)
         if wh and "bg_size" in self.bound:
@@ -606,34 +611,31 @@ class VideoPage(EnginePage):
 
     def on_bg_clear(self):
         if "bg_image" in self.bound:
-            self.bound["bg_image"].setText("")
+            self.set_value("bg_image", "")
 
     def on_manage_src(self):
         if self.host is not None:
             self.host.show_tab("sources")
 
-    def fill_bg_sound(self):
-        """The background audio on the Layout page: the same setting as the one on the Audio tab."""
-        cb = self.get("cb_bg_sound")
+    def fill_bg_picture(self):
+        """What can be behind the cameras: nothing, the video files of Other Sources, and the file that was chosen with Browse. The
+        setting is the path of the file, so a file that is taken off Other Sources stays the background."""
+        core, cb = self.core, self.bound.get("bg_image")
         if not isinstance(cb, QComboBox):
             return
-        names = self.bg_choices()
-        cb.blockSignals(True)
-        if items_of(cb) != [self.NO_BG] + names:
-            fill_combo(cb, [self.NO_BG] + names, [""] + names)
-        cb.setCurrentIndex(max(0, cb.findData(self.cfg.get("bg_src"))) if self.cfg.get("bg_on") else 0)
-        cb.blockSignals(False)
-        cb.setEnabled(not getattr(self.host, "busy", False))
-
-    def pick_bg_sound(self):
-        name, page = self.get("cb_bg_sound").currentData(), getattr(self.host, "audio", None)
-        for key, value in ([("bg_src", name)] if name else []) + [("bg_on", bool(name))]:
-            self.put_setting(key, value)
-            if page is not None and key in page.bound:
-                widget_set(page.bound[key], value)
-        self.settle()
-        self.refresh()
-        self.changed.emit()
+        now = os.path.expanduser(str(self.cfg.get("bg_image") or "").strip())
+        files = [(x["label"], x["url"]) for x in sorted(core.load_custom_inputs(), key=lambda x: core.natural_key(x["label"]))
+                 if not core.is_network(x["url"]) and not core.is_audio_file(x["url"])]
+        if now and now not in [path for _label, path in files]:
+            files.append((os.path.basename(now) or now, now))
+        names, paths = [self.NO_BG] + [x for x, _p in files], [""] + [p for _x, p in files]
+        if items_of(cb) != names or [cb.itemData(i) for i in range(cb.count())] != paths:
+            fill_combo(cb, names, paths)
+        cb.setProperty("by_data", True)
+        widget_set(cb, now)
+        if cb.property("help") is None:
+            cb.setProperty("help", cb.toolTip())
+        cb.setToolTip(cb.property("help") + (f"\n\n{now}" if now else ""))
 
     def _centre(self, n):
         for key in (f"mx{n}", f"my{n}"):
@@ -669,9 +671,9 @@ class VideoPage(EnginePage):
     def refresh(self):
         super().refresh()
         self.fill_sound()
-        for n in (1, 2, 3, 4):
-            self.tell_fold(f"grp_cam{n}", self.get_setting(f"cam{n}_on"), self.get_setting(f"cam{n}_dev" if n > 1 else "device"))
         core, cfg = self.core, self.cfg
+        for n in (1, 2, 3, 4):
+            self.tell_fold(f"grp_cam{n}", self.get_setting(f"cam{n}_on"), core.plain_camera(self.get_setting(f"cam{n}_dev" if n > 1 else "device")))
         rows = self.extras("cam")
         ids = self.camera_ids()
         any_cam = len(ids) >= 2                      # more than one camera at the same time
@@ -735,8 +737,7 @@ class VideoPage(EnginePage):
         for name in ("cfg_bg_image", "btn_bg_browse", "btn_bg_clear", "cfg_bg_margin", "cfg_bg_gap",
                      "cfg_bg_arr", "cfg_bg_size"):
             self.enable(name, bg_on)
-        self.fill_bg_sound()
-        self.say("lbl_bg_audio_note", self.bg_note() or "Its volume, delay and effects are on the Audio and Effects tabs, as for a microphone." if bg_on and cfg.get("bg_on") else "")
+        self.fill_bg_picture()
         self.enable("cfg_pip_grid", pip and any_cam)
         self.refresh_pos_buttons(pip and any_cam)
         # notes
@@ -865,44 +866,11 @@ class PreviewPage(EnginePage):
         out = super().changes()
         if any(k in self.core.PER_CAM_KEYS for k in self.bound):
             out["camcfg"] = self.cfg.get("camcfg", "{}")
+        out["preview_cam"] = self.cfg.get("preview_cam", 0)
         return out
 
-    # ---- the rate of the preview
     def choices(self):
         self.fill_speakers()
-        cb = self.bound.get("preview_fps")
-        if isinstance(cb, QComboBox):
-            cb.setProperty("by_data", True)
-            cur = str(self.cfg.get("preview_fps"))             # (the cameras are read later, by the Video tab)
-            self.fill_preview_fps([cur] if cur.isdigit() else [])
-
-    def fill_preview_fps(self, rates):
-        cb = self.bound["preview_fps"]
-        data = [self.core.AUTO] + [str(r) for r in rates]
-        texts = [f"Auto ({self.core.PREVIEW_FPS})"] + data[1:]
-        if items_of(cb) != texts:
-            fill_combo(cb, texts, data)
-        widget_set(cb, self.cfg.get("preview_fps"))
-
-    def refresh_preview_fps(self):
-        """What the main camera (or the screen) can give; a rate that it does not have becomes Auto."""
-        cb, eng = self.bound.get("preview_fps"), self.engine()
-        video = eng.page("video") if eng is not None else None
-        if not isinstance(cb, QComboBox) or video is None:
-            return
-        used = eng.main_cam() is not None
-        if used:
-            if eng.src_kind() != "camera":
-                rates = list(self.core.SCREEN_RATES)
-            else:
-                rates = self.core.preview_rates(video.modes_for(eng.cam_path()), eng.main_mode()[0])
-            if str(self.cfg.get("preview_fps")) not in [str(r) for r in rates]:
-                self.cfg["preview_fps"] = self.core.AUTO
-            self.fill_preview_fps(rates)
-            if eng.recorded_fps() and self.cfg.get("rec_preview") and not eng.tray_hidden:       # the choice is back in the list after the recording
-                fill_combo(cb, [eng.recorded_fps()], [self.cfg.get("preview_fps")])
-        for name in ("cfg_preview_fps", "label_preview_fps"):
-            self.enable(name, used and not (eng.proc or eng.test_proc))
 
     # ---- hearing the video files and network cameras
     def fill_speakers(self):
@@ -989,6 +957,7 @@ class PreviewPage(EnginePage):
             self.refresh_ctl_list()
             cb.currentIndexChanged.connect(lambda _i: self.pick_camera())
         self.add_detach_menu()
+        self.add_view_menu()
         lbl = self.picture()
         if lbl is not None:
             lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)   # a picture never resizes the window
@@ -1134,7 +1103,8 @@ class PreviewPage(EnginePage):
         picture shown; without one, what the preview will have."""
         lbl, eng = self.picture(), self.engine()
         if size is None and eng is not None and hasattr(eng, "_box_size") and eng.main_cam() is not None:
-            size = eng._preview_dims()
+            i = eng.panel_cam() if eng.page("video") is not None else None      # (the cameras are read by the Video tab)
+            size = eng._preview_dims() if i is None else eng._cam_tap_size(i)
         if size:
             self.shape = size
         w, h = self.shape
@@ -1177,6 +1147,8 @@ class PreviewPage(EnginePage):
                 obj.setMinimumHeight(high)
         if ev.type() == QEvent.LayoutRequest and obj in (self.get("grp_ctl"), self.get("split_preview").widget(0) if self.get("split_preview") else None):
             self.keep_room()
+        if obj is self.get("lbl_view") and ev.type() == QEvent.Resize:
+            self.tell_view()
         if obj is self.picture() and ev.type() == QEvent.Resize and self.engine() is not None:
             self.fit_picture(self.shape)
             self.engine().box_resized(ev.size().width(), ev.size().height())
@@ -1217,7 +1189,7 @@ class PreviewPage(EnginePage):
         self.run("toggle_detach", "Detaching the preview")
 
     def add_detach_menu(self):
-        """The arrow of the Detach button (or Alt+Down): each camera, when there are several. With one camera nothing opens, see refresh."""
+        """The arrow of the Detach button (or Alt+Down): all cameras at once, each camera, and the background. With one picture nothing opens, see refresh."""
         btn = self.get("btn_detach")
         if not isinstance(btn, QToolButton):
             return
@@ -1225,9 +1197,64 @@ class PreviewPage(EnginePage):
         menu.aboutToShow.connect(lambda: self.fill_detach_menu(menu))
         QShortcut(QKeySequence("Alt+Down"), btn, activated=btn.showMenu, context=Qt.WidgetShortcut)
 
+    # ---- what the panel shows: the whole video, one camera or the background
+    def add_view_menu(self):
+        btn, lbl = self.get("btn_view"), self.get("lbl_view")
+        if isinstance(btn, QPushButton):
+            self.view_menu = menu = QMenu(btn)
+            menu.setToolTipsVisible(True)
+            menu.aboutToShow.connect(lambda: self.fill_view_menu(menu))
+            btn.setMenu(menu)
+        if isinstance(lbl, QLabel):
+            lbl.installEventFilter(self)
+
+    def on_view(self):
+        """(its menu opens by itself)"""
+
+    def fill_view_menu(self, menu):
+        menu.clear()
+        eng = self.engine()
+        if eng is None:
+            return
+        for i in [None] + eng.parts():
+            act = menu.addAction(tr(self.view_label(i)).replace("&", "&&"))
+            act.setCheckable(True)
+            act.setChecked(i == eng.view_cam())
+            act.setEnabled(eng.can_view(i))
+            if not act.isEnabled():
+                act.setToolTip(tr("Shown from the next preview or recording"))
+            act.triggered.connect(lambda _c=False, k=i: self.pick_view(k))
+
+    def pick_view(self, i):
+        """The panel shows camera i, the background, or the whole video (None)."""
+        self.cfg["preview_cam"] = 0 if i is None else 5 if i == self.core.BEHIND else i + 1
+        self.engine().show_view()
+        self.changed.emit()
+
+    def view_label(self, i):
+        return self.WHOLE if i is None else "Background" if i == self.core.BEHIND else self.camera_label(i)
+
+    def tell_view(self):
+        """Above the picture: what it shows."""
+        lbl, eng, ids = self.get("lbl_view"), self.engine(), self.camera_ids()
+        if not isinstance(lbl, QLabel) or eng is None:
+            return
+        i = eng._tested if eng._tested is not None else eng.view_cam()
+        if i is None and len(ids) == 1 and self.cfg.get("layout") != self.core.LAYOUT_BG:
+            i = ids[0]                               # (the only camera is the whole video)
+        text = "" if not ids else tr(self.view_label(i))
+        lbl.setToolTip(text)
+        lbl.setText(lbl.fontMetrics().elidedText(text, Qt.ElideRight, lbl.width()))
+        self.enable("btn_view", bool(eng.parts()) and not eng.test_proc)
+
     def fill_detach_menu(self, menu):
         menu.clear()
         eng = self.engine()
+        if eng is not None and len(self.camera_ids()) >= 2:
+            act = menu.addAction(tr("Attach all cameras" if eng.all_detached() else "Detach all cameras"))
+            act.setEnabled(not (eng.proc and eng.all_detached()))
+            act.triggered.connect(lambda _c=False: eng.toggle_all_windows())
+            menu.addSeparator()
         for key, text in eng.detach_menu_items() if eng is not None else ():
             act = menu.addAction(tr(text))
             act.setEnabled(not eng.window_locked(key))
@@ -1283,8 +1310,6 @@ class PreviewPage(EnginePage):
             eng._focus_after = eng.after(80, eng._apply_focus)
         elif key in ("flip_h", "flip_v"):
             eng._on_flip()
-        elif key == "preview_fps":
-            eng._restart_preview()
         elif key in ("listen", "listen_vol", "listen_dev"):
             for p in eng._players:                    # at once; the preview starts again when "listen" is ticked
                 p.volume = self.cfg["listen_vol"]
@@ -1302,8 +1327,8 @@ class PreviewPage(EnginePage):
             if w is not None and saved[k] is not None:
                 w.setText(saved[k])
         self.refresh_ctl_list()
+        self.tell_view()
         self.enable("grp_ctl", bool(self.camera_ids()))       # only sound: there is nothing to control
-        self.refresh_preview_fps()
         eng = self.engine()
         self.refresh_listen(eng)
         self.enable("cfg_rec_preview", "tray" in self.core.LACKS or not self.cfg.get("tray_hide"))      # hidden windows show nothing

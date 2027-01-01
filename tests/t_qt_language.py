@@ -49,7 +49,7 @@ core.detect_caps = lambda dev, screen=False: {"hw_zoom": (0, 100, 1, 0), "hw_pan
 ON = {"on": True, "dev": "CamB", "res": "Auto", "fps": "Auto"}
 BASE = {"device": "CamA", "folder": str(tmp), "res": "640x360", "fps": "30"}
 STORE = {"P": {**BASE}, "Two": {**BASE, "xcams": json.dumps([ON]), "layout": core.LAYOUT_PIP}, "Save": {**BASE, "xcams": json.dumps([ON]), "save_sources": core.SAVE_TRACKS, "container": "mkv"},
-         "Background": {**BASE, "layout": core.LAYOUT_BG, "bg_on": True, "bg_src": "Audio: song.mp3", "audio": True, "listen": True}, "Only sound 1": {**BASE, "cam1_on": False, "audio": True},
+         "Behind": {**BASE, "layout": core.LAYOUT_BG, "bg_on": True, "bg_src": "Audio: song.mp3", "audio": True, "listen": True}, "Only sound 1": {**BASE, "cam1_on": False, "audio": True},
          "My screen": {**BASE, "device": "Screen: all displays"}, "File": {**BASE, "device": "File: clip.mp4", "hw": True, "capture": core.CAPTURE_MODES[1], "bg_on": True}}
 
 
@@ -105,16 +105,16 @@ def english(root):
 
 
 languages.use("en_US")
-w = make("Background")
+w = make("Behind")
 width = {"en_US": w.minimumSizeHint().width()}
-check("1a English is what it was", w.nav.buttons["preview"].text() == "Preview" and w.preview.get("btn_preview").text() == "▶ Live preview")
+check("1a English is what it was", w.nav.buttons["preview"].text() == "Preview" and w.preview.get("btn_preview").text() == "▶ Start preview")
 w.close()
 
 languages.use("pt_BR")
 languages.missing = set()
-w = make("Background")
+w = make("Behind")
 width["pt_BR"] = w.minimumSizeHint().width()
-check("1b the tabs and the buttons are in Portuguese", w.nav.buttons["preview"].text() == "Prévia" and w.controls.get("btn_start").text() == "● Iniciar gravação" and w.lbl_preset.text() == "Predefinição atual: Background",
+check("1b the tabs and the buttons are in Portuguese", w.nav.buttons["preview"].text() == "Prévia" and w.controls.get("btn_start").text() == "● Iniciar gravação" and w.lbl_preset.text() == "Predefinição atual: Behind",
       str([b.text() for b in w.nav.buttons.values()]))
 check("1c the window does not get wider", width["pt_BR"] <= width["en_US"] + 10, str(width))
 w.close()
@@ -212,7 +212,7 @@ for code in languages.available():
     left = set()
     for preset in STORE:
         w = make(preset)
-        if preset == "Background":
+        if preset == "Behind":
             wide = w.minimumSizeHint().width()
         for tab in w.pages:
             w.show_tab(tab)
@@ -230,7 +230,7 @@ for family in [n for n in ("Inter", "Liberation Sans", "Ubuntu", "Noto Sans", "C
     wide = {}
     for code in ("en_US", *(c for c in languages.available() if c != "en_US")):
         languages.use(code)
-        w = make("Background")
+        w = make("Behind")
         wide[code] = w.minimumSizeHint().width()
         tabs = {k: p.widget.minimumSizeHint().width() for k, p in w.pages.items()}
         w.close()

@@ -3,7 +3,7 @@ the desktop opens files and shows messages. One module per system, with the same
 them from here, and does not ask which system it runs on."""
 import sys
 
-DEFAULT_MIC = "Default microphone"               # what the lists of microphones call the one chosen in the system
+DEFAULT_MIC = "System default microphone"               # what the lists of microphones call the one chosen in the system
 
 if sys.platform.startswith("linux"):
     from .linux import *  # noqa: F401,F403      (its __all__)

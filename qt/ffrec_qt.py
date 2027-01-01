@@ -84,7 +84,7 @@ class OutputPage(SettingsPage):
         for n in range(1, 5):
             cam = c["device"] if n == 1 else cams[n - 2]["dev"]
             mic = (c["asource"] if c["audio"] else "") if n == 1 else mics[n - 2]["src"] if mics[n - 2]["on"] else ""
-            tokens[f"cam{n}"] = core.clean_part(cam if n - 1 in ids else "")
+            tokens[f"cam{n}"] = core.clean_part(core.plain_camera(cam) if n - 1 in ids else "")
             tokens[f"mic{n}"] = core.clean_part(mic)
         template, res, fps = str(c["template"]), str(c["res"]), c["fps"]
         if not ids:
@@ -297,6 +297,10 @@ class AudioPage(SettingsPage):
             self.tell_fold(f"grp_mic{n}", row["on"], row["src"])
         self.tell_fold("grp_mic1", mic, self.cfg.get("asource"))
         self.tell_fold("grp_bg_audio", self.cfg.get("bg_on"), self.mic_name("bg"))
+        head = self.folds.get("grp_sys")         # (it has no "Use": a camera asks for it in its Sound list, or the box for only sound)
+        if head is not None:
+            head.holds = "" if self.cfg.get("monitor") else tr("not used")
+            head.tell()
         self.fill_background()
         for name in ("cfg_bg_src", "cfg_bg_hear", "cfg_bg_gain", "val_bg_gain", "cfg_bg_delay"):
             self.enable(name, self.cfg.get("bg_on"))
@@ -596,6 +600,7 @@ class Window(QMainWindow):
             core.list_old_backgrounds(store["presets"])
         except OSError:                          # (they are used with their path then)
             pass
+        self._share_folds(store)
         self.preset = preset if preset in store["presets"] else store["current"]
         self.cfg = self._cfg_of(store, self.preset)
         self.pages = {}
@@ -666,7 +671,7 @@ class Window(QMainWindow):
         self.timer.timeout.connect(self._file_changed_settled)
         self.watcher = QFileSystemWatcher(self)
         if watch:
-            for fn in [f for _k, _t, f in self.TABS] + [self.CONTROLS]:
+            for fn in [f for _k, _t, f in self.TABS] + [EFFECT_STACK, self.CONTROLS]:
                 self.watcher.addPath(str(self.ui_dir / fn))
             self.watcher.fileChanged.connect(self._file_changed)
         self.reload_ui()
@@ -749,6 +754,20 @@ class Window(QMainWindow):
             return look if isinstance(look, dict) else {}
         except (OSError, ValueError):
             return {}
+
+    def _share_folds(self, store):
+        """The closed groups were kept for the whole window at first (versions between v1.66.0 and v1.67.0): every preset gets them."""
+        look = self._look()
+        closed = look.pop("folded", None)
+        if not isinstance(closed, list):
+            return
+        for preset in store["presets"].values():
+            preset.setdefault("folded", list(closed))
+        try:
+            self.core.save_store(store)
+            self._look_file().write_text(json.dumps(look), encoding="utf-8")
+        except OSError:                          # (the next start tries it again)
+            pass
 
     def set_icons_only(self, on, save=True):
         self.nav.set_icons_only(bool(on))
@@ -994,6 +1013,7 @@ class Window(QMainWindow):
 
     def _file_changed_settled(self):
         files = {str(self.ui_dir / fn): k for k, _t, fn in self.TABS}
+        files[str(self.ui_dir / EFFECT_STACK)] = "effects"
         files[str(self.ui_dir / self.CONTROLS)] = "controls"
         for path in sorted(self._dirty):
             if not os.path.exists(path):        # an editor replaces the file: wait for the new one

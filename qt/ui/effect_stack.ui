@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>EffectStack</class>
+ <widget class="QWidget" name="EffectStack">
+  <layout class="QVBoxLayout" name="layout_stack">
+   <property name="leftMargin"><number>0</number></property>
+   <property name="topMargin"><number>0</number></property>
+   <property name="rightMargin"><number>0</number></property>
+   <property name="bottomMargin"><number>0</number></property>
+   <item>
+    <layout class="QHBoxLayout" name="row_stack" stretch="1,0">
+     <item>
+      <widget class="QListWidget" name="lst_effects">
+       <property name="minimumSize"><size><width>0</width><height>140</height></size></property>
+      </widget>
+     </item>
+     <item>
+      <layout class="QVBoxLayout" name="col_stack_btn">
+       <item>
+        <widget class="QPushButton" name="btn_fx_add">
+         <property name="text"><string>Add</string></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QPushButton" name="btn_fx_presets">
+         <property name="text"><string>Presets</string></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QPushButton" name="btn_fx_remove">
+         <property name="text"><string>Remove</string></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QPushButton" name="btn_fx_up">
+         <property name="text"><string>▲ Up</string></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QPushButton" name="btn_fx_down">
+         <property name="text"><string>▼ Down</string></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QPushButton" name="btn_fx_reset">
+         <property name="text"><string>Reset values</string></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QPushButton" name="btn_fx_clear">
+         <property name="text"><string>Clear all</string></property>
+        </widget>
+       </item>
+       <item>
+        <spacer name="spacer_stack_btn"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>0</height></size></property></spacer>
+       </item>
+      </layout>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QGroupBox" name="grp_fx_params">
+     <property name="title"><string>Settings of the selected effect</string></property>
+     <layout class="QFormLayout" name="form_fx_params"/>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="lbl_fx_note">
+     <property name="text"><string></string></property>
+     <property name="wordWrap"><bool>true</bool></property>
+     <property name="styleSheet"><string notr="true">color: #b45309;</string></property>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+  <resources/>
+  <connections/>
+</ui>

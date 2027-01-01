@@ -100,7 +100,7 @@ for catalog, presets in ((ffrec.VFX, ffrec.VFX_PRESETS), (ffrec.AFX, ffrec.AFX_P
 CALLS = {"tr", "say", "say_test", "say_learn", "showerror", "showwarning", "showinfo", "askyesno", "askokcancel", "notify", "confirm", "show_text", "_show_placeholder",
          "_set_result", "SourceError", "ask_text", "ask_file", "ask_audio", "add_source", "PictureWindow", "run", "not_yet", "warn", "file_kinds", "setText", "picture_failed", "setToolTip", "setTitle", "setWindowTitle", "_share_lost", "RuntimeError"}
 FUNCTIONS = {"save_note", "multi_note", "wrong_source", "rename_source", "bg_note", "bg_sound", "explain_error", "analyze_test", "_refresh_zoom_state", "learn_noise", "animation", "_read_animation",
-             "frame_look", "_read_frame", "own_sound", "sound_label", "sound_choices", "fill_speakers", "fill_preview_fps", "refresh_listen", "refresh_encoding", "detach_menu_items", "targets", "mic_targets",
+             "frame_look", "_read_frame", "own_sound", "sound_label", "sound_choices", "fill_speakers", "refresh_listen", "refresh_encoding", "detach_menu_items", "view_label", "fill_detach_menu", "_open_cam_window", "targets", "mic_targets",
              "_share_alert", "_feed_worker", "_show_pan_labels", "source_status", "build_menu", "refresh_pause", "_zoom_check_worker", "on_src_delete", "_file_note", "_learn_row", "camera_label", "mic_label",
              "_screen_controls_off", "_out_plan", "container_fix", "audio_record", "audio_apply", "check_zoom", "wait", "_bad_pictures", "refresh"}
 NOT_CALLS = {"log", "_log", "LogLine", "enable", "get", "search", "match", "fullmatch", "findall", "sub", "setStyleSheet", "startswith", "endswith", "need", "getattr", "hasattr", "_warn_log", "put_setting", "Popen", "split",
@@ -167,11 +167,11 @@ for text in ("No background audio is chosen.", "No background video is chosen.",
              "● REC  the encoder is catching up…", "● REC  7  7 fps  speed 7  dropped 7", "● REC  7  7 fps  speed 7", "● REC  7  speed 7", "Not used: one encode needs an mp4 or mkv file", "Open: 7", "Applied: nothing.",
              "No camera or screen is in use: only sound is recorded, in a .m4a file. Choose the microphones, the sound codec and the bitrate on the Audio tab.", "Encoding with 7 (CPU).", "Encoding with 7 (GPU).",
              "The graphics card cannot encode 7 here: the CPU does it.", "The 7 hardware cannot encode 7 here: the CPU does it.", "Only an area is captured: 7x7 at 7, 7.", "It is used by: 7.", "It is used by: 7 and more.",
-             "The camera test is not available here.", "Permission denied error", "Microphone 7 – 7", "Background audio – 7", "Mic 7: 7", "Auto (7)", "7 (original)", "File: 7", "Audio: 7", "Network: 7",
+             "The camera test is not available here.", "Permission denied error", "Microphone 7 – 7", "Background audio – 7", "Mic 7: 7", "Auto (7)", "7 (original)", "File: 7", "Audio: 7", "Network: 7", "Camera: 7",
              "Desktop recording stopped", "Recording", "■  Stop recording", "Show ffrec window", "ffrec is recording", "No preview: ffrec was hidden when the recording started", "Waiting for screen sharing permission…",
-             "Default microphone", "Screen: all displays", "Screen: display 7", "Screen (Wayland, PipeWire)", "Screen: 7 (XWayland, may be black)", "Rescan", "Whole video (the complete layout)", "Everything recorded (final mix)",
+             "System default microphone", "Screen: all displays", "Screen: display 7", "Screen (Wayland, PipeWire)", "Screen: 7 (XWayland, may be black)", "Rescan", "Whole video (the complete layout)", "Everything recorded (final mix)",
              "Videos (*.mp4)", "Settings of the selected effect", "Remove", "▲ Up", "▼ Down", "Reset values", "Clear all", "Presets", "Add", "Sound of the background video",
-             "center", "7% left", "7% right", "7% top", "7% bottom", "n/a", "Free", "9:16 (vertical)", "7 (not installed)", "7 (volume 7%)", "Screen", "Screen: 7", "Automatic", "No background audio", "Same as recording",
+             "center", "7% left", "7% right", "7% top", "7% bottom", "n/a", "Free", "9:16 (vertical)", "7 (not installed)", "7 (volume 7%)", "Screen", "Screen: 7", "Automatic", "No background (black)", "Same as recording",
              *(x + " error" for x in ("Unknown host", "Connection refused", "Network unreachable", "Unknown protocol", "Not a video", "Not a sound", "No sound", "No video", "File not found", "Not a file")), "OK", "Final mix"):
     shown(text, "put together")
 PARTS = re.compile("|".join((r"background video", r"No 7 is chosen\.", r"The 7 (was not found|has no sound)\.", r"va display", r"device creation failed", r"no usable encoding", r".*· encoder speed 7x", r"7(: 7)? @ 7 fps",

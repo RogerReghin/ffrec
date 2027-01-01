@@ -126,7 +126,8 @@ n = restarts(w, lambda: v.get("cfg_res").setCurrentText("320x240"))
 check("2c the resolution, once", n == 1 and "320x240" in w.cmds[-1], str(n))
 n = restarts(w, lambda: v.get("cfg_cam2_on").setChecked(True))
 check("2d a second camera", n >= 1 and "/dev/video2" in w.cmds[-1], f"{n} {w.cmds[-1]}")
-n = restarts(w, lambda: v.get("cfg_layout").setCurrentText(core.LAYOUT_PIP))
+n = restarts(w, lambda: v.get("cfg_layout").setCurrentText(core.LAYOUT_SIDE))
+restarts(w, lambda: v.get("cfg_layout").setCurrentText(core.LAYOUT_PIP))
 check("2e the layout", n >= 1, str(n))
 free = next(c for c, b in v.pos_btns[1].items() if b.isEnabled() and c not in ("full", v.pos_of(1)))
 n = restarts(w, lambda: v.pos_btns[1][free].click())
@@ -144,6 +145,7 @@ w.close()
 # ------------------------------------------------------------------ 3. presets
 w = make({}, Q={"res": "320x240"})
 e = w.engine
+check("3 a new preset joins several cameras as picture-in-picture", w.cfg["layout"] == core.LAYOUT_PIP == w.video.get("cfg_layout").currentText())
 w.load_preset("Q")
 pump(0.5)
 check("3a a preset does not start a preview that was off", e.preview_proc is None and not w.cmds)
@@ -411,8 +413,14 @@ settle()
 pv, controls = w.preview, w.preview.get("grp_ctl")
 heads, shown = pv.folds, lambda *names: [pv.get(n).isVisible() for n in names]
 inside = ("cfg_zoom_mode", "cfg_flip_h", "cfg_autofocus")
-check("6l three groups, all of them open at first", list(heads) == ["grp_zoom", "grp_flip", "grp_focus"] and shown(*inside) == [True] * 3 and [h.text() for h in heads.values()]
-      == ["Zoom and pan", "Flip", "Focus"], f"{list(heads)} {shown(*inside)}")
+where = [pv.get(n).y() for n in ("grp_flip", "grp_focus", "grp_zoom")]
+check("6l three groups, only Flip open at first, and Zoom and pan is the last one", list(heads) == ["grp_flip", "grp_focus", "grp_zoom"] and shown(*inside) == [False, True, False] and where == sorted(where)
+      and [h.text() for h in heads.values()] == ["Flip", "Focus", "Zoom and pan"], f"{list(heads)} {shown(*inside)} {where}")
+tall = lbl.height()
+for h in heads.values():
+    h.setChecked(True)
+settle()
+check("6l1 opening them leaves the picture as it is", lbl.height() == tall and shown(*inside) == [True] * 3, f"{tall} {lbl.height()}")
 high = controls.minimumHeight()
 QTest.mouseClick(heads["grp_zoom"], Qt.LeftButton)
 clicked = heads["grp_zoom"].hasFocus()
@@ -437,7 +445,7 @@ QTest.mouseClick(heads["grp_flip"], Qt.LeftButton)
 w.reload_ui("preview")
 settle()
 pv = w.preview
-check("6q what is closed is remembered", [n for n, h in pv.folds.items() if not h.isChecked()] == ["grp_zoom", "grp_focus"] and shown(*inside) == [False, True, False], str(shown(*inside)))
+check("6q what is closed is remembered", [n for n, h in pv.folds.items() if not h.isChecked()] == ["grp_focus", "grp_zoom"] and shown(*inside) == [False, True, False], str(shown(*inside)))
 for h in pv.folds.values():
     h.setChecked(True)
 settle()

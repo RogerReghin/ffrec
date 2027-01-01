@@ -252,6 +252,17 @@ def _list_v4l2_cameras():
             for name, bus, node in found]
 
 
+def _sound_label(label, name):
+    """What a sound device is called in the lists. One without a name ("-", "(null)") gets its internal name. The sound card of ALSA that
+    only exists in memory (snd-aloop) says that it is a loopback: some systems call it "Built-in Audio"."""
+    label = (label or "").strip()
+    if label.lower() in ("", "-", "null", "(null)"):
+        label = ""
+    if re.search(r"snd[_-]aloop", name) and "loopback" not in label.lower():
+        return f"Loopback ({label})" if label else "Loopback"
+    return label or name
+
+
 def _pactl_sources(kind="source"):
     """[(description, source_name)] for every real input source PulseAudio/PipeWire knows
     (monitors of speakers are left out). With "sink": the outputs."""
@@ -263,8 +274,8 @@ def _pactl_sources(kind="source"):
             found = []
             for d in json.loads(r.stdout):
                 name = d.get("name") or ""
-                if name and not name.endswith(".monitor"):
-                    found.append((d.get("description") or name, name))
+                if name and not name.endswith(".monitor") and name != "auto_null":       # (auto_null: made up when there is no output)
+                    found.append((_sound_label(d.get("description"), name), name))
             return found
     except Exception:
         pass
@@ -276,8 +287,8 @@ def _pactl_sources(kind="source"):
     found, name, desc = [], None, None
     for line in out.splitlines() + ["#end"]:
         if line.startswith((kind.capitalize() + " #", "#end")):
-            if name and not name.endswith(".monitor"):
-                found.append((desc or name, name))
+            if name and not name.endswith(".monitor") and name != "auto_null":
+                found.append((_sound_label(desc, name), name))
             name = desc = None
             continue
         m = re.match(r"\s+Name:\s*(.+)", line)

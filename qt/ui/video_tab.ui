@@ -113,6 +113,7 @@
        </item>
        <item>
         <widget class="QGroupBox" name="grp_cam2">
+         <property name="collapsed" stdset="0"><bool>true</bool></property>
          <property name="title"><string>Camera 2</string></property>
          <layout class="QGridLayout" name="grid_cam2" columnstretch="0,1,0,1">
           <item row="0" column="0">
@@ -197,6 +198,7 @@
        </item>
        <item>
         <widget class="QGroupBox" name="grp_cam3">
+         <property name="collapsed" stdset="0"><bool>true</bool></property>
          <property name="title"><string>Camera 3</string></property>
          <layout class="QGridLayout" name="grid_cam3" columnstretch="0,1,0,1">
           <item row="0" column="0">
@@ -281,6 +283,7 @@
        </item>
        <item>
         <widget class="QGroupBox" name="grp_cam4">
+         <property name="collapsed" stdset="0"><bool>true</bool></property>
          <property name="title"><string>Camera 4</string></property>
          <layout class="QGridLayout" name="grid_cam4" columnstretch="0,1,0,1">
           <item row="0" column="0">
@@ -443,8 +446,10 @@
            </widget>
           </item>
           <item row="0" column="1">
-           <widget class="QLineEdit" name="cfg_bg_image">
-            <property name="toolTip"><string>Behind the cameras. A video starts again at its end. Its sound is only used when it is chosen below.</string></property>
+           <widget class="QComboBox" name="cfg_bg_image">
+            <property name="toolTip"><string>Behind the cameras: a video file of Other Sources, or any picture or video with Browse. A video starts again at its end. Its sound is chosen on the Audio tab, under Background audio.</string></property>
+            <property name="editable"><bool>false</bool></property>
+            <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
            </widget>
           </item>
           <item row="0" column="2">
@@ -523,25 +528,7 @@
             </item>
            </layout>
           </item>
-          <item row="4" column="0">
-           <widget class="QLabel" name="label_bg_audio">
-            <property name="text"><string>Background audio</string></property>
-           </widget>
-          </item>
-          <item row="4" column="1" colspan="2">
-           <widget class="QComboBox" name="cb_bg_sound">
-            <property name="toolTip"><string>One of the files in Other Sources. It is mixed with the sounds of the recording, and starts again at its end. The same as &quot;Background audio&quot; on the Audio tab.</string></property>
-            <property name="editable"><bool>false</bool></property>
-           </widget>
-          </item>
-          <item row="5" column="0" colspan="3">
-           <widget class="QLabel" name="lbl_bg_audio_note">
-            <property name="text"><string></string></property>
-            <property name="wordWrap"><bool>true</bool></property>
-            <property name="styleSheet"><string notr="true">color: gray;</string></property>
-           </widget>
-          </item>
-          <item row="6" column="0" colspan="3">
+          <item row="4" column="0" colspan="3">
            <widget class="QLabel" name="lbl_bg_help">
             <property name="text"><string>Camera 1 takes 4/5 of the table; cameras 2-4 take the three small cells in the other 1/5. Use the sliders below to move a camera inside its cell.</string></property>
             <property name="wordWrap"><bool>true</bool></property>
@@ -1138,6 +1125,7 @@
       <layout class="QVBoxLayout" name="layout_encoding">
        <item>
         <widget class="QGroupBox" name="grp_when">
+         <property name="collapsible" stdset="0"><bool>false</bool></property>
          <property name="title"><string>When to encode</string></property>
          <layout class="QVBoxLayout" name="layout_when">
           <item>

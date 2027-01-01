@@ -344,7 +344,7 @@ def background():
     corner = "crop=iw/16:ih/16:0:0"
     for name, path, cfg in (("one camera", clip, {"xcams": "[]"}), ("two cameras", clip, {"xcams": json.dumps([{"on": True, "dev": "CamB", "res": "Auto", "fps": "Auto"}])}),
                             ("times that start at 5000 s", ts, {"xcams": json.dumps([{"on": True, "dev": "CamB", "res": "Auto", "fps": "Auto"}])})):
-        w = make({"layout": core.LAYOUT_BG, "bg_image": str(path), "bg_size": "1280x720", "bg_margin": 10, "preview_fps": "30", "template": "bg", **MIC, **cfg})
+        w = make({"layout": core.LAYOUT_BG, "bg_image": str(path), "bg_size": "1280x720", "bg_margin": 10, "template": "bg", **MIC, **cfg})
         w.show_tab("preview")
         pv, seen = w.preview, []
         show = pv.show_frame
@@ -390,19 +390,19 @@ def background_sound():
     core.save_custom_inputs([{"label": "Tune", "url": str(song)}, {"label": "Film", "url": str(clip)}, {"label": "Mute", "url": str(mute)}, {"label": "Net", "url": "http://host/x.mp3"}])
     w = make({**BG, "bg_image": str(beep)})
     v, au = w.video, w.audio
-    box, note = v.get("cb_bg_sound"), v.get("lbl_bg_audio_note")
+    box, note = au.get("cfg_bg_src"), au.get("lbl_bg_note")
     items = lambda cb: [cb.itemText(i) for i in range(cb.count())]
     usable = lambda: [n for n in ("cfg_bg_src", "cfg_bg_hear", "cfg_bg_gain", "cfg_bg_delay") if au.get(n).isEnabled()]
-    check("12a no background audio by default, and nothing else to set", not w.cfg["bg_on"] and box.currentIndex() == 0 and note.isHidden() and usable() == [] and "bg" not in w.engine.sounds_in_use())
-    check("12b the files of Other Sources, audio first, and the sound of the background video", items(box) == ["No background audio", "Tune", "Film", "Mute", core.BG_CLIP] and items(au.get("cfg_bg_src")) == items(box)[1:], f"{items(box)} {items(au.get('cfg_bg_src'))}")
+    check("12a no background audio by default, and nothing else to set", not w.cfg["bg_on"] and v.get("cb_bg_sound") is None and note.isHidden() and usable() == [] and "bg" not in w.engine.sounds_in_use())
+    check("12b the files of Other Sources, audio first, and the sound of the background video", items(box) == ["Tune", "Film", "Mute", core.BG_CLIP], str(items(box)))
     check("12b2 an audio file is no camera", "Tune" not in [x for x, _p in core.list_extra_inputs()] and "Film" in [x for x, _p in core.list_extra_inputs()])
     au.get("cfg_bg_on").setChecked(True)
-    check("12b3 Use takes the first one, like a microphone; the Layout page follows", w.cfg["bg_src"] == "Tune" == box.currentText() == au.get("cfg_bg_src").currentText() and len(usable()) == 4 and w.engine._bg_sound() == str(song), f"{w.cfg['bg_src']} {box.currentText()} {usable()}")
+    check("12b3 Use takes the first one, like a microphone", w.cfg["bg_src"] == "Tune" == box.currentText() and len(usable()) == 4 and w.engine._bg_sound() == str(song), f"{w.cfg['bg_src']} {box.currentText()} {usable()}")
     box.setCurrentText(core.BG_CLIP)
-    check("12b4 and the other way round", w.cfg["bg_src"] == core.BG_CLIP == au.get("cfg_bg_src").currentText() and w.engine._bg_sound() == str(beep))
+    check("12b4 the sound of the background video", w.cfg["bg_src"] == core.BG_CLIP == box.currentText() and w.engine._bg_sound() == str(beep))
     for path, text in ((mute, "has no sound"), (pic, "is a picture"), ("", "No background video"), (tmp / "gone.mp4", "not found")):
-        v.get("cfg_bg_image").setText(str(path))
-        check(f"12c it is said that it cannot be used: {text}", text in note.text() and text in au.get("lbl_bg_note").text() and not note.isHidden() and "bg" not in w.engine.sounds_in_use(), note.text())
+        v.set_value("bg_image", str(path))
+        check(f"12c it is said that it cannot be used: {text}", text in note.text() and not note.isHidden() and "bg" not in w.engine.sounds_in_use(), note.text())
     v.get("cfg_layout").setCurrentText(core.LAYOUT_SIDE)
     check("12c2 the sound of the background video only with its layout", "Background image" in au.get("lbl_bg_note").text() and "bg" not in w.engine.sounds_in_use(), au.get("lbl_bg_note").text())
     au.get("cfg_bg_src").setCurrentText("Tune")
@@ -429,7 +429,7 @@ def background_sound():
     v.get("cfg_aud1").setCurrentIndex(v.get("cfg_aud1").findData("Background audio"))
     check("12f5 and the Sound of a camera", w.cfg["aud1"] == "Background audio" and w.engine._camera_sound(0, w.engine.sounds_in_use()) == "bg", w.cfg["aud1"])
     au.get("cfg_bg_on").setChecked(False)
-    check("12g not used: gone everywhere", "bg" not in w.engine.sounds_in_use() and box.currentIndex() == 0 and w.cfg["aud1"] == "None" and cb.findText("Background audio – Tune") < 0 and str(song) not in w.engine.build_command(str(tmp / "o.mp4")))
+    check("12g not used: gone everywhere", "bg" not in w.engine.sounds_in_use() and not box.isEnabled() and w.cfg["aud1"] == "None" and cb.findText("Background audio – Tune") < 0 and str(song) not in w.engine.build_command(str(tmp / "o.mp4")))
 
     # renamed, and deleted
     au.get("cfg_bg_on").setChecked(True)
@@ -440,7 +440,7 @@ def background_sound():
     src.refresh_sources()
     check("12r the list tells the type and the use", used().get("Tune") == ("Audio file", "Background audio") and used()["Film"][0] == "Video file", str(used()))
     src.rename_source(str(song), "My tune")
-    check("12s it follows a new name", w.cfg["bg_src"] == "My tune" == au.get("cfg_bg_src").currentText() == box.currentText() and w.cfg["bg_on"], w.cfg["bg_src"])
+    check("12s it follows a new name", w.cfg["bg_src"] == "My tune" == box.currentText() and w.cfg["bg_on"], w.cfg["bg_src"])
     check("12s2 an audio file cannot become a camera, or a camera an audio file", "no picture" in src.wrong_source(str(clip), str(song)) and "no picture" in src.wrong_source(str(song), str(clip)))
     src.refresh_sources(select=str(song))
     src.on_src_delete()
@@ -628,7 +628,7 @@ def network():
 
     for name, cfg in (("alone", one), ("beside a camera", two)):
         began.clear()
-        w = make({"preview_fps": "30", "box_s1": "None", "box_s2": "None", **cfg})
+        w = make({"box_s1": "None", "box_s2": "None", **cfg})
         w.show_tab("preview")
         pv, seen = w.preview, []
         show = pv.show_frame
@@ -700,7 +700,7 @@ def pausing():
     core.save_custom_inputs(core.load_custom_inputs() + [{"label": "File: slow.mp4", "url": str(slow)}])
 
     # ---- the buttons and the preview
-    w = make({"layout": core.LAYOUT_SIDE, "preview_fps": "30", **OWN}, **second(slow))
+    w = make({"layout": core.LAYOUT_SIDE, **OWN}, **second(slow))
     w.show_tab("preview")
     pv, e, seen = w.preview, w.engine, []
     b = pv.get("btn_pause2")
@@ -927,7 +927,7 @@ while data := sys.stdin.buffer.read(1920):         # 10 ms
                             ("a file, while recording", {**one, "listen_rec": True, "rec_preview": True}, 0),
                             ("beside a camera, while recording", {**two, "listen_rec": True, "rec_preview": True}, 0)):
         del started[:]
-        w = make({"listen": True, "preview_fps": "30", **cfg})
+        w = make({"listen": True, **cfg})
         w.show_tab("preview")
         pv, seen = w.preview, []
         show = pv.show_frame

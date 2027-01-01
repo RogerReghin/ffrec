@@ -71,8 +71,8 @@ msgstr "Mostrar controles da câmera"
 msgid "Preview off"
 msgstr "Prévia desligada"
 
-msgid "▶ Live preview"
-msgstr "▶ Prévia ao vivo"
+msgid "▶ Start preview"
+msgstr "▶ Iniciar prévia"
 
 msgid "■ Stop preview"
 msgstr "■ Parar prévia"
@@ -89,11 +89,11 @@ msgstr "Separar câmera {}"
 msgid "Attach camera {}"
 msgstr "Encaixar câmera {}"
 
-msgid "Preview FPS"
-msgstr "FPS da prévia"
+msgid "Select preview"
+msgstr "Escolher prévia"
 
-msgid "Pictures per second of the preview, not of the recording. A higher number is smoother and uses more CPU. While recording, the preview has the FPS of the recording."
-msgstr "Imagens por segundo da prévia, não da gravação. Um número maior é mais fluido e usa mais CPU. Durante a gravação, a prévia tem o FPS da gravação."
+msgid "Shows the whole video or one camera in this panel. The recording does not change."
+msgstr "Mostra o vídeo inteiro ou uma câmera neste painel. A gravação não muda."
 
 msgid "⏸ Pause Camera {}"
 msgstr "⏸ Pausar câmera {}"
@@ -247,6 +247,24 @@ msgstr "Aparece na próxima prévia ou gravação"
 
 msgid "ffrec preview"
 msgstr "Prévia do ffrec"
+
+msgid "Background"
+msgstr "Fundo"
+
+msgid "Detach all cameras"
+msgstr "Separar todas as câmeras"
+
+msgid "Attach all cameras"
+msgstr "Encaixar todas as câmeras"
+
+msgid "Detach background"
+msgstr "Separar fundo"
+
+msgid "Attach background"
+msgstr "Encaixar fundo"
+
+msgid "ffrec – background"
+msgstr "ffrec – fundo"
 
 msgid "ffrec – camera {}"
 msgstr "ffrec – câmera {}"
@@ -872,8 +890,8 @@ msgstr "O vídeo de fundo não tem som."
 msgid "The background audio has no sound."
 msgstr "O áudio de fundo não tem som."
 
-msgid "Default microphone"
-msgstr "Microfone padrão"
+msgid "System default microphone"
+msgstr "Microfone padrão do sistema"
 
 # ---- Other Sources tab
 
@@ -933,6 +951,9 @@ msgstr "Arquivo de vídeo"
 
 msgid "Audio file"
 msgstr "Arquivo de áudio"
+
+msgid "Camera: {}"
+msgstr "Câmera: {}"
 
 msgid "Network: {}"
 msgstr "Rede: {}"
@@ -2099,8 +2120,11 @@ msgstr "Layout Imagem de fundo"
 msgid "Picture or video"
 msgstr "Imagem ou vídeo"
 
-msgid "Behind the cameras. A video starts again at its end. Its sound is only used when it is chosen below."
-msgstr "Atrás das câmeras. Um vídeo recomeça quando termina. O som dele só é usado quando escolhido abaixo."
+msgid "Behind the cameras: a video file of Other Sources, or any picture or video with Browse. A video starts again at its end. Its sound is chosen on the Audio tab, under Background audio."
+msgstr "Atrás das câmeras: um arquivo de vídeo de Outras fontes, ou qualquer imagem ou vídeo com Procurar. Um vídeo recomeça quando termina. O som dele é escolhido na aba Áudio, em Áudio de fundo."
+
+msgid "No background (black)"
+msgstr "Sem fundo (preto)"
 
 msgid "Clear"
 msgstr "Limpar"
@@ -2134,15 +2158,6 @@ msgstr "Margem (% da largura)"
 
 msgid "Gap between cells (%)"
 msgstr "Espaço entre as células (%)"
-
-msgid "No background audio"
-msgstr "Sem áudio de fundo"
-
-msgid "One of the files in Other Sources. It is mixed with the sounds of the recording, and starts again at its end. The same as \"Background audio\" on the Audio tab."
-msgstr "Um dos arquivos de Outras fontes. Ele é mixado com os sons da gravação e recomeça quando termina. O mesmo que \"Áudio de fundo\" na aba Áudio."
-
-msgid "Its volume, delay and effects are on the Audio and Effects tabs, as for a microphone."
-msgstr "O volume, o atraso e os efeitos dele ficam nas abas Áudio e Efeitos, como em um microfone."
 
 msgid "Camera 1 takes 4/5 of the table; cameras 2-4 take the three small cells in the other 1/5. Use the sliders below to move a camera inside its cell."
 msgstr "A câmera 1 ocupa 4/5 da tabela; as câmeras 2 a 4 ocupam as três células pequenas no outro 1/5. Use os controles abaixo para mover uma câmera dentro da célula."

@@ -57,7 +57,7 @@ r = subprocess.run([sys.executable, "-c", f"import sys; sys.path.insert(0, {str(
 check("1e another system gets a clear message", r.returncode == 1 and r.stderr.strip() == "ffrec does not run on this system yet: it needs Linux or Windows.", r.stderr)
 r = subprocess.run([sys.executable, "-c", "import importlib.util as u; s = u.spec_from_file_location('x', " + repr(str(ROOT / "ffrec.py")) + ");"
                     "m = u.module_from_spec(s); s.loader.exec_module(m); print(m.DEFAULT_MIC)"], cwd=tmp, capture_output=True, text=True)
-check("1f ffrec.py can be loaded from any folder", r.stdout.strip() == "Default microphone", r.stderr)
+check("1f ffrec.py can be loaded from any folder", r.stdout.strip() == "System default microphone", r.stderr)
 
 
 # the connections with the programs that ffrec starts
@@ -147,6 +147,17 @@ check("2k ffmpeg is asked to finish", got.send_signal.call_args == mock.call(sig
 listing = json.dumps([{"name": "alsa_in", "description": "Desk mic", "properties": {}}])
 got = calls(linux.list_microphones, out=listing)
 check("2l the microphones are read from pactl's JSON", ("Desk mic", "alsa_in") in got[0] and len(got[1]) == 1, str(got))
+
+LOOP = "alsa_x.platform-snd_aloop.0."
+DEVICES = [("-", LOOP + "a", "Loopback"), ("(null)", LOOP + "b", "Loopback (2)"), (None, LOOP + "c", "Loopback (3)"), ("Loopback Analog Stereo", LOOP + "d", "Loopback Analog Stereo"),
+           ("Built-in Audio Analog Stereo", LOOP + "e", "Loopback (Built-in Audio Analog Stereo)"), ("-", "alsa_x.usb-1", "alsa_x.usb-1"), ("Null", "alsa_x.usb-2", "alsa_x.usb-2"),
+           (None, "alsa_x.usb-3", "alsa_x.usb-3"), ("Desk mic", "alsa_x.usb-4", "Desk mic"), ("Null-modem mic", "alsa_x.usb-5", "Null-modem mic"), ("Dummy Output", "auto_null", None)]
+for kind, ask in (("Source", linux.list_microphones), ("Sink", linux.list_speakers)):
+    as_json = json.dumps([{"name": n, "description": d} for d, n, _l in DEVICES])
+    as_text = "".join(f"{kind} #{i}\n\tState: IDLE\n\tName: {n}\n" + (f"\tDescription: {d}\n" if d else "") for i, (d, n, _l) in enumerate(DEVICES))
+    for how, out in (("JSON", as_json), ("text", as_text)):
+        got = [x for x in calls(ask, out=out)[0] if x[1] != "default"]
+        check(f"2l2 {kind}, {how}: no device is called null, and a loopback says that it is one", got == [(label, n) for _d, n, label in DEVICES if label], str(got))
 
 # ------------------------------------------------------------------ 3. settings are UTF-8 whatever the system prefers
 with mock.patch.object(ffrec, "PRESETS_FILE", str(tmp / "p.json")):

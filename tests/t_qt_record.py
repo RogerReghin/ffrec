@@ -251,7 +251,7 @@ check("7d it is the camera's picture (red)", img is not None and img.pixelColor(
 pv.get("btn_preview").click()
 check("7e the second press stops it", pump(5, lambda: w.engine.preview_proc is None))
 check("7f the picture is cleared", pv.get("lbl_picture").text() == "Preview off", pv.get("lbl_picture").text())
-check("7g the button says Live preview again", "Live preview" in pv.get("btn_preview").text())
+check("7g the button says Start preview again", "Start preview" in pv.get("btn_preview").text())
 w.close()
 
 # ------------------------------------------------------------------ 8. recording with the preview shown
@@ -396,7 +396,7 @@ check("12e Attach brings it back", e._pv_win is None and "Detach" in pv.get("btn
 menu = pv.get("btn_detach").menu()
 menu.aboutToShow.emit()                                  # (as when the arrow is clicked)
 offered = [a.text() for a in menu.actions()]
-check("12f the arrow offers each camera, not the preview", offered == ["Detach camera 1", "Detach camera 2"], str(offered))
+check("12f the arrow offers each camera, not the preview", offered == ["Detach all cameras", "", "Detach camera 1", "Detach camera 2"], str(offered))
 btn, opened = pv.get("btn_detach"), []
 
 
@@ -426,7 +426,7 @@ w.video.get("cfg_cam2_on").setChecked(True)
 pump(0.1)
 check("12f4 with two again, the menu is back", btn.menu() is menu and btn.property("empty") is False)
 menu.aboutToShow.emit()
-menu.actions()[1].trigger()
+menu.actions()[3].trigger()
 pump(0.2)
 check("12g a camera window opens", 1 in e.cam_win and e.cam_win[1]["win"].isVisible())
 pv.get("btn_preview").click()

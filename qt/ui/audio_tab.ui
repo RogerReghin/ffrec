@@ -74,49 +74,6 @@
     </widget>
    </item>
    <item>
-    <widget class="QGroupBox" name="grp_sys">
-     <property name="title"><string>System sound</string></property>
-     <layout class="QGridLayout" name="grid_sys" columnstretch="0,1,0,0">
-      <item row="0" column="0">
-       <widget class="QLabel" name="label_mon_gain">
-        <property name="text"><string>Volume</string></property>
-       </widget>
-      </item>
-      <item row="0" column="1">
-       <widget class="QSlider" name="cfg_mon_gain">
-        <property name="minimum"><number>0</number></property>
-        <property name="maximum"><number>200</number></property>
-        <property name="singleStep"><number>5</number></property>
-        <property name="pageStep"><number>5</number></property>
-        <property name="value"><number>100</number></property>
-        <property name="orientation"><enum>Qt::Horizontal</enum></property>
-       </widget>
-      </item>
-      <item row="0" column="2">
-       <widget class="QLabel" name="val_mon_gain">
-        <property name="text"><string>100%</string></property>
-       </widget>
-      </item>
-      <item row="0" column="3">
-       <layout class="QHBoxLayout" name="row_delay_mon">
-        <item>
-         <widget class="QLabel" name="label_delay_mon">
-          <property name="text"><string>Delay (ms)</string></property>
-         </widget>
-        </item>
-        <item>
-         <widget class="QSpinBox" name="cfg_mon_delay">
-          <property name="minimum"><number>0</number></property>
-          <property name="maximum"><number>5000</number></property>
-          <property name="singleStep"><number>10</number></property>
-         </widget>
-        </item>
-       </layout>
-      </item>
-     </layout>
-    </widget>
-   </item>
-   <item>
     <widget class="QGroupBox" name="grp_mic1">
      <property name="title"><string>Microphone 1</string></property>
      <layout class="QGridLayout" name="grid_mic1" columnstretch="0,1,0,0">
@@ -177,6 +134,7 @@
    </item>
    <item>
     <widget class="QGroupBox" name="grp_mic2">
+     <property name="collapsed" stdset="0"><bool>true</bool></property>
      <property name="title"><string>Microphone 2</string></property>
      <layout class="QGridLayout" name="grid_mic2" columnstretch="0,1,0,0">
       <item row="0" column="0">
@@ -236,6 +194,7 @@
    </item>
    <item>
     <widget class="QGroupBox" name="grp_mic3">
+     <property name="collapsed" stdset="0"><bool>true</bool></property>
      <property name="title"><string>Microphone 3</string></property>
      <layout class="QGridLayout" name="grid_mic3" columnstretch="0,1,0,0">
       <item row="0" column="0">
@@ -295,6 +254,7 @@
    </item>
    <item>
     <widget class="QGroupBox" name="grp_mic4">
+     <property name="collapsed" stdset="0"><bool>true</bool></property>
      <property name="title"><string>Microphone 4</string></property>
      <layout class="QGridLayout" name="grid_mic4" columnstretch="0,1,0,0">
       <item row="0" column="0">
@@ -354,6 +314,7 @@
    </item>
    <item>
     <widget class="QGroupBox" name="grp_bg_audio">
+     <property name="collapsed" stdset="0"><bool>true</bool></property>
      <property name="title"><string>Background audio</string></property>
      <layout class="QGridLayout" name="grid_bg_audio" columnstretch="0,1,0,0">
       <item row="0" column="0">
@@ -430,6 +391,49 @@
         <property name="wordWrap"><bool>true</bool></property>
         <property name="styleSheet"><string notr="true">color: #b45309;</string></property>
        </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QGroupBox" name="grp_sys">
+     <property name="title"><string>System sound</string></property>
+     <layout class="QGridLayout" name="grid_sys" columnstretch="0,1,0,0">
+      <item row="0" column="0">
+       <widget class="QLabel" name="label_mon_gain">
+        <property name="text"><string>Volume</string></property>
+       </widget>
+      </item>
+      <item row="0" column="1">
+       <widget class="QSlider" name="cfg_mon_gain">
+        <property name="minimum"><number>0</number></property>
+        <property name="maximum"><number>200</number></property>
+        <property name="singleStep"><number>5</number></property>
+        <property name="pageStep"><number>5</number></property>
+        <property name="value"><number>100</number></property>
+        <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       </widget>
+      </item>
+      <item row="0" column="2">
+       <widget class="QLabel" name="val_mon_gain">
+        <property name="text"><string>100%</string></property>
+       </widget>
+      </item>
+      <item row="0" column="3">
+       <layout class="QHBoxLayout" name="row_delay_mon">
+        <item>
+         <widget class="QLabel" name="label_delay_mon">
+          <property name="text"><string>Delay (ms)</string></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QSpinBox" name="cfg_mon_delay">
+          <property name="minimum"><number>0</number></property>
+          <property name="maximum"><number>5000</number></property>
+          <property name="singleStep"><number>10</number></property>
+         </widget>
+        </item>
+       </layout>
       </item>
      </layout>
     </widget>

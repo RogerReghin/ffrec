@@ -71,8 +71,8 @@ msgstr "Mostrar controlos da câmara"
 msgid "Preview off"
 msgstr "Antevisão desligada"
 
-msgid "▶ Live preview"
-msgstr "▶ Antevisão em direto"
+msgid "▶ Start preview"
+msgstr "▶ Iniciar antevisão"
 
 msgid "■ Stop preview"
 msgstr "■ Parar antevisão"
@@ -89,11 +89,11 @@ msgstr "Separar câmara {}"
 msgid "Attach camera {}"
 msgstr "Encaixar câmara {}"
 
-msgid "Preview FPS"
-msgstr "FPS"
+msgid "Select preview"
+msgstr "Escolher antevisão"
 
-msgid "Pictures per second of the preview, not of the recording. A higher number is smoother and uses more CPU. While recording, the preview has the FPS of the recording."
-msgstr "Imagens por segundo da antevisão, não da gravação. Um número maior é mais fluido e usa mais CPU. Durante a gravação, a antevisão tem o FPS da gravação."
+msgid "Shows the whole video or one camera in this panel. The recording does not change."
+msgstr "Mostra o vídeo inteiro ou uma câmara neste painel. A gravação não muda."
 
 msgid "⏸ Pause Camera {}"
 msgstr "⏸ Pausar câmara {}"
@@ -247,6 +247,24 @@ msgstr "Aparece na próxima antevisão ou gravação"
 
 msgid "ffrec preview"
 msgstr "Antevisão do ffrec"
+
+msgid "Background"
+msgstr "Fundo"
+
+msgid "Detach all cameras"
+msgstr "Separar todas as câmaras"
+
+msgid "Attach all cameras"
+msgstr "Encaixar todas as câmaras"
+
+msgid "Detach background"
+msgstr "Separar fundo"
+
+msgid "Attach background"
+msgstr "Encaixar fundo"
+
+msgid "ffrec – background"
+msgstr "ffrec – fundo"
 
 msgid "ffrec – camera {}"
 msgstr "ffrec – câmara {}"
@@ -872,8 +890,8 @@ msgstr "O vídeo de fundo não tem som."
 msgid "The background audio has no sound."
 msgstr "O áudio de fundo não tem som."
 
-msgid "Default microphone"
-msgstr "Microfone predefinido"
+msgid "System default microphone"
+msgstr "Microfone predefinido do sistema"
 
 # ---- Other Sources tab
 
@@ -933,6 +951,9 @@ msgstr "Ficheiro de vídeo"
 
 msgid "Audio file"
 msgstr "Ficheiro de áudio"
+
+msgid "Camera: {}"
+msgstr "Câmara: {}"
 
 msgid "Network: {}"
 msgstr "Rede: {}"
@@ -1108,7 +1129,7 @@ msgid "Start / stop preview"
 msgstr "Iniciar / parar antevisão"
 
 msgid "Show detached preview"
-msgstr "Mostrar antevisão separada"
+msgstr "Abrir antevisão separada"
 
 msgid "Effects are applied to the camera chosen above, in the order of the list, in the preview and in the recording. Tick/untick to try them and use the arrows to reorder. Text, clocks and logos scale with the picture. A green screen replaces the background with a color or a picture (best with even lighting)."
 msgstr "Os efeitos são aplicados à câmara escolhida acima, pela ordem da lista, na antevisão e na gravação. Marque/desmarque para experimentar e use as setas para reordenar. Textos, relógios e logótipos acompanham o tamanho da imagem. Um ecrã verde troca o fundo por uma cor ou imagem (melhor com luz uniforme)."
@@ -2099,8 +2120,11 @@ msgstr "Layout Imagem de fundo"
 msgid "Picture or video"
 msgstr "Imagem ou vídeo"
 
-msgid "Behind the cameras. A video starts again at its end. Its sound is only used when it is chosen below."
-msgstr "Atrás das câmaras. Um vídeo recomeça quando termina. O seu som só é usado quando escolhido abaixo."
+msgid "Behind the cameras: a video file of Other Sources, or any picture or video with Browse. A video starts again at its end. Its sound is chosen on the Audio tab, under Background audio."
+msgstr "Atrás das câmaras: um ficheiro de vídeo de Outras fontes, ou qualquer imagem ou vídeo com Procurar. Um vídeo recomeça quando termina. O seu som é escolhido no separador Áudio, em Áudio de fundo."
+
+msgid "No background (black)"
+msgstr "Sem fundo (preto)"
 
 msgid "Clear"
 msgstr "Limpar"
@@ -2134,15 +2158,6 @@ msgstr "Margem (% da largura)"
 
 msgid "Gap between cells (%)"
 msgstr "Espaço entre as células (%)"
-
-msgid "No background audio"
-msgstr "Sem áudio de fundo"
-
-msgid "One of the files in Other Sources. It is mixed with the sounds of the recording, and starts again at its end. The same as \"Background audio\" on the Audio tab."
-msgstr "Um dos ficheiros de Outras fontes. É misturado com os sons da gravação e recomeça quando termina. O mesmo que \"Áudio de fundo\" no separador Áudio."
-
-msgid "Its volume, delay and effects are on the Audio and Effects tabs, as for a microphone."
-msgstr "O volume, o atraso e os efeitos ficam nos separadores Áudio e Efeitos, como num microfone."
 
 msgid "Camera 1 takes 4/5 of the table; cameras 2-4 take the three small cells in the other 1/5. Use the sliders below to move a camera inside its cell."
 msgstr "A câmara 1 ocupa 4/5 da tabela; as câmaras 2 a 4 ocupam as três células pequenas no outro 1/5. Use os controlos abaixo para mover uma câmara dentro da célula."

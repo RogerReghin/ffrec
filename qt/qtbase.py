@@ -30,6 +30,7 @@ LOG_UI = DEFAULT_UI_DIR / "log_tab.ui"
 VIDEO_UI = DEFAULT_UI_DIR / "video_tab.ui"
 PREVIEW_UI = DEFAULT_UI_DIR / "preview_tab.ui"
 EFFECTS_UI = DEFAULT_UI_DIR / "effects_tab.ui"
+EFFECT_STACK = "effect_stack.ui"         # part of the Effects tab, in the same folder
 CONTROLS_UI = DEFAULT_UI_DIR / "controls_bar.ui"
 IMAGE_UI = DEFAULT_UI_DIR / "image_dialog.ui"
 AREA_UI = DEFAULT_UI_DIR / "area_dialog.ui"
@@ -539,6 +540,7 @@ class SettingsPage(UiPage):
     shown in the label val_<setting> (as a percentage)."""
 
     changed = Signal()               # a value was changed on this tab
+    WHOLE = "Whole video (the complete layout)"
 
     def __init__(self, core, cfg, preset, ui_path, parent=None):
         super().__init__(core, ui_path, parent)
@@ -598,7 +600,7 @@ class SettingsPage(UiPage):
 
     def camera_label(self, i):
         name = self.cfg.get("device", "") if i == 0 else self.extras("cam")[i - 1]["dev"]
-        return f"Camera {i + 1} – {name}"
+        return f"Camera {i + 1} – {self.core.plain_camera(name)}"
 
     def mic_ids(self):
         """The microphones in use: 0 (Microphone 1) and the additional ones (1..3), those that are ticked."""
@@ -631,20 +633,21 @@ class SettingsPage(UiPage):
 
     # ---- the groups that can be closed (dress_group)
     def remember_folds(self):
-        """The groups that were closed are closed again. The window keeps one list for all tabs."""
-        host = getattr(self, "host", None)
-        closed = host._look().get("folded") if hasattr(host, "_look") else None
+        """Every preset has its own list of closed groups. Until someone closes or opens a group in it, those with the property "collapsed" (in
+        the .ui file) start closed, except one that is in use: its "Use" is ticked."""
+        closed = self.cfg.get("folded")
         for name, head in self.folds.items():
-            head.setChecked(not (isinstance(closed, list) and name in closed))
+            box = head.parentWidget()
+            used = any(re.fullmatch(r"cfg_\w+_on", c.objectName()) and c.isChecked() for c in box.findChildren(QCheckBox))
+            head.setChecked(name not in closed if isinstance(closed, list) else not box.property("collapsed") or used)
             head.toggled.connect(lambda _on: self.keep_folds())
 
     def keep_folds(self):
-        host = getattr(self, "host", None)
-        if not hasattr(host, "keep_look"):
-            return
-        old = host._look().get("folded")
-        others = [n for n in old if n not in self.folds] if isinstance(old, list) else []
-        host.keep_look(folded=others + [n for n, h in self.folds.items() if not h.isChecked()])
+        """The state of the groups of all tabs, as it is now."""
+        host, old = getattr(self, "host", None), self.cfg.get("folded")
+        pages = [pg for pg in (host.settings_pages() if hasattr(host, "settings_pages") else []) if pg is not self] + [self]
+        folds = {n: h for pg in pages for n, h in pg.folds.items()}
+        self.cfg["folded"] = [n for n in old or [] if n not in folds] + [n for n, h in folds.items() if not h.isChecked()]
 
     def tell_fold(self, name, used, what):
         """What the title of this group says while it is closed."""

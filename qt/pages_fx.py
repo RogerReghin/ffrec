@@ -1,7 +1,7 @@
 """The Effects tab: picture effects (per camera or for the whole video) and sound effects (per microphone or for the final mix), each as a
-list of effects that can be added, ordered, switched on and off and adjusted. The list itself is built
-in code (its content comes from ffrec's catalogue of effects); the rest of the tab is in
-ui/effects_tab.ui."""
+list of effects that can be added, ordered, switched on and off and adjusted. The tab is ui/effects_tab.ui; the list of effects with its
+buttons is ui/effect_stack.ui, used once for the picture and once for the sound. Only the settings of the selected effect are made in
+code: they come from ffrec's catalog of effects."""
 import json
 import os
 import shutil
@@ -12,7 +12,7 @@ from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QMenu, QPushButton, QSlider,
                                QVBoxLayout, QWidget)
-from qtbase import EFFECTS_UI, ComboBox, SettingsPage, dress_group, even_out, file_kinds, guard_wheel, regional, tr, widget_set
+from qtbase import EFFECT_STACK, EFFECTS_UI, ComboBox, SettingsPage, UiPage, even_out, file_kinds, guard_wheel, regional, tr, widget_set
 
 
 class EffectStackWidget(QWidget):
@@ -20,7 +20,7 @@ class EffectStackWidget(QWidget):
     stores it; `changed` is sent after every change."""
     changed = Signal()
 
-    def __init__(self, core, catalog, presets, load, save, parent=None, learn=None, can_learn=None):
+    def __init__(self, core, catalog, presets, load, save, ui_path, parent=None, learn=None, can_learn=None):
         super().__init__(parent)
         self.learn, self.learned = learn, None   # learn(number of the effect): records a silence for it; (effect, what to say)
         self.can_learn = can_learn               # is there a microphone to learn from?
@@ -31,14 +31,16 @@ class EffectStackWidget(QWidget):
         self.setObjectName("effect_stack")
         col = QVBoxLayout(self)
         col.setContentsMargins(0, 0, 0, 0)
-        top = QHBoxLayout()
-        self.lst = QListWidget()
-        self.lst.setObjectName("lst_effects")
-        self.lst.setMinimumHeight(140)
-        top.addWidget(self.lst, 1)
-        side = QVBoxLayout()
-        self.btn_add = QPushButton(tr("Add"))
-        self.btn_add.setObjectName("btn_fx_add")
+        self.page = page = UiPage(core, ui_path, self)
+        col.addWidget(page.widget)
+        self.lst = self._part("lst_effects", QListWidget)
+        self.grp = self._part("grp_fx_params", QGroupBox)
+        self.head = page.heads["grp_fx_params"]
+        self.form = self.head.parentWidget().findChild(QFormLayout)
+        if self.form is None:
+            raise TypeError("grp_fx_params: a QFormLayout is needed in it")
+        self.lbl_note = self._part("lbl_fx_note", QLabel)
+        self.btn_add = self._part("btn_fx_add", QPushButton)
         self.menu_add = QMenu(self.btn_add)
         groups = {}
         for fid, spec in catalog.items():
@@ -49,39 +51,26 @@ class EffectStackWidget(QWidget):
                 act = sub.addAction(tr(catalog[fid]["label"]))
                 act.triggered.connect(lambda _c=False, f=fid: self.add(f))
         self.btn_add.setMenu(self.menu_add)
-        self.btn_pre = QPushButton(tr("Presets"))
-        self.btn_pre.setObjectName("btn_fx_presets")
+        self.btn_pre = self._part("btn_fx_presets", QPushButton)
         self.menu_pre = QMenu(self.btn_pre)
         for name in presets:
             self.menu_pre.addAction(tr(name)).triggered.connect(lambda _c=False, n=name: self.preset(n))
         self.btn_pre.setMenu(self.menu_pre)
-        side.addWidget(self.btn_add)
-        side.addWidget(self.btn_pre)
         self.btns = []
-        for key, text, fn in (("remove", "Remove", self.remove), ("up", "▲ Up", lambda: self.move_item(-1)),
-                              ("down", "▼ Down", lambda: self.move_item(1)), ("reset", "Reset values", self.reset_sel),
-                              ("clear", "Clear all", self.clear)):
-            b = QPushButton(tr(text))
-            b.setObjectName("btn_fx_" + key)
+        for key, fn in (("remove", self.remove), ("up", lambda: self.move_item(-1)), ("down", lambda: self.move_item(1)),
+                        ("reset", self.reset_sel), ("clear", self.clear)):
+            b = self._part("btn_fx_" + key, QPushButton)
             b.clicked.connect(lambda _c=False, f=fn: f())
-            side.addWidget(b)
             self.btns.append(b)
-        side.addStretch(1)
-        top.addLayout(side)
-        col.addLayout(top)
-        self.grp = QGroupBox(tr("Settings of the selected effect"))
-        self.grp.setObjectName("grp_fx_params")
-        self.form = QFormLayout(self.grp)
-        self.head = dress_group(self.grp)
-        col.addWidget(self.grp)
-        self.lbl_note = QLabel("")
-        self.lbl_note.setObjectName("lbl_fx_note")
-        self.lbl_note.setStyleSheet("color: #b45309;")
-        self.lbl_note.setWordWrap(True)
-        col.addWidget(self.lbl_note)
         self.lst.itemChanged.connect(self._ticked)
         self.lst.currentRowChanged.connect(lambda _r: self.select())
         self.reload()
+
+    def _part(self, name, cls):
+        wd = self.page.need(name, cls)
+        if wd is None:
+            raise RuntimeError(self.page.problems[-1])
+        return wd
 
     # ---- the data
     def reload(self):
@@ -380,7 +369,6 @@ class EffectStackWidget(QWidget):
 class EffectsPage(SettingsPage):
     """Picture effects (Apply to: a camera or the whole video), sound effects (Apply to: a microphone
     or the final mix), ducking and the sound test."""
-    WHOLE = "Whole video (the complete layout)"
     MIX = "Everything recorded (final mix)"
 
     def __init__(self, core, cfg, preset, ui_path=EFFECTS_UI, host=None, parent=None):
@@ -448,9 +436,9 @@ class EffectsPage(SettingsPage):
         host.layout().addWidget(stack_widget)
 
     def after_fill(self):
-        core = self.core
-        self.fx_video = EffectStackWidget(core, core.VFX, core.VFX_PRESETS, self.vfx_load, self.vfx_save)
-        self.fx_sound = EffectStackWidget(core, core.AFX, core.AFX_PRESETS, self.afx_load, self.afx_save, learn=self.on_learn,
+        core, path = self.core, self.ui_path.with_name(EFFECT_STACK)
+        self.fx_video = EffectStackWidget(core, core.VFX, core.VFX_PRESETS, self.vfx_load, self.vfx_save, path)
+        self.fx_sound = EffectStackWidget(core, core.AFX, core.AFX_PRESETS, self.afx_load, self.afx_save, path, learn=self.on_learn,
                                           can_learn=self.has_mic)
         self._put("host_fx_video", self.fx_video)
         self._put("host_fx_sound", self.fx_sound)
