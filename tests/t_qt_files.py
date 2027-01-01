@@ -121,7 +121,7 @@ def close(w):
 def record(w, seconds):
     e = w.engine
     w.controls.get("btn_start").click()
-    if not pump(10, lambda: e.proc is not None):
+    if not pump(10, lambda: e.rec_begun):
         return None
     t0 = time.time()
     pump(seconds)
@@ -828,9 +828,9 @@ def pausing():
     core.media_info("url:" + url)
     w = make({"layout": core.LAYOUT_SIDE, "template": "gone", **MIC, **OWN, "xcams": json.dumps([{"on": True, "dev": "Cam", "res": "Original", "fps": "Original"}])})
     e = w.engine
+    t0 = time.time()                             # (the microphone is in the file while the network camera is still opening)
     w.controls.get("btn_start").click()
-    pump(10, lambda: e.proc is not None)
-    t0 = time.time()
+    pump(10, lambda: e.rec_begun)
     pump(6)
     up[0] = False
     for p in feeders:

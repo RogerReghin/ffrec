@@ -411,12 +411,13 @@ def record(w, seconds=4, during=lambda: None):
     """(the streams of the file, the log)"""
     e = w.engine
     w.controls.get("btn_start").click()
-    if not pump(10, lambda: e.proc is not None):
+    if not pump(10, lambda: e.rec_begun):
         return [], "it did not start"
     pump(20, lambda: e._prog[0] not in (None, "N/A") and not str(e._prog[0]).startswith("00:00:00.0"))
     pump(seconds)
     during()
-    w.controls.get("btn_stop").click()
+    if e.proc is not None:                       # (the menu of the tray icon can have stopped it: the button is Start again then)
+        w.controls.get("btn_start").click()
     pump(30, lambda: e.proc is None and not e.fixing)
     pump(0.3)
     log = w.pages["log"].get("txt_log").toPlainText()
@@ -518,7 +519,7 @@ if PART == "record":
     feed = p.feeds[0]
     dec = feed.dec
     w.engine._stop_preview()
-    check("4l6 and leaves nothing behind", feed.stopped and dec.poll() is not None)
+    check("4l6 and leaves nothing behind", pump(3, lambda: feed.stopped and dec.poll() is not None))
     LATE = 0
     w.close()
 

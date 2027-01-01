@@ -4,11 +4,20 @@
  <widget class="QWidget" name="PreviewTab">
   <layout class="QVBoxLayout" name="layout_root" stretch="0,1">
    <item>
-    <layout class="QHBoxLayout" name="row_top" stretch="0,1,0">
+    <layout class="QHBoxLayout" name="row_top" stretch="0,0,1,0">
      <item>
-      <widget class="QPushButton" name="btn_view">
-       <property name="text"><string>Select preview</string></property>
-       <property name="toolTip"><string>Shows the whole video or one camera in this panel. The recording does not change.</string></property>
+      <widget class="QToolButton" name="btn_preview">
+       <property name="text"><string>▶ Start preview</string></property>
+       <property name="toolTip"><string>Its arrow chooses what this panel shows: the whole video, one camera or the background. The recording does not change.</string></property>
+       <property name="popupMode"><enum>QToolButton::MenuButtonPopup</enum></property>
+       <property name="focusPolicy"><enum>Qt::StrongFocus</enum></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QToolButton" name="btn_detach">
+       <property name="text"><string>⧉ Detach preview</string></property>
+       <property name="popupMode"><enum>QToolButton::MenuButtonPopup</enum></property>
+       <property name="focusPolicy"><enum>Qt::StrongFocus</enum></property>
       </widget>
      </item>
      <item>
@@ -20,6 +29,7 @@
      </item>
      <item>
       <widget class="QPushButton" name="btn_ctl_panel">
+       <property name="own_width" stdset="0"><bool>true</bool></property>
        <property name="text"><string>Hide camera controls</string></property>
       </widget>
      </item>
@@ -32,7 +42,7 @@
      <property name="childrenCollapsible"><bool>false</bool></property>
      <widget class="QWidget" name="panel_left">
       <property name="minimumSize"><size><width>0</width><height>634</height></size></property>
-    <layout class="QVBoxLayout" name="col_left" stretch="1,0,0,0,0,0">
+    <layout class="QVBoxLayout" name="col_left" stretch="1,0,0,0,0">
      <property name="leftMargin"><number>0</number></property>
      <property name="topMargin"><number>0</number></property>
      <property name="rightMargin"><number>0</number></property>
@@ -45,25 +55,6 @@
        <property name="minimumSize"><size><width>420</width><height>260</height></size></property>
        <property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Expanding"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
       </widget>
-     </item>
-     <item>
-      <layout class="QHBoxLayout" name="row_preview_btn">
-       <item>
-        <widget class="QPushButton" name="btn_preview">
-         <property name="text"><string>▶ Start preview</string></property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QToolButton" name="btn_detach">
-         <property name="text"><string>⧉ Detach preview</string></property>
-         <property name="popupMode"><enum>QToolButton::MenuButtonPopup</enum></property>
-         <property name="focusPolicy"><enum>Qt::StrongFocus</enum></property>
-        </widget>
-       </item>
-       <item>
-        <spacer name="spacer_pb"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>12</width><height>20</height></size></property></spacer>
-       </item>
-      </layout>
      </item>
      <item>
       <layout class="QHBoxLayout" name="row_pause">
@@ -94,12 +85,6 @@
      </item>
      <item>
       <layout class="QVBoxLayout" name="col_preview_opt">
-       <item>
-        <widget class="QCheckBox" name="cfg_tray_hide">
-         <property name="text"><string>Automatically hide all windows before recording starts</string></property>
-         <property name="toolTip"><string>ffrec stays in the system tray until the recording ends. Its icon can stop the recording and show the windows. Without a system tray the windows are minimized.</string></property>
-        </widget>
-       </item>
        <item>
         <widget class="QCheckBox" name="cfg_rec_preview">
          <property name="text"><string>Show preview while recording</string></property>

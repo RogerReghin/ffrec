@@ -96,7 +96,7 @@ def make(tray="READY", **cfg):
 
 
 def recording(w, seconds=1.5):
-    pump(9, lambda: w.engine.proc is not None)
+    pump(9, lambda: w.engine.rec_begun)
     pump(seconds)
     return w.engine.proc is not None
 
@@ -116,11 +116,12 @@ TWO = {"xcams": json.dumps([{"on": True, "dev": "CamB", "res": "640x360", "fps":
 # ------------------------------------------------------------------ 1. the checkboxes
 check("1 off in a new preset", core.DEFAULTS["tray_hide"] is False)
 w = make()
-hide, prev = w.preview.get("cfg_tray_hide"), w.preview.get("cfg_rec_preview")
-check("1a it is on the Preview tab, above Show preview while recording", hide is not None and hide.text() == "Automatically hide all windows before recording starts" and w.pages["output"].get("cfg_tray_hide") is None)
+hide, prev = w.controls.get("cfg_tray_hide"), w.preview.get("cfg_rec_preview")
+check("1a it is in the bar at the bottom, and only there", hide is not None and hide.text() == "Automatically hide all windows before recording starts" and not any(p.get("cfg_tray_hide") for p in w.pages.values()))
 w.show_tab("preview")
 pump(0.2)
-check("1b right above", 0 < prev.mapToGlobal(prev.rect().topLeft()).y() - hide.mapToGlobal(hide.rect().topLeft()).y() < 60)
+gap = hide.mapToGlobal(hide.rect().topLeft()).x() - w.controls.get("btn_open").mapToGlobal(w.controls.get("btn_open").rect().topRight()).x()
+check("1b right of Open video", 0 < gap < 25, str(gap))
 check("1c the preview cannot be chosen then, and its choice is kept", hide.isChecked() and not prev.isEnabled() and prev.isChecked())
 hide.setChecked(False)
 check("1d without hiding it can", prev.isEnabled())
@@ -197,8 +198,8 @@ for name, tray, words in (("no tray on this desktop", "FAIL this desktop shows n
     pump(0.2)
     seen = []
     w.hideEvent = lambda ev: seen.append(1)
-    check(f"4b2 {name}: Stop can be used in it", w.controls.get("btn_stop").isEnabled())
-    w.controls.get("btn_stop").click()
+    check(f"4b2 {name}: Stop can be used in it", w.controls.get("btn_start").isEnabled() and w.controls.get("btn_start").property("recording") is True)
+    w.controls.get("btn_start").click()
     check(f"4b3 {name}: at the end all are open again, and the one that was open stayed", ended(w) and pump(2, lambda: shown() == before) and not seen, f"{shown()} {seen}")
     w.engine._close_image_dialog()
     w.close()

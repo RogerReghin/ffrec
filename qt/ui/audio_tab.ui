@@ -16,64 +16,6 @@
     </layout>
    </item>
    <item>
-    <widget class="QGroupBox" name="grp_audio">
-     <property name="title"><string>Audio</string></property>
-     <layout class="QGridLayout" name="gridLayout_audio" columnstretch="0,1,0,0">
-      <item row="0" column="0">
-       <widget class="QLabel" name="label_codec">
-        <property name="text"><string>Sound codec / bitrate</string></property>
-       </widget>
-      </item>
-      <item row="0" column="1" colspan="3">
-       <layout class="QHBoxLayout" name="row_codec">
-        <item>
-         <widget class="QComboBox" name="cfg_acodec">
-          <property name="editable"><bool>false</bool></property>
-         </widget>
-        </item>
-        <item>
-         <widget class="QComboBox" name="cfg_abitrate">
-          <property name="editable"><bool>false</bool></property>
-         </widget>
-        </item>
-        <item>
-         <widget class="QLabel" name="label_audio_delay">
-          <property name="text"><string>Overall audio delay (ms)</string></property>
-         </widget>
-        </item>
-        <item>
-         <widget class="QSpinBox" name="cfg_audio_delay">
-          <property name="toolTip"><string>For all sounds of a recording with a picture, added to the delay of each one. Below 0, the pictures are later.</string></property>
-          <property name="minimum"><number>-2000</number></property>
-          <property name="maximum"><number>2000</number></property>
-          <property name="singleStep"><number>10</number></property>
-         </widget>
-        </item>
-        <item>
-         <spacer name="spacer_codec"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
-        </item>
-       </layout>
-      </item>
-      <item row="1" column="0" colspan="4">
-       <widget class="QCheckBox" name="cfg_auto_sync">
-        <property name="text"><string>Keep video and audio sources in sync automatically</string></property>
-       </widget>
-      </item>
-      <item row="2" column="0" colspan="4">
-       <widget class="QCheckBox" name="cfg_sound_tracks">
-        <property name="toolTip"><string>The first track is the mix, which most players use. After it comes a track for each recorded sound, with its volume and microphone effects but without ducking and master effects. Recordings of only sound in Opus, FLAC or MP3 get a file for each sound.</string></property>
-        <property name="text"><string>Also record each sound in its own track (for video editors)</string></property>
-       </widget>
-      </item>
-      <item row="3" column="0" colspan="4">
-       <widget class="QCheckBox" name="cfg_audio_sys">
-        <property name="text"><string>Record the system sound (when no camera or screen is in use)</string></property>
-       </widget>
-      </item>
-     </layout>
-    </widget>
-   </item>
-   <item>
     <widget class="QGroupBox" name="grp_mic1">
      <property name="title"><string>Microphone 1</string></property>
      <layout class="QGridLayout" name="grid_mic1" columnstretch="0,1,0,0">
@@ -397,14 +339,20 @@
    </item>
    <item>
     <widget class="QGroupBox" name="grp_sys">
+     <property name="collapsed" stdset="0"><bool>true</bool></property>
      <property name="title"><string>System sound</string></property>
      <layout class="QGridLayout" name="grid_sys" columnstretch="0,1,0,0">
-      <item row="0" column="0">
+      <item row="0" column="0" colspan="4">
+       <widget class="QCheckBox" name="cfg_audio_sys">
+        <property name="text"><string>Record the system sound (when no camera or screen is in use)</string></property>
+       </widget>
+      </item>
+      <item row="1" column="0">
        <widget class="QLabel" name="label_mon_gain">
         <property name="text"><string>Volume</string></property>
        </widget>
       </item>
-      <item row="0" column="1">
+      <item row="1" column="1">
        <widget class="QSlider" name="cfg_mon_gain">
         <property name="minimum"><number>0</number></property>
         <property name="maximum"><number>200</number></property>
@@ -414,12 +362,12 @@
         <property name="orientation"><enum>Qt::Horizontal</enum></property>
        </widget>
       </item>
-      <item row="0" column="2">
+      <item row="1" column="2">
        <widget class="QLabel" name="val_mon_gain">
         <property name="text"><string>100%</string></property>
        </widget>
       </item>
-      <item row="0" column="3">
+      <item row="1" column="3">
        <layout class="QHBoxLayout" name="row_delay_mon">
         <item>
          <widget class="QLabel" name="label_delay_mon">
@@ -434,6 +382,73 @@
          </widget>
         </item>
        </layout>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QGroupBox" name="grp_audio">
+     <property name="collapsed" stdset="0"><bool>true</bool></property>
+     <property name="title"><string>Other configurations</string></property>
+     <layout class="QGridLayout" name="gridLayout_audio" columnstretch="0,1,0,0">
+      <item row="0" column="0">
+       <widget class="QLabel" name="label_codec">
+        <property name="text"><string>Sound codec / bitrate</string></property>
+       </widget>
+      </item>
+      <item row="0" column="1" colspan="3">
+       <layout class="QHBoxLayout" name="row_codec">
+        <item>
+         <widget class="QComboBox" name="cfg_acodec">
+          <property name="editable"><bool>false</bool></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QComboBox" name="cfg_abitrate">
+          <property name="editable"><bool>false</bool></property>
+         </widget>
+        </item>
+        <item>
+         <spacer name="spacer_codec"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer>
+        </item>
+       </layout>
+      </item>
+      <item row="1" column="0">
+       <widget class="QLabel" name="label_audio_delay">
+        <property name="text"><string>Mixed audio delay (ms)</string></property>
+       </widget>
+      </item>
+      <item row="1" column="1" colspan="3">
+       <layout class="QHBoxLayout" name="row_audio_delay" stretch="0,1,0">
+        <item>
+         <widget class="QSpinBox" name="cfg_audio_delay">
+          <property name="minimum"><number>-2000</number></property>
+          <property name="maximum"><number>2000</number></property>
+          <property name="singleStep"><number>10</number></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QLabel" name="label_audio_delay_note">
+          <property name="text"><string>Makes all sounds later, in addition to the delay of each one. Below 0, the pictures are later instead. Only for recordings with a picture.</string></property>
+          <property name="wordWrap"><bool>true</bool></property>
+          <property name="styleSheet"><string notr="true">color: gray;</string></property>
+         </widget>
+        </item>
+        <item>
+         <spacer name="spacer_audio_delay"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeType"><enum>QSizePolicy::Fixed</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>20</height></size></property></spacer>
+        </item>
+       </layout>
+      </item>
+      <item row="2" column="0" colspan="4">
+       <widget class="QCheckBox" name="cfg_auto_sync">
+        <property name="text"><string>Keep video and audio sources in sync automatically</string></property>
+       </widget>
+      </item>
+      <item row="3" column="0" colspan="4">
+       <widget class="QCheckBox" name="cfg_sound_tracks">
+        <property name="toolTip"><string>The first track is the mix, which most players use. After it comes a track for each recorded sound, with its volume and microphone effects but without ducking and master effects. Recordings of only sound in Opus, FLAC or MP3 get a file for each sound.</string></property>
+        <property name="text"><string>Also record each sound in its own track (for video editors)</string></property>
+       </widget>
       </item>
      </layout>
     </widget>

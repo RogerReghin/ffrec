@@ -181,8 +181,8 @@ class OutputPage(SettingsPage):
 
 # ---------------------------------------------------------------- the Audio tab
 class AudioPage(SettingsPage):
-    """The Audio tab: sound codec, delay and sync, then a group for the system sound, one for each of the microphones 1 to 4 and one for the
-    background audio."""
+    """The Audio tab: a group for each of the microphones 1 to 4, one for the background audio, one for the system sound, and one for the sound
+    codec, delay and sync."""
     MIC_COMBOS = ("asource", "mic2_src", "mic3_src", "mic4_src")
 
     def __init__(self, core, cfg, preset, ui_path=AUDIO_UI, host=None, parent=None):
@@ -294,12 +294,12 @@ class AudioPage(SettingsPage):
             for f in ("src", "gain", "delay", "hear"):
                 self.enable(f"cfg_mic{n}_{f}", row["on"])
             self.enable(f"val_mic{n}_gain", row["on"])
-            self.tell_fold(f"grp_mic{n}", row["on"], row["src"])
-        self.tell_fold("grp_mic1", mic, self.cfg.get("asource"))
+            self.tell_fold(f"grp_mic{n}", row["on"], row["src"], self.cameras_of_mic(n - 1))
+        self.tell_fold("grp_mic1", mic, self.cfg.get("asource"), self.cameras_of_mic(0))
         self.tell_fold("grp_bg_audio", self.cfg.get("bg_on"), self.mic_name("bg"))
         head = self.folds.get("grp_sys")         # (it has no "Use": a camera asks for it in its Sound list, or the box for only sound)
         if head is not None:
-            head.holds = "" if self.cfg.get("monitor") else tr("not used")
+            head.holds = head.says = "" if self.cfg.get("monitor") else tr("not used")
             head.tell()
         self.fill_background()
         for name in ("cfg_bg_src", "cfg_bg_hear", "cfg_bg_gain", "val_bg_gain", "cfg_bg_delay"):
@@ -561,25 +561,51 @@ class PresetsPage(UiPage):
 
 
 class ControlsPage(SettingsPage):
-    """The bar at the bottom: Start, Stop, Open video and Open folder, and the seconds after Stop. The buttons call the
-    recording code (host.py); the status line and the name of the last file are shown here."""
+    """The bar at the bottom: the button that starts and stops a recording, Open video with Open folder in its menu, and the seconds after
+    Stop. The buttons call the recording code (host.py); the status line and the name of the last file are shown here."""
+    START, STOP = "● Start recording", "■ Stop recording"
 
     def __init__(self, core, host, ui_path=CONTROLS_UI, parent=None):
         self.host = host
         super().__init__(core, host.cfg, host.preset, ui_path, parent)
         guard_wheel(self.widget)
+        btn = self.get("btn_start")
+        if btn is not None:
+            btn.setProperty("texts", [tr(self.START), tr(self.STOP)])       # (the bar does not move when it changes, see even_out)
+            btn.installEventFilter(self)
+        btn = self.get("btn_open")
+        if isinstance(btn, QToolButton):
+            self.open_menu = menu = QMenu(btn)
+            menu.addAction(tr("Open folder")).triggered.connect(lambda _c=False: self.host.engine.open_folder())
+            set_arrow(btn, menu)
+            QShortcut(QKeySequence("Alt+Down"), btn, activated=btn.showMenu, context=Qt.WidgetShortcut)
+
+    def eventFilter(self, obj, ev):
+        """The second click of a double-click does nothing: it would stop what the first one started."""
+        if ev.type() == QEvent.MouseButtonDblClick and obj is self.get("btn_start"):
+            return True
+        return super().eventFilter(obj, ev)
+
+    def show_recording(self, recording, on):
+        btn = self.get("btn_start")
+        if btn is None:
+            return
+        btn.setEnabled(on)
+        if bool(btn.property("recording")) != recording:
+            btn.setText(tr(self.STOP if recording else self.START))
+            btn.setProperty("recording", recording)
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
 
     def on_start(self):
-        self.host.engine.start()
-
-    def on_stop(self):
-        self.host.engine.stop()
+        eng = self.host.engine
+        if eng.proc is None:
+            eng.start()
+        else:
+            eng.stop()
 
     def on_open(self):
         self.host.engine.open_video()
-
-    def on_open_more(self):
-        self.host.engine.open_folder()
 
 
 class Window(QMainWindow):
@@ -984,6 +1010,7 @@ class Window(QMainWindow):
                 self.controls_slot.addWidget(bar.widget)
                 even_out(bar.widget)
                 self.controls = bar
+                self.engine.show_record_button()
                 bar.changed.connect(lambda: self.cross_refresh(bar))
                 self.reloads += 1
         if errors:

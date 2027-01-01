@@ -55,13 +55,13 @@ e, v = w.engine, w.video
 v.get("cfg_hw").setChecked(False)
 record = lambda: " ".join(map(str, e.build_command(str(tmp / "o.mp4"))))
 shape, box = v.get("cfg_shape1"), v.get("cfg_box_s1")
-check("1a a new preset has no shape, and a box of 40% that is not used", all(w.cfg[f"shape{i}"] == "None" and w.cfg[f"box_s{i}"] == "Transparent 40%" for i in (1, 2, 3, 4)) and shape.currentText() == "None"
+check("1a a new preset has no shape, and a box of 60% that is not used", all(w.cfg[f"shape{i}"] == "None" and w.cfg[f"box_s{i}"] == "Transparent 60%" for i in (1, 2, 3, 4)) and shape.currentText() == "None"
       and "drawbox" not in record() and not any(v.get(f"cfg_{x}1").isEnabled() for x in ("box_s", "box_c", "bsize", "round")))
-check("1b the lists", [box.itemText(i) for i in range(box.count())] == ["None"] + [f"Transparent {x}%" for x in (20, 30, 40, 50, 60, 70, 80)] + ["Solid"]
+check("1b the lists", [box.itemText(i) for i in range(box.count())] == ["None"] + [f"Transparent {x}%" for x in (90, 80, 70, 60, 50, 40, 30, 20, 10)] + ["Solid"]
       and [shape.itemText(i) for i in range(shape.count())] == ["None", "Rectangle", "Rounded rectangle", "Ellipse", "Circle", "Picture frame"])
 shape.setCurrentText("Rectangle")
 check("1c a rectangle has its box at once, also around a camera alone", "color=0xffffff@0.4:" in record() and box.isEnabled() and v.get("cfg_box_c1").isEnabled(), record())
-for text, want in (("Solid", "color=0xffffff:"), ("Transparent 20%", "color=0xffffff@0.2:"), ("Transparent 80%", "color=0xffffff@0.8:")):
+for text, want in (("Solid", "color=0xffffff:"), ("Transparent 90%", "color=0xffffff@0.1:"), ("Transparent 80%", "color=0xffffff@0.2:"), ("Transparent 10%", "color=0xffffff@0.9:"), ("Transparent 20%", "color=0xffffff@0.8:")):
     box.setCurrentText(text)
     check(f"1d {text}", want in record(), record())
 shape.setCurrentText("Circle")
@@ -70,7 +70,7 @@ box.setCurrentText("None")
 check("1e2 a cut-out without a box", "alphamerge" in record() and record().count("alphamerge") == 1 and box.isEnabled() and not v.get("cfg_box_c1").isEnabled() and not v.get("cfg_bsize1").isEnabled(), record())
 shape.setCurrentText("Rectangle")
 check("1e3 a rectangle without a box is the whole picture", "drawbox" not in record() and "-filter_complex" not in record(), record())
-box.setCurrentText("Transparent 80%")
+box.setCurrentText("Transparent 20%")
 w.close()
 w = make()
 e, v = w.engine, w.video
@@ -79,23 +79,31 @@ v.get("cfg_shape1").setCurrentText("None")
 check("1g and can be taken away", "drawbox" not in record())
 v.get("cfg_device").setCurrentText("Screen X")
 v.get("cfg_device").setCurrentText("CamA")
-check("1h another camera or a screen changes nothing", w.cfg["shape1"] == "None" and w.cfg["box_s1"] == "Transparent 80%")
+check("1h another camera or a screen changes nothing", w.cfg["shape1"] == "None" and w.cfg["box_s1"] == "Transparent 20%")
 
 # 1i. presets of v1.65.10 and older look as before
 two = json.dumps([{"on": True, "dev": "CamB"}])
 for name, old, want in (
-        ("a camera alone, box never touched", {"box_s1": "Solid", "shape1": "Rectangle", "box_touched": ""}, ("None", "Transparent 40%")),
-        ("a camera alone, box chosen by hand", {"box_s1": "Transparent", "shape1": "Rectangle", "box_touched": "0"}, ("Rectangle", "Transparent 40%")),
-        ("no box", {"box_s1": "None", "shape1": "Rectangle", "box_touched": "0", "layout": core.LAYOUT_PIP, "xcams": two}, ("None", "Transparent 40%")),
+        ("a camera alone, box never touched", {"box_s1": "Solid", "shape1": "Rectangle", "box_touched": ""}, ("None", "Transparent 60%")),
+        ("a camera alone, box chosen by hand", {"box_s1": "Transparent", "shape1": "Rectangle", "box_touched": "0"}, ("Rectangle", "Transparent 60%")),
+        ("no box", {"box_s1": "None", "shape1": "Rectangle", "box_touched": "0", "layout": core.LAYOUT_PIP, "xcams": two}, ("None", "Transparent 60%")),
         ("two cameras joined", {"box_s1": "Solid", "shape1": "Rectangle", "box_touched": "", "layout": core.LAYOUT_SIDE, "xcams": two}, ("Rectangle", "Solid")),
-        ("two cameras in separate files", {"box_s1": "Solid", "shape1": "Rectangle", "box_touched": "", "layout": "Separate files", "xcams": two}, ("None", "Transparent 40%")),
+        ("two cameras in separate files", {"box_s1": "Solid", "shape1": "Rectangle", "box_touched": "", "layout": "Separate files", "xcams": two}, ("None", "Transparent 60%")),
         ("on a background", {"box_s1": "Solid", "shape1": "Rectangle", "layout": core.LAYOUT_BG}, ("Rectangle", "Solid")),
-        ("an ellipse", {"box_s1": "Transparent", "shape1": "Ellipse"}, ("Ellipse", "Transparent 40%")),
+        ("an ellipse", {"box_s1": "Transparent", "shape1": "Ellipse"}, ("Ellipse", "Transparent 60%")),
         ("an ellipse without an outline", {"box_s1": "None", "shape1": "Ellipse"}, ("Ellipse", "None")),
-        ("an empty preset", {}, ("None", "Transparent 40%")),
-        ("a preset of this version", {"look": 2, "shape1": "None", "box_s1": "Solid", "layout": core.LAYOUT_BG}, ("None", "Solid"))):
+        ("an empty preset", {}, ("None", "Transparent 60%")),
+        ("v1.66.0, an almost invisible box", {"look": 2, "shape1": "Circle", "box_s1": "Transparent 20%"}, ("Circle", "Transparent 80%")),
+        ("v1.66.0, an almost solid one", {"look": 2, "shape1": "Circle", "box_s1": "Transparent 80%"}, ("Circle", "Transparent 20%")),
+        ("v1.66.0, a solid one", {"look": 2, "shape1": "Circle", "box_s1": "Solid"}, ("Circle", "Solid")),
+        ("v1.66.0, none", {"look": 2, "shape1": "Circle", "box_s1": "None"}, ("Circle", "None")),
+        ("this version stays as it is", {"look": 3, "shape1": "Circle", "box_s1": "Transparent 80%"}, ("Circle", "Transparent 80%")),
+        ("a preset of this version", {"look": 3, "shape1": "None", "box_s1": "Solid", "layout": core.LAYOUT_BG}, ("None", "Solid"))):
     cfg = w._cfg_of({"presets": {"X": old}}, "X")
-    check(f"1i an older preset: {name}", (cfg["shape1"], cfg["box_s1"]) == want and cfg["look"] == 2, f"{cfg['shape1']} {cfg['box_s1']}")
+    check(f"1i an older preset: {name}", (cfg["shape1"], cfg["box_s1"]) == want and cfg["look"] == 3, f"{cfg['shape1']} {cfg['box_s1']}")
+
+cfg = w._cfg_of({"presets": {"X": {"look": 2, "box_s1": "Transparent 30%", "box_s4": "Transparent 70%"}}}, "X")
+check("1j all four boxes are converted, once", (cfg["box_s1"], cfg["box_s4"]) == ("Transparent 70%", "Transparent 30%") and w._cfg_of({"presets": {"X": dict(cfg)}}, "X")["box_s1"] == "Transparent 70%")
 
 # 2. a background picture sets the size of the video
 pic = tmp / "bg.png"

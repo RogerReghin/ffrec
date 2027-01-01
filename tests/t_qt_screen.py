@@ -171,7 +171,7 @@ if case == "reselect":
     sys.exit(1 if fails else 0)
 
 c.get("btn_start").click()
-check("Start launches ffmpeg", until(lambda: e.proc is not None, 30), str(win.log_lines[-4:]))
+check("Start launches ffmpeg", until(lambda: e.rec_begun, 30), str(win.log_lines[-4:]))
 pump(1.0)
 t0 = time.time()
 if case == "x11kill":
@@ -179,7 +179,7 @@ if case == "x11kill":
     e.proc.send_signal(signal.SIGKILL)
 if case == "manual":
     pump(2.0)
-    c.get("btn_stop").click()
+    c.get("btn_start").click()
 if case == "tray":
     check("the window is hidden while the tray icon is there", until(lambda: e.tray_hidden, 10) and not win.isVisible())
 check("the recording ends", until(lambda: e.proc is None, 60), str(win.log_lines[-4:]))
@@ -213,7 +213,7 @@ if case == "tray":
     check("the tray helper started", any("Recording in the background" in l or "tray" in l.lower() for l in win.log_lines), str(win.log_lines[-6:]))
     check("choosing Stop in the tray menu ended the recording", dur is not None and dur > 2, str(dur))
     check("the tray icon is gone and the window is back", e.tray is None and win.isVisible())
-check("Start is available again", c.get("btn_start").isEnabled() and not c.get("btn_stop").isEnabled())
+check("Start is available again", c.get("btn_start").isEnabled() and not c.get("btn_start").property("recording"))
 e.shutdown()
 win.close()
 if watcher:

@@ -243,7 +243,7 @@ else:
         return sum(ds) / len(ds) / 3
 
     e.start()
-    pump(15, lambda: e.proc is not None)
+    pump(15, lambda: e.rec_begun)
     pump(2)
     pv.refresh()
     check("4c while recording it cannot be changed", not pv.get("btn_area").isEnabled() and e.grab_screen(lambda *a: None) is False)

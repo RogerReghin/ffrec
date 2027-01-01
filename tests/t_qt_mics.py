@@ -229,7 +229,7 @@ for rec in (False, True):
     w = make(listen=True, listen_rec=rec, mic_hear=True, listen_dev="head", monitor=True, aud1=core.AUD_MICS_SYS, mic_gain=100)
     twice = "twice" in w.preview.get("lbl_listen_note").text()
     w.controls.get("btn_start").click()
-    pump(8, lambda: w.engine.proc is not None)
+    pump(8, lambda: w.engine.rec_begun)
     pump(2.5)
     check(f"3a {name}: what is heard", (len(heard()) >= 2 if rec else mics == []), str(mics))
     check(f"3b {name}: the warning about the system sound", twice == rec and any("has it twice" in x for x in w.log_lines) == rec)

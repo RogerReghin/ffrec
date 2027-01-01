@@ -9,7 +9,7 @@ from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import QCheckBox, QLabel, QMenu, QSizePolicy, QSplitter, QToolButton
 from qtbase import (QComboBox, QFileDialog, QGridLayout, QPushButton, QSlider, QVBoxLayout, control_height,
-                    QWidget, SettingsPage, VIDEO_UI, PREVIEW_UI, OpenFilter, file_kinds, least_width, tr, widget_get, widget_set)
+                    QWidget, SettingsPage, VIDEO_UI, PREVIEW_UI, OpenFilter, file_kinds, least_width, set_arrow, tr, widget_get, widget_set)
 
 
 def fill_combo(cb, items, data=None):
@@ -724,16 +724,19 @@ class VideoPage(EnginePage):
         self.show("box_places", pip)
         for n in (1, 2, 3, 4):
             self.show(f"host_pos{n}", pip)
-            self.show(f"label_pos{n}", pip)
+        free = bool(cfg.get("free_move"))
         title = self.heads.get("grp_pip")
         if title is not None:
-            title.rename(tr("Picture-in-picture places / position inside the cell" if pip
-                            else "Position inside the cell"))
+            title.rename(tr(("Picture-in-picture places / position" if free else "Picture-in-picture places / position inside the cell") if pip else
+                            "Position" if free else "Position inside the cell"))
         self.say("lbl_pip_note", (
-            "One camera can fill the picture; the others sit on it as small insets. Two cameras cannot "
-            "share a place. The sliders move a camera inside its place." if pip else
-            "The sliders move a camera inside its cell of the table.") if lay in (core.LAYOUT_PIP, core.LAYOUT_BG) else "")
+            "One camera can fill the picture; the others sit on it as small insets. Two cameras cannot share a place. " if pip else "") + (
+            "The sliders move a camera to any place in the video. At 0% it is in the middle of its own place." if free else
+            "The sliders move a camera inside its place. One that is as wide or as high as its place cannot move that way."))
         bg_on = lay == core.LAYOUT_BG
+        self.say("lbl_bg_help", "Every camera has its own cell: Camera 1 top left, Camera 2 top right, Camera 3 bottom left, Camera 4 bottom right."
+                 if cfg.get("bg_arr") == core.BG_ARRANGEMENTS[5] else
+                 "Camera 1 takes 4/5 of the table; cameras 2-4 take the three small cells in the other 1/5.")
         for name in ("cfg_bg_image", "btn_bg_browse", "btn_bg_clear", "cfg_bg_margin", "cfg_bg_gap",
                      "cfg_bg_arr", "cfg_bg_size"):
             self.enable(name, bg_on)
@@ -762,7 +765,8 @@ class VideoPage(EnginePage):
         bw = "Cameras on the same USB controller share its bandwidth."
         if lay == core.LAYOUT_BG:
             return (("Background image layout: the cameras sit on the picture in a table (see the Layout "
-                     "tab). Camera 1 is the big one. " if any_cam else
+                     "tab). Camera 1 is the big one. " if any_cam and self.cfg.get("bg_arr") != core.BG_ARRANGEMENTS[5] else
+                     "Background image layout: the cameras sit on the picture in a table (see the Layout tab). " if any_cam else
                      "Background image layout: camera 1 sits in the center of the table on the picture "
                      "(see the Layout tab). Tick Use on Camera 2, 3 or 4 to add more cameras. ") + bw)
         if not self.camera_ids():
@@ -840,6 +844,8 @@ class PreviewPage(EnginePage):
         self.keep_later = QTimer(singleShot=True)
         self.keep_later.timeout.connect(self.keep_bar)
         super().__init__(core, cfg, preset, ui_path, parent)
+        if self.get("btn_ctl_panel") is not None:        # (the row does not move when it changes, see button_width)
+            self.get("btn_ctl_panel").setProperty("texts", [tr("Hide camera controls"), tr("Show camera controls")])
 
     # ---- per-camera storage
     def camcfg(self):
@@ -1183,7 +1189,9 @@ class PreviewPage(EnginePage):
             getattr(eng, method)(*args)
 
     def on_preview(self):
-        self.run("toggle_preview", "The live preview")
+        eng = self.engine()
+        if eng is None or eng.btn_preview.on:
+            self.run("toggle_preview", "The live preview")
 
     def on_detach(self):
         self.run("toggle_detach", "Detaching the preview")
@@ -1199,17 +1207,25 @@ class PreviewPage(EnginePage):
 
     # ---- what the panel shows: the whole video, one camera or the background
     def add_view_menu(self):
-        btn, lbl = self.get("btn_view"), self.get("lbl_view")
-        if isinstance(btn, QPushButton):
+        btn, lbl = self.get("btn_preview"), self.get("lbl_view")
+        if isinstance(btn, QToolButton):
             self.view_menu = menu = QMenu(btn)
             menu.setToolTipsVisible(True)
             menu.aboutToShow.connect(lambda: self.fill_view_menu(menu))
-            btn.setMenu(menu)
+            QShortcut(QKeySequence("Alt+Down"), btn, activated=btn.showMenu, context=Qt.WidgetShortcut)
         if isinstance(lbl, QLabel):
             lbl.installEventFilter(self)
 
-    def on_view(self):
-        """(its menu opens by itself)"""
+    def show_preview_button(self):
+        """Start preview, and its arrow: what the panel shows can also be chosen during a recording, when the preview cannot be started."""
+        btn, eng = self.get("btn_preview"), self.engine()
+        if btn is None or eng is None:
+            return
+        on = eng.btn_preview.on
+        pick = bool(eng.parts()) and not eng.test_proc and (on or eng.proc is not None)
+        btn.setEnabled(on or pick)
+        if isinstance(btn, QToolButton):
+            set_arrow(btn, self.view_menu if pick else None, half=pick and not on)
 
     def fill_view_menu(self, menu):
         menu.clear()
@@ -1242,10 +1258,10 @@ class PreviewPage(EnginePage):
         i = eng._tested if eng._tested is not None else eng.view_cam()
         if i is None and len(ids) == 1 and self.cfg.get("layout") != self.core.LAYOUT_BG:
             i = ids[0]                               # (the only camera is the whole video)
-        text = "" if not ids else tr(self.view_label(i))
+        text = "" if not ids else tr("Previewing: {}", tr(self.view_label(i)))
         lbl.setToolTip(text)
         lbl.setText(lbl.fontMetrics().elidedText(text, Qt.ElideRight, lbl.width()))
-        self.enable("btn_view", bool(eng.parts()) and not eng.test_proc)
+        self.show_preview_button()
 
     def fill_detach_menu(self, menu):
         menu.clear()
@@ -1351,11 +1367,8 @@ class PreviewPage(EnginePage):
         cams = [key for key, _text in eng.detach_menu_items()] if eng is not None else []
         self.enable("btn_detach", eng is None or any(not eng.window_locked(key) for key in ("preview", *cams)))
         btn = self.get("btn_detach")
-        if isinstance(btn, QToolButton) and btn.property("empty") != (not cams):
-            btn.setMenu(self.detach_menu if cams else None)
-            btn.setProperty("empty", not cams)       # (its arrow is gray then)
-            btn.style().unpolish(btn)
-            btn.style().polish(btn)
+        if isinstance(btn, QToolButton):
+            set_arrow(btn, self.detach_menu if cams else None)
         wd = self.get("btn_reselect")
         if wd is not None:
             screen = eng is not None and eng.src_kind() == "wayland" and self.ctl == 0

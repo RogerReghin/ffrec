@@ -14,7 +14,7 @@ from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpinBox, QApplication, QCheckBox, QComboBox,
                                QColorDialog, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget,
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit,
-                               QGroupBox, QPushButton, QScrollArea, QSlider, QSpinBox, QStyledItemDelegate, QTabWidget, QToolButton, QTreeWidget, QVBoxLayout, QWidget)
+                               QGroupBox, QPushButton, QScrollArea, QSlider, QSpinBox, QStyle, QStyledItemDelegate, QStyleOptionButton, QStylePainter, QTabWidget, QToolButton, QTreeWidget, QVBoxLayout, QWidget)
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -297,6 +297,26 @@ class NameDelegate(QStyledItemDelegate):
         editor.setGeometry(option.rect)
 
 
+def set_arrow(btn, menu, half=False):
+    """The menu behind the arrow of this button; None: the arrow is gray and opens nothing. half: only the arrow can be used."""
+    now = (menu is None, bool(half))
+    if (btn.property("empty"), bool(btn.property("half"))) != now:
+        btn.setMenu(menu)
+        btn.setProperty("empty", now[0])
+        btn.setProperty("half", now[1])
+        btn.style().unpolish(btn)
+        btn.style().polish(btn)
+
+
+def button_width(b):
+    """The width `b` needs, also for the other texts it can have (its property `texts`)."""
+    width, texts = b.sizeHint().width(), b.property("texts")
+    if texts:
+        fm = b.fontMetrics()
+        width += max(fm.horizontalAdvance(t) for t in texts) - fm.horizontalAdvance(b.text()) + 1        # (+ 1: widths are rounded)
+    return width
+
+
 def even_out(root, height=None):
     """Controls of one group get the same size, whatever their text or symbols need: one height
     everywhere; one width for the buttons of a row, and for the short lists and number boxes of a group
@@ -315,8 +335,11 @@ def even_out(root, height=None):
         row = [w for w in widgets if w.parentWidget() is box and lay.indexOf(w) >= 0]
         if isinstance(lay, QHBoxLayout):
             btns = [w for w in row if isinstance(w, QPushButton) or isinstance(w, QToolButton) and w.popupMode() == QToolButton.MenuButtonPopup]
+            for w in [b for b in btns if b.property("own_width")]:      # (a long text that must not make the others wide)
+                btns.remove(w)
+                w.setMinimumWidth(button_width(w))
             for w in btns:
-                w.setMinimumWidth(max(b.sizeHint().width() for b in btns))
+                w.setMinimumWidth(max(button_width(b) for b in btns))
         inside = [x for x in lay.children() if isinstance(x, QLayout)]
         if lay.objectName().startswith("row_") and lay.count() > len(row) + len(inside):     # it has a spacer
             fields.setdefault(box, []).extend(w for w in row if isinstance(w, (QComboBox, QAbstractSpinBox)))
@@ -418,10 +441,20 @@ def is_collapsible(box):
     return box.property("collapsible") is not False
 
 
+class FoldButton(QPushButton):
+    """The title of a group. A text that does not fit ends with "…"."""
+
+    def paintEvent(self, _ev):
+        opt = QStyleOptionButton()
+        self.initStyleOption(opt)
+        opt.text = self.fontMetrics().elidedText(opt.text, Qt.ElideRight, self.width() - self.iconSize().width() - 22)
+        QStylePainter(self).drawControl(QStyle.CE_PushButton, opt)
+
+
 def dress_group(box):
     """Give this group box the title of ffrec, inside the frame. A click on it shows or hides what is in the group, when that is allowed (see
     is_collapsible): otherwise its arrow is gray. Returns the title, a button that is checked while the group is open."""
-    head, body = QPushButton(), QWidget()
+    head, body = FoldButton(), QWidget()
     head.setObjectName("fold_" + box.objectName().removeprefix("grp_"))
     head.setProperty("fold", True)
     box.setProperty("dressed", True)
@@ -435,7 +468,7 @@ def dress_group(box):
     margins = body.layout().contentsMargins()
     margins.setTop(2)
     body.layout().setContentsMargins(margins)
-    head.title, head.holds = box.title(), ""
+    head.title, head.holds, head.says = box.title(), "", ""        # (what it says after its name while it is closed, and while it is open)
     box.setTitle("")
     col = QVBoxLayout(box)
     col.setContentsMargins(0, 0, 0, 0)
@@ -445,22 +478,26 @@ def dress_group(box):
 
     def tell():                                  # a closed group says what is in it, see tell_fold
         head.setAccessibleName(head.title)
-        head.setText((head.title if head.isChecked() or not head.holds else f"{head.title}: {head.holds}").replace("&", "&&"))
+        more = head.says if head.isChecked() else head.holds
+        text = f"{head.title}: {more}" if more else head.title
+        head.setText(text.replace("&", "&&"))
+        head.setToolTip(text if len(text) > 60 else "")
+        head.keep_width()
 
     def rename(title):
         head.title = title
         tell()
     head.tell, head.rename = tell, rename
-    tell()
 
-    def keep_width():                            # closed, it is as wide as when it is open: nothing else moves
+    def keep_width():                            # closed, it is as wide as when it is open, and what the title says makes nothing wider
         write = head.fontMetrics().horizontalAdvance
         name = least_width(head) - write(head.text().replace("&&", "&")) + write(head.title)     # (without what a closed group says)
-        width = 0 if head.isChecked() else max(name, least_width(body)) + box.width() - box.contentsRect().width()
+        width = 0 if head.isChecked() and not head.says else max(name, least_width(body)) + box.width() - box.contentsRect().width()
         if box.minimumWidth() != width:
             box.setMinimumWidth(width)
     head.keep_width = keep_width
-    head.toggled.connect(lambda on: (body.setVisible(on), keep_width(), tell()))
+    tell()
+    head.toggled.connect(lambda on: (body.setVisible(on), tell()))
     return head
 
 
@@ -611,6 +648,11 @@ class SettingsPage(UiPage):
             return str(self.cfg.get("bg_src", "")).removeprefix("url:")
         return self.cfg.get("asource", "") if i == 0 else self.extras("mic")[i - 1]["src"]
 
+    def cameras_of_mic(self, i):
+        """The cameras in use whose Sound (Video tab) has microphone i: that one, or a mix of the selected microphones."""
+        want = ("mix", "mics", "mic" if i == 0 else f"x{i - 1}")
+        return [c for c in self.camera_ids() if self.core.AUDIO_KEYMAP.get(self.cfg.get(f"aud{c + 1}")) in want]
+
     def bg_choices(self):
         """What can be the background audio: the audio files and video files of Other Sources, and the sound of the background video when
         there is one. A choice that is no longer there stays in the list, and bg_note says why it cannot be used."""
@@ -649,11 +691,15 @@ class SettingsPage(UiPage):
         folds = {n: h for pg in pages for n, h in pg.folds.items()}
         self.cfg["folded"] = [n for n in old or [] if n not in folds] + [n for n, h in folds.items() if not h.isChecked()]
 
-    def tell_fold(self, name, used, what):
-        """What the title of this group says while it is closed."""
+    def tell_fold(self, name, used, what, users=()):
+        """What the title of this group says while it is closed. `users`: the cameras that use it, also named while it is open."""
         head = self.folds.get(name)
         if head is not None:
             head.holds = (self.core.shorten(tr(what or ""), 50) or tr("nothing chosen")) if used else tr("not used")
+            cams = ", ".join(tr(self.camera_label(i)) for i in users) if used else ""
+            head.says = tr("used by {}", cams) if cams else ""
+            if cams:
+                head.holds += " → " + cams
             head.tell()
 
     def get_setting(self, key):

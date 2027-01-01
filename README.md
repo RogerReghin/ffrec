@@ -116,7 +116,7 @@ start from a preset.
 ### Preview
 
 - A live preview of the joined picture, with the FPS of the main camera. It can stay on during the recording.
-- *Select preview* shows the whole video, one camera alone, or the background alone.
+- The arrow of *Start preview* shows the whole video, one camera alone, or the background alone.
 - The preview, each camera and the background can be detached into windows of their own, all cameras also at once.
 
 ### Encoding and files
@@ -228,7 +228,7 @@ python3 -m venv --system-site-packages .venv
    (Video tab).
 3. **Preview tab:** press *Start preview* to check the picture. For a screen, *Select area…* records only a part of it.
 4. **Output tab:** choose the folder and the name of the files. Without a choice, they go to your Videos folder.
-5. Press **Start recording**, and **Stop** at the end. *Open video* plays the result.
+5. Press **Start recording**, and the same button, now **Stop recording**, at the end. *Open video* plays the result.
 
 **Only sound:** untick *Use* on all cameras (Video tab), and choose the type of file under *Sound codec* (Audio tab). There you can also tick the system sound.
 

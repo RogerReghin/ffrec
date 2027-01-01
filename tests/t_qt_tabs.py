@@ -242,7 +242,7 @@ started = []
 win.engine.start = lambda: started.append(1)
 win.controls.get("btn_start").click()
 check("7b the Start button starts the recording code", started == [1])
-check("7c Stop and Open are off", not win.controls.get("btn_stop").isEnabled() and not win.controls.get("btn_open").isEnabled())
+check("7c it is no Stop button, and Open is off", not win.controls.get("btn_start").property("recording") and not win.controls.get("btn_open").isEnabled())
 win.save_current()
 saved = json.loads(PRES.read_text())["presets"]["Work"]
 check("7d Save writes the settings of every tab", saved.get("res") == "1280x720" and "vfx" in saved and "afx_mic" in saved
@@ -280,7 +280,7 @@ check("8c every cfg_ name is a setting of ffrec", not unknown, str(unknown))
 
 # ------------------------------------------------ groups that can be closed
 store()
-START = ["grp_cam2", "grp_cam3", "grp_cam4", "grp_mic2", "grp_mic3", "grp_mic4", "grp_bg_audio", "grp_zoom", "grp_focus"]       # closed in a new preset
+START = ["grp_cam2", "grp_cam3", "grp_cam4", "grp_audio", "grp_sys", "grp_mic2", "grp_mic3", "grp_mic4", "grp_bg_audio", "grp_zoom", "grp_focus", "grp_stream", "grp_more"]       # closed in a new preset
 w3 = window()
 w3.show_tab("preview")
 w3.show()
@@ -297,9 +297,9 @@ fixed = [h for h in heads if h.property("fixed")]
 high = lambda h: max(h.sizeHint().height(), h.minimumHeight())
 check("10a3 all can be closed, but for those with collapsible = false", sorted(h.objectName() for h in fixed) == ["fold_pictures", "fold_when"] and not any(h.isEnabled() for h in fixed) and all(h.isChecked() for h in fixed), str([h.objectName() for h in fixed]))
 check("10a4 the titles are as high with an arrow as without", max(map(high, heads)) - min(map(high, heads)) <= 2, str({h.objectName(): high(h) for h in heads}))
-w3.pages["output"].folds["grp_stream"].click()
-check("10a5 a group of the Output tab closes and opens", w3.pages["output"].get("cfg_stream_on").isHidden() is False and not w3.pages["output"].folds["grp_stream"].isChecked() and sorted(w3.cfg["folded"]) == sorted(["grp_stream"] + START), str(w3.cfg["folded"]))
-w3.pages["output"].folds["grp_stream"].click()
+w3.pages["output"].folds["grp_output"].click()
+check("10a5 a group of the Output tab closes and opens", w3.pages["output"].get("cfg_folder").isHidden() is False and not w3.pages["output"].folds["grp_output"].isChecked() and sorted(w3.cfg["folded"]) == sorted(["grp_output"] + START), str(w3.cfg["folded"]))
+w3.pages["output"].folds["grp_output"].click()
 def pump(seconds):
     end = time.time() + seconds
     while time.time() < end:
@@ -354,6 +354,18 @@ check("10a10 without an effect", head.text() == "Settings of the selected effect
 check("10a11 the sound effects have a group of their own", w3.effects.folds["grp_fx_sound"].isChecked() and sorted(w3.cfg["folded"]) == sorted(["grp_fx_video"] + START), str(w3.cfg["folded"]))
 head.click()
 
+
+def rest(stack):
+    """Wait until nothing moves any more (a busy computer needs longer)."""
+    same, was = 0, None
+    for _ in range(200):
+        pump(0.01)
+        now = (w3.height(), stack.lst.geometry().getRect(), stack.grp.geometry().getRect())
+        same, was = (same + 1 if now == was else 0), now
+        if same == 3:
+            break
+
+
 # nothing above the settings moves when another effect is selected, in a low and in a high window
 before = w3.size()
 for tab, stack, catalog in ((0, w3.effects.fx_video, w3.core.VFX), (1, w3.effects.fx_sound, w3.core.AFX)):
@@ -362,11 +374,11 @@ for tab, stack, catalog in ((0, w3.effects.fx_video, w3.core.VFX), (1, w3.effect
     stack.fill(0)
     for high in (600, 800, 1000):
         w3.resize(1150, high)
-        pump(0.1)
+        rest(stack)
         lists, groups, right = set(), set(), set()
         for k in range(len(stack.stack)):
             stack.lst.setCurrentRow(k)
-            pump(0.03)
+            rest(stack)
             lists.add(stack.lst.geometry().getRect())
             groups.add((stack.grp.x(), stack.grp.y(), stack.grp.width()))
             right.add(stack.parentWidget().parentWidget().width() - stack.parentWidget().geometry().right())
@@ -390,18 +402,57 @@ check("10c a click on the title closes one", not w3.audio.get("cfg_mic2_src").is
 check("10d its title says that it is not used", w3.audio.folds["grp_mic2"].text() == "Microphone 2: not used" and w3.audio.folds["grp_mic3"].text() == "Microphone 3")
 w3.audio.set_value("mic2_src", w3.audio.mic_labels[-1])
 w3.audio.set_value("mic2_on", True)
-check("10e or what it is", w3.audio.folds["grp_mic2"].text() == "Microphone 2: " + w3.audio.mic_labels[-1].replace("&", "&&"), w3.audio.folds["grp_mic2"].text())
-head, sound = w3.audio.folds["grp_sys"], w3.video.get("cfg_aud1")
+head, name, kept = w3.audio.folds["grp_mic2"], w3.core.shorten(w3.audio.mic_labels[-1], 50), w3.cfg["aud1"]
+label = w3.audio.camera_label(0)
+told = {}
+for what in ("None", "Microphone 1", "Microphone 2", w3.core.AUD_MICS, w3.core.AUD_MICS_SYS, "System sound"):
+    w3.video.set_value("aud1", what)
+    app.processEvents()
+    told[what] = head.text().replace("&&", "&")
+both = ("Microphone 2", w3.core.AUD_MICS, w3.core.AUD_MICS_SYS)
+check("10e or what it is, and which camera uses it", told == {k: f"Microphone 2: {name}" + (f" → {label}" if k in both else "") for k in told}, str(told))
 head.click()
+wide = w3.minimumSizeHint().width()
+check("10e0 open, nothing while no camera uses it", head.isChecked() and head.text() == "Microphone 2", head.text())
+w3.video.set_value("aud1", "Microphone 2")
+app.processEvents()
+check("10e1 and the camera", head.text().replace("&&", "&") == f"Microphone 2: used by {label}" and w3.minimumSizeHint().width() == wide, f"{head.text()} {wide} {w3.minimumSizeHint().width()}")
+w3.video.set_value("cam2_on", True)
+w3.video.set_value("aud2", w3.core.AUD_MICS)
+app.processEvents()
+check("10e1b two cameras", head.text().replace("&&", "&") == f"Microphone 2: used by {label}, {w3.audio.camera_label(1)}" and w3.minimumSizeHint().width() == wide, f"{head.text()} {wide} {w3.minimumSizeHint().width()}")
+w3.video.set_value("cam2_on", False)
+w3.audio.set_value("mic2_on", False)
+app.processEvents()
+check("10e1c not in use, no camera", head.text() == "Microphone 2", head.text())
+w3.audio.set_value("mic2_on", True)
+head.click()
+w3.video.set_value("aud1", kept)
+app.processEvents()
+head, sound = w3.audio.folds["grp_sys"], w3.video.get("cfg_aud1")
+head.setChecked(False)
 was, said = w3.cfg["aud1"], []
 for what in ("None", "System sound", w3.core.AUD_MICS_SYS, w3.core.AUD_MICS):
     w3.video.set_value("aud1", what)
     app.processEvents()
     said.append(head.text())
 check("10e2 the system sound says it when no camera uses it", said == ["System sound: not used", "System sound", "System sound", "System sound: not used"], str(said))
-w3.video.set_value("aud1", was)
 head.click()
-check("10e3 not while it is open", head.isChecked() and head.text() == "System sound", head.text())
+check("10e3 also while it is open", head.isChecked() and head.text() == "System sound: not used", head.text())
+w3.video.set_value("aud1", "System sound")
+app.processEvents()
+check("10e4 and not when one uses it", head.text() == "System sound", head.text())
+w3.video.set_value("aud1", was)
+box = w3.audio.get("cfg_audio_sys")
+check("10e5 the box for recordings of only sound is in this group", head.parentWidget().isAncestorOf(box) and not box.isEnabled())
+w3.video.get("chk_cam1_use").setChecked(False)
+app.processEvents()
+box.setChecked(True)
+app.processEvents()
+check("10e6 and ticking it uses the system sound", box.isEnabled() and head.text() == "System sound", head.text())
+box.setChecked(False)
+w3.video.get("chk_cam1_use").setChecked(True)
+app.processEvents()
 w3.video.folds["grp_cam1"].click()
 w3.preview.folds["grp_flip"].click()
 check("10f so does a camera", w3.video.folds["grp_cam1"].text() == "Camera 1: " + w3.core.shorten(w3.cfg["device"], 50), w3.video.folds["grp_cam1"].text())
@@ -428,11 +479,11 @@ check("10k the other preset still has its own", shut(w3) == mine, f"{shut(w3)} {
 w3.load_preset(new)
 check("10l and back", shut(w3) == sorted(set(START) - {"grp_mic3"}), str(shut(w3)))
 s = core.load_store()
-s["presets"]["Older"] = {"xcams": json.dumps([{"on": True, "dev": "x"}]), "xmics": json.dumps([{"on": False}, {"on": True}])}
+s["presets"]["Older"] = {"xcams": json.dumps([{"on": True, "dev": "x"}]), "xmics": json.dumps([{"on": False}, {"on": True}]), "hls_on": True}
 s["presets"]["Odd"] = {"folded": "rubbish"}
 core.save_store(s)
 w3.load_preset("Older")
-check("10m in an older preset, what is in use is open", shut(w3) == sorted(set(START) - {"grp_cam2", "grp_mic3"}), str(shut(w3)))
+check("10m in an older preset, what is in use is open", shut(w3) == sorted(set(START) - {"grp_cam2", "grp_mic3", "grp_more"}), str(shut(w3)))
 w3.load_preset("Odd")
 check("10n rubbish is the same as nothing", shut(w3) == sorted(START))
 w3.close()

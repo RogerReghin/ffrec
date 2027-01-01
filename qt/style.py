@@ -47,17 +47,15 @@ QPushButton:hover, QToolButton:hover { background: @hover@; }
 QPushButton:pressed, QToolButton:pressed { background: @pressed@; }
 QPushButton, QToolButton { outline: none; }
 QPushButton[by_key="true"]:focus, QToolButton[by_key="true"]:focus { background: @hover@; }
-QPushButton:disabled, QToolButton:disabled { background: @off@; color: @off_text@; }
+QPushButton:disabled, QToolButton:disabled, QToolButton[half="true"], QToolButton[half="true"]:hover, QToolButton[half="true"]:pressed { background: @off@; color: @off_text@; }
 QPushButton#btn_start { background: @accent@; color: white; font-weight: bold; }
 QPushButton#btn_start:hover, QPushButton#btn_start[by_key="true"]:focus { background: @accent_hover@; }
 QPushButton#btn_start:pressed { background: @accent_pressed@; }
 QPushButton#btn_start:disabled { background: @accent_off@; color: @on_off@; }
-QPushButton#btn_stop { background: @danger@; color: white; font-weight: bold; }
-QPushButton#btn_stop:hover, QPushButton#btn_stop[by_key="true"]:focus { background: @danger_hover@; }
-QPushButton#btn_stop:pressed { background: @danger_pressed@; }
-QPushButton#btn_stop:disabled { background: @danger_off@; color: @on_off@; }
-QPushButton#btn_open_more { icon: url(@icons@/folder.png); }
-QPushButton#btn_open_more:disabled { icon: url(@icons@/folder_off.png); }
+QPushButton#btn_start[recording="true"] { background: @danger@; color: white; font-weight: bold; }
+QPushButton#btn_start[recording="true"]:hover, QPushButton#btn_start[recording="true"][by_key="true"]:focus { background: @danger_hover@; }
+QPushButton#btn_start[recording="true"]:pressed { background: @danger_pressed@; }
+QPushButton#btn_start[recording="true"]:disabled { background: @danger_off@; color: @on_off@; }
 QPushButton[swatch="true"] { border: 1px solid @border@; }
 QPushButton[swatch="true"][by_key="true"]:focus { border: 1px solid @text@; }
 QPushButton[place="true"], QPushButton[place="true"]:focus { padding: 0; border: 1px solid @border@; border-radius: 3px; }
@@ -187,9 +185,6 @@ def sheet(dark):
             _draw(d / f"{name}.png", pts, colours["muted"])
             _draw(d / f"{name}_off.png", pts, colours["thumb"])
         _draw(d / "right.png", ((.35, .2), (.65, .5), (.35, .8)), colours["muted"])
-        folder = ((.1, .2), (.4, .2), (.5, .32), (.9, .32), (.9, .82), (.1, .82))
-        _draw(d / "folder.png", folder, colours["text"], fill=True)
-        _draw(d / "folder_off.png", folder, colours["off_text"], fill=True)
         _draw(d / "check.png", ((.2, .52), (.42, .74), (.8, .28)), "#ffffff")
         _draw(d / "dot.png", (), "#ffffff", dot=True)
     text = SHEET.replace("@icons@", d.as_posix())

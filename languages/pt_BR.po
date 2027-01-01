@@ -42,6 +42,12 @@ msgstr "Mostrar os nomes"
 msgid "Show only the icons"
 msgstr "Mostrar só os ícones"
 
+msgid "Starting…"
+msgstr "Iniciando…"
+
+msgid "■ Stop recording"
+msgstr "■ Parar gravação"
+
 msgid "● Start recording"
 msgstr "● Iniciar gravação"
 
@@ -54,8 +60,8 @@ msgstr "▶ Abrir vídeo"
 msgid "Open folder"
 msgstr "Abrir pasta"
 
-msgid "Extra recording after Stop (s)"
-msgstr "Gravar após Parar (s)"
+msgid "Extra time after Stop (s)"
+msgstr "Tempo extra ao Parar (s)"
 
 msgid "Idle"
 msgstr "Parado"
@@ -70,6 +76,9 @@ msgstr "Mostrar controles da câmera"
 
 msgid "Preview off"
 msgstr "Prévia desligada"
+
+msgid "Previewing: {}"
+msgstr "Prévia: {}"
 
 msgid "▶ Start preview"
 msgstr "▶ Iniciar prévia"
@@ -89,11 +98,8 @@ msgstr "Separar câmera {}"
 msgid "Attach camera {}"
 msgstr "Encaixar câmera {}"
 
-msgid "Select preview"
-msgstr "Escolher prévia"
-
-msgid "Shows the whole video or one camera in this panel. The recording does not change."
-msgstr "Mostra o vídeo inteiro ou uma câmera neste painel. A gravação não muda."
+msgid "Its arrow chooses what this panel shows: the whole video, one camera or the background. The recording does not change."
+msgstr "A seta escolhe o que este painel mostra: o vídeo inteiro, uma câmera ou o fundo. A gravação não muda."
 
 msgid "⏸ Pause Camera {}"
 msgstr "⏸ Pausar câmera {}"
@@ -797,11 +803,11 @@ msgstr "Procurar microfones"
 msgid "Sound codec / bitrate"
 msgstr "Codec / bitrate do som"
 
-msgid "Overall audio delay (ms)"
-msgstr "Atraso geral do áudio (ms)"
+msgid "Mixed audio delay (ms)"
+msgstr "Atraso do áudio misturado (ms)"
 
-msgid "For all sounds of a recording with a picture, added to the delay of each one. Below 0, the pictures are later."
-msgstr "Para todos os sons de uma gravação com imagem, somado ao atraso de cada um. Abaixo de 0, as imagens é que atrasam."
+msgid "Makes all sounds later, in addition to the delay of each one. Below 0, the pictures are later instead. Only for recordings with a picture."
+msgstr "Atrasa todos os sons, além do atraso de cada um. Abaixo de 0, as imagens é que atrasam. Só para gravações com imagem."
 
 msgid "Keep video and audio sources in sync automatically"
 msgstr "Manter vídeo e áudio em sincronia automaticamente"
@@ -850,6 +856,12 @@ msgstr "Gerenciar outras fontes…"
 
 msgid "nothing chosen"
 msgstr "nada escolhido"
+
+msgid "Other configurations"
+msgstr "Outras configurações"
+
+msgid "used by {}"
+msgstr "usado por {}"
 
 msgid "not used"
 msgstr "não usado"
@@ -2043,6 +2055,9 @@ msgstr "Tela: {}"
 msgid "Cameras on the same USB controller share its bandwidth."
 msgstr "Câmeras no mesmo controlador USB dividem a banda dele."
 
+msgid "Background image layout: the cameras sit on the picture in a table (see the Layout tab)."
+msgstr "Layout Imagem de fundo: as câmeras ficam sobre a imagem em uma tabela (veja a aba Layout)."
+
 msgid "Background image layout: the cameras sit on the picture in a table (see the Layout tab). Camera 1 is the big one."
 msgstr "Layout Imagem de fundo: as câmeras ficam sobre a imagem em uma tabela (veja a aba Layout). A câmera 1 é a grande."
 
@@ -2159,8 +2174,14 @@ msgstr "Margem (% da largura)"
 msgid "Gap between cells (%)"
 msgstr "Espaço entre as células (%)"
 
-msgid "Camera 1 takes 4/5 of the table; cameras 2-4 take the three small cells in the other 1/5. Use the sliders below to move a camera inside its cell."
-msgstr "A câmera 1 ocupa 4/5 da tabela; as câmeras 2 a 4 ocupam as três células pequenas no outro 1/5. Use os controles abaixo para mover uma câmera dentro da célula."
+msgid "All cameras in the same size (2x2)"
+msgstr "Todas as câmeras do mesmo tamanho (2x2)"
+
+msgid "Every camera has its own cell: Camera 1 top left, Camera 2 top right, Camera 3 bottom left, Camera 4 bottom right."
+msgstr "Cada câmera tem sua própria célula: câmera 1 acima à esquerda, câmera 2 acima à direita, câmera 3 abaixo à esquerda, câmera 4 abaixo à direita."
+
+msgid "Camera 1 takes 4/5 of the table; cameras 2-4 take the three small cells in the other 1/5."
+msgstr "A câmera 1 ocupa 4/5 da tabela; as câmeras 2 a 4 ocupam as três células pequenas no outro 1/5."
 
 msgid "Picture-in-picture places / position inside the cell"
 msgstr "Lugares do picture-in-picture / posição na célula"
@@ -2168,11 +2189,23 @@ msgstr "Lugares do picture-in-picture / posição na célula"
 msgid "Position inside the cell"
 msgstr "Posição dentro da célula"
 
-msgid "One camera can fill the picture; the others sit on it as small insets. Two cameras cannot share a place. The sliders move a camera inside its place."
-msgstr "Uma câmera pode encher a imagem; as outras ficam sobre ela, pequenas. Duas câmeras não podem ficar no mesmo lugar. Os controles movem uma câmera dentro do lugar dela."
+msgid "Move the cameras anywhere in the video, also outside their places"
+msgstr "Mover as câmeras para qualquer ponto do vídeo, também fora dos seus lugares"
 
-msgid "The sliders move a camera inside its cell of the table."
-msgstr "Os controles movem uma câmera dentro da célula dela na tabela."
+msgid "The sliders move a camera to any place in the video. At 0% it is in the middle of its own place."
+msgstr "Os controles movem uma câmera para qualquer ponto do vídeo. Em 0% ela fica no meio do seu lugar."
+
+msgid "The sliders move a camera inside its place. One that is as wide or as high as its place cannot move that way."
+msgstr "Os controles movem uma câmera dentro do seu lugar. Uma que é tão larga ou tão alta quanto o seu lugar não se move nessa direção."
+
+msgid "Picture-in-picture places / position"
+msgstr "Lugares do picture-in-picture / posição"
+
+msgid "Position"
+msgstr "Posição"
+
+msgid "One camera can fill the picture; the others sit on it as small insets. Two cameras cannot share a place."
+msgstr "Uma câmera pode encher a imagem; as outras ficam sobre ela, pequenas. Duas câmeras não podem ficar no mesmo lugar."
 
 msgid "Places grid"
 msgstr "Grade de lugares"

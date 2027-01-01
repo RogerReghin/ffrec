@@ -132,10 +132,10 @@ def cams(*rows):
 def record(w, seconds=1.5):
     e = w.engine
     w.controls.get("btn_start").click()
-    if not pump(4, lambda: e.proc is not None):
+    if not pump(4, lambda: e.rec_begun):
         return False
     pump(seconds)
-    w.controls.get("btn_stop").click()
+    w.controls.get("btn_start").click()
     return pump(25, lambda: e.proc is None)
 
 
@@ -529,7 +529,7 @@ e.toggle_detach()
 e.toggle_cam_window(1)
 e.messagebox.calls.clear()
 w.controls.get("btn_start").click()
-pump(4, lambda: e.proc is not None)
+pump(4, lambda: e.rec_begun)
 pump(0.5)
 said = lambda: [t for _k, t, _x in e.messagebox.calls]
 e._pv_win.close()
@@ -549,7 +549,7 @@ can = {a.text(): a.isEnabled() for a in menu.actions()}
 check("6e the menu of the button says the same, and the camera without a window can still get one", w.preview.get("btn_detach").isEnabled()
       and can == {"Detach all cameras": True, "": True, "Detach camera 1": True, "Attach camera 2": False}, str(can))
 check("6f the recording goes on", e.proc is not None and e.proc.poll() is None)
-w.controls.get("btn_stop").click()
+w.controls.get("btn_start").click()
 pump(25, lambda: e.proc is None)
 pump(0.5)
 e._pv_win.close()
@@ -559,7 +559,7 @@ check("6g after the recording they can be closed", e._pv_win is None and 1 not i
 check("6h and the button is on again", w.preview.get("btn_detach").isEnabled())
 e.toggle_detach()
 w.controls.get("btn_start").click()
-pump(4, lambda: e.proc is not None)
+pump(4, lambda: e.rec_begun)
 pump(0.8)
 e.messagebox.answers = True
 w.close()

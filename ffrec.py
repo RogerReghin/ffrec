@@ -202,8 +202,8 @@ DEFAULTS = {
     "layout": "Picture-in-picture",  # how several cameras share the picture
     "save_sources": "No",      # see SAVE_SOURCES
     "save_bg": True,           # the background is one of these sources
-    "look": 2,          # how the shapes and boxes are saved; presets up to v1.65.10 do not have it, see new_look
-    "box_s1": "Transparent 40%", "box_s2": "Transparent 40%", "box_s3": "Transparent 40%", "box_s4": "Transparent 40%",
+    "look": 3,          # how the shapes and boxes are saved; presets up to v1.65.10 do not have it, up to v1.66.0 it is 2, see new_look
+    "box_s1": "Transparent 60%", "box_s2": "Transparent 60%", "box_s3": "Transparent 60%", "box_s4": "Transparent 60%",
     "box_c1": "#ffffff", "box_c2": "#ffffff", "box_c3": "#ffffff", "box_c4": "#ffffff",
     "pos1": "full", "pos2": "br", "pos3": "bl", "pos4": "tr",   # picture-in-picture places
     "shape1": "None", "shape2": "None", "shape3": "None", "shape4": "None",    # None: the whole picture, without a box
@@ -212,6 +212,7 @@ DEFAULTS = {
     "bsize1": "Auto", "bsize2": "Auto", "bsize3": "Auto", "bsize4": "Auto",  # border thickness, px
     "mx1": 0, "mx2": 0, "mx3": 0, "mx4": 0,  # inset moved inside its place, % of its room there
     "my1": 0, "my2": 0, "my3": 0, "my4": 0,
+    "free_move": False,  # mx and my can move an inset out of its place: 100 is the edge of the video
     "aud1": "Mix of selected microphones", "aud2": "None", "aud3": "None", "aud4": "None",  # sound per camera
     "vdelay1": 0, "vdelay2": 0, "vdelay3": 0, "vdelay4": 0,  # ms a video source is held back
     "sdelay1": 0, "sdelay2": 0, "sdelay3": 0, "sdelay4": 0,  # ms its own sound is moved against its picture (-: earlier)
@@ -237,10 +238,10 @@ BEHIND = "bg"                                    # the picture or video behind t
 # what is recorded besides the joined picture: every camera and the background, each by itself
 SAVE_SOURCES = SAVE_NO, SAVE_FILES, SAVE_TRACKS = "No", "In separate files", "In separate tracks (mkv)"
 OLD_LAYOUTS = {"Separate files": SAVE_FILES, "Separate video tracks (mkv)": SAVE_TRACKS}   # layouts up to v1.65.11, see old_layout
-# the five tables of the background layout: camera 1 big, the others in three small cells
+# the tables of the background layout: camera 1 big, the others in three small cells; or four cells of one size
 BG_ARRANGEMENTS = ("Camera 1 in the center (1x1)", "Camera 1 big, others on the right (1x3)",
                    "Camera 1 big, others on the left (1x3)", "Camera 1 big, others on top (3x1)",
-                   "Camera 1 big, others at the bottom (3x1)")
+                   "Camera 1 big, others at the bottom (3x1)", "All cameras in the same size (2x2)")
 BG_SIZES = ("3840x2160", "3440x1440", "2560x1600", "2560x1440", "2560x1080", "2048x1536",
             "2048x1152", "1920x1200", "1920x1080", "1680x1050", "1600x1200", "1600x900",
             "1440x900", "1400x1050", "1366x768", "1360x768", "1280x1024", "1280x800",
@@ -1328,23 +1329,27 @@ BSIZES = ("Auto",) + tuple(str(x) for x in range(1, 41))
 VDELAY_KEYS = ("vdelay1", "vdelay2", "vdelay3", "vdelay4")
 SDELAY_KEYS = ("sdelay1", "sdelay2", "sdelay3", "sdelay4")
 BOXS_KEYS = ("box_s1", "box_s2", "box_s3", "box_s4")
-BOX_STYLES = ("None",) + tuple(f"Transparent {x}%" for x in range(20, 90, 10)) + ("Solid",)      # the number is the opacity
+BOX_STYLES = ("None",) + tuple(f"Transparent {x}%" for x in range(90, 0, -10)) + ("Solid",)      # from invisible to solid
 
 
 def box_opacity(style):
-    """1.0 for a solid box, 0.4 for "Transparent 40%", 0 for "None"."""
+    """1.0 for a solid box, 0.4 for "Transparent 60%", 0 for "None"."""
     if style == "None":
         return 0
     m = re.fullmatch(r"Transparent (\d+)%", str(style))
-    return int(m.group(1)) / 100 if m else 1.0
+    return round(1 - int(m.group(1)) / 100, 2) if m else 1.0
 
 
 def new_look(preset):
     """The shape and box settings of a preset as they are since v1.65.11, when it is older: {setting: value}. Until then there was no
     shape "None", and the box of a camera alone in its picture was only drawn after it was changed by hand ("box_touched").
-    What was seen stays: a camera without a visible box gets the shape None."""
+    What was seen stays: a camera without a visible box gets the shape None.
+    Up to v1.66.0 (look 2) the number of a transparent box was its opacity: "Transparent 20%" is "Transparent 80%" now."""
     if preset.get("look") == DEFAULTS["look"]:
         return {}
+    if preset.get("look") == 2:
+        turn = lambda m: f"Transparent {100 - int(m.group(1))}%"
+        return {"look": DEFAULTS["look"], **{k: re.sub(r"^Transparent (\d+)%$", turn, str(preset[k])) for k in BOXS_KEYS if k in preset}}
     try:
         rows = json.loads(preset.get("xcams") or "[]")
         used = [bool(preset.get("cam1_on", True))] + [bool(r.get("on")) for r in rows]
@@ -2934,12 +2939,16 @@ def pip_cell(code, W, H, n):
 def bg_slots(arr, W, H, margin_pct=4, gap_pct=1):
     """The table of the background layout, inside a margin: (x, y, w, h) of the big cell (camera 1)
     followed by the small ones (cameras 2-4) in order. The big cell takes 4/5 of the table, the
-    three small cells share the other 1/5."""
+    three small cells share the other 1/5. In the last table all four have the same size: Camera 1 top left, 2 top right,
+    3 bottom left, 4 bottom right."""
     m = W * max(0, min(20, margin_pct)) / 100.0
     g = W * max(0, min(10, gap_pct)) / 100.0
     tx, ty, tw, th = m, m, W - 2 * m, H - 2 * m
     if arr == BG_ARRANGEMENTS[0] or arr not in BG_ARRANGEMENTS:
         return [(tx, ty, tw, th)]
+    if arr == BG_ARRANGEMENTS[5]:
+        cw, ch = (tw - g) / 2, (th - g) / 2
+        return [(tx + c * (cw + g), ty + r * (ch + g), cw, ch) for r in (0, 1) for c in (0, 1)]
     if arr in BG_ARRANGEMENTS[1:3]:  # a column of three cells at the side
         mw, sw, sh = tw * 0.8 - g / 2, tw * 0.2 - g / 2, (th - 2 * g) / 3
         mx, sx = (tx, tx + mw + g) if arr == BG_ARRANGEMENTS[1] else (tx + sw + g, tx)
@@ -2949,13 +2958,20 @@ def bg_slots(arr, W, H, margin_pct=4, gap_pct=1):
     return [(tx, my, tw, mh)] + [(tx + j * (sw + g), sy, sw, sh) for j in range(3)]
 
 
-def layout_cells(layout, W, H, n, positions=None, pip_n=3, bg=None):
-    """(w, h) of the cell of each of the n pictures, inside a canvas of W x H."""
+def bg_cells(arr, W, H, margin_pct, gap_pct, ids):
+    """The cell of bg_slots for each camera in use (`ids`: 0 = Camera 1), or None. Every camera has its own, also when another one is not in
+    use. Only the table with one cell shows the first camera that is in use."""
+    slots = bg_slots(arr, W, H, margin_pct, gap_pct)
+    if len(slots) == 1:
+        return slots + [None] * (len(ids) - 1)
+    return [slots[i] for i in ids]
+
+
+def layout_cells(layout, W, H, n, positions=None, pip_n=3, bg=None, ids=()):
+    """(w, h) of the cell of each of the n pictures, inside a canvas of W x H. `ids`: the numbers of their cameras (0 = Camera 1)."""
     if layout == LAYOUT_BG:
         arr, mg, gp = (bg or (BG_ARRANGEMENTS[1], 4, 1))[:3]
-        slots = bg_slots(arr, W, H, mg, gp)
-        return [(_even(slots[i][2]), _even(slots[i][3])) if i < len(slots) else (2, 2)
-                for i in range(n)]
+        return [(_even(c[2]), _even(c[3])) if c else (2, 2) for c in bg_cells(arr, W, H, mg, gp, ids or range(n))]
     if layout == LAYOUT_PIP:
         m = pip_margin(W)
         small = (_even(PIP_INSET * (W - 2 * m) / pip_n), _even(PIP_INSET * (H - 2 * m) / pip_n))
@@ -3124,9 +3140,20 @@ def frame_chains(label, source, parts, path, cw, ch, fps):
             f"[q{label}][g{label}]overlay=format=auto:shortest=1[s{label}]"], f"s{label}", (w, h)
 
 
-def layout_stack(layout, n, cells, W, H, positions=None, fps=30, grid=3, offsets=None, bg=None):
-    """Filter text that joins the pictures [c0]..[c{n-1}] into [m0]. bg: (arrangement, margin %,
-    gap %, number of the input that holds the background picture or None) for LAYOUT_BG."""
+def _place(start, room, side, move, free):
+    """Where the overlay filter puts a picture, in one direction (`side`: "w" or "h"): inside its place, which begins at `start` and is `room`
+    long, moved by the fraction `move` (-1..1) of what is left there; with `free`, of the way to the edge of the video."""
+    if not free or not move:
+        at = f"{start:.2f}+({room:.2f}-{side})*{(1 + move) / 2:.4f}"
+    else:
+        middle = f"({start:.2f}+({room:.2f}-{side})*0.5)"
+        at = f"{middle}*{1 + move:.4f}" if move < 0 else f"{middle}*{1 - move:.4f}+(main_{side}-{side})*{move:.4f}"
+    return f"min(max(0\\,{at})\\,main_{side}-{side})"
+
+
+def layout_stack(layout, n, cells, W, H, positions=None, fps=30, grid=3, offsets=None, bg=None, ids=(), free=False):
+    """Filter text that joins the pictures [c0]..[c{n-1}] into [m0]; `ids` are the numbers of their cameras (0 = Camera 1). bg: (arrangement, margin %,
+    gap %, number of the input that holds the background picture or None) for LAYOUT_BG. free: `offsets` can move a picture out of its place."""
     ins = "".join(f"[c{i}]" for i in range(n))
     if layout == LAYOUT_BG:
         arr, mg, gp, idx, *video = bg or (BG_ARRANGEMENTS[1], 4, 1, None)
@@ -3144,19 +3171,17 @@ def layout_stack(layout, n, cells, W, H, positions=None, fps=30, grid=3, offsets
                        f"crop={_even(W)}:{_even(H)},format=yuv420p,setsar=1[pic]")
             out.append(f"color=c=black:s={_even(W)}x{_even(H)}:r={fps}[base]")
             out.append("[base][pic]overlay[bg]")
-        slots = bg_slots(arr, W, H, mg, gp)
+        slots = bg_cells(arr, W, H, mg, gp, ids or range(n))
         cur = "bg"
-        used = [i for i in range(n) if i < len(slots)]
+        used = [i for i in range(n) if slots[i]]
         for i in range(n):
-            if i >= len(slots):  # this camera has no cell in this table
+            if not slots[i]:  # this camera has no cell in this table
                 out.append(f"[c{i}]nullsink")
         for j, i in enumerate(used):
             x0, y0, cw_, ch_ = slots[i]
             dst = "m0" if j == len(used) - 1 else f"o{j}"
             fx, fy = offsets[i] if offsets else (0.0, 0.0)
-            out.append(f"[{cur}][c{i}]overlay=x=min(max(0\\,{x0:.2f}+({cw_:.2f}-w)*{(1 + fx) / 2:.4f})"
-                       f"\\,main_w-w):y=min(max(0\\,{y0:.2f}+({ch_:.2f}-h)*{(1 + fy) / 2:.4f})"
-                       f"\\,main_h-h)[{dst}]")
+            out.append(f"[{cur}][c{i}]overlay=x={_place(x0, cw_, 'w', fx, free)}:y={_place(y0, ch_, 'h', fy, free)}[{dst}]")
             cur = dst
         return ";".join(out)
     if n == 1:
@@ -3178,9 +3203,7 @@ def layout_stack(layout, n, cells, W, H, positions=None, fps=30, grid=3, offsets
             # the picture is smaller than its place: centered in it, or moved by the user's
             # fraction (-1..1) of the room it has there, so it never leaves its place
             fx, fy = offsets[i] if offsets else (0.0, 0.0)
-            out.append(f"[{cur}][c{i}]overlay=x=min(max(0\\,{x0:.2f}+({cw_:.2f}-w)*{(1 + fx) / 2:.4f})"
-                       f"\\,main_w-w):y=min(max(0\\,{y0:.2f}+({ch_:.2f}-h)*{(1 + fy) / 2:.4f})"
-                       f"\\,main_h-h)[{dst}]")
+            out.append(f"[{cur}][c{i}]overlay=x={_place(x0, cw_, 'w', fx, free)}:y={_place(y0, ch_, 'h', fy, free)}[{dst}]")
             cur = dst
         return ";".join(out)
     if layout == LAYOUT_STACK:
@@ -4126,7 +4149,9 @@ class Recorder:
         return False
 
     def _track_start(self, line):
-        """Remember the 'start:' time ffmpeg prints for each input (used for the sync check)."""
+        """Remember the 'start:' time ffmpeg prints for each input (used for the sync check), and its outputs (see _watch_begin)."""
+        if re.match(r"\s*Output #\d+, ", line):
+            self._outputs.append(line)
         m = re.match(r"\s*Input #(\d+), (.*?), from ", line)
         if m:
             self._cur_in, self._cur_fmt = int(m.group(1)), m.group(2)
@@ -5759,7 +5784,7 @@ class Recorder:
             fc += chain
             self._place_shaped(fc, last, i, cw, ch, fps, inset)
         fc.append(layout_stack(layout, n, cells, W, H, positions, fps, self._pip_n(), offsets,
-                               bg=self._bg_params(bg_idx)))
+                               bg=self._bg_params(bg_idx), ids=ids, free=bool(self.v["free_move"].get())))
         return fc
 
     @staticmethod
@@ -5959,7 +5984,7 @@ class Recorder:
         n = 1 + len(cams)
         positions = [self._pos_of(i) for i in ids]
         cells = [(_even(W), _even(H))] if n == 1 and not bgl else layout_cells(
-            layout, W, H, n, positions, self._pip_n(), self._bg_params())
+            layout, W, H, n, positions, self._pip_n(), self._bg_params(), ids)
         modes = self._extra_modes(ids, cams, cells, fps)
         sizes = {}
         for k, path in enumerate(cams, start=1):
@@ -6308,7 +6333,7 @@ class Recorder:
         positions = [self._pos_of(i) for i in ids]
         pw, ph = self._preview_dims()
         bgp = self._bg_params()
-        cells = layout_cells(layout, pw, ph, n, positions, self._pip_n(), bgp)
+        cells = layout_cells(layout, pw, ph, n, positions, self._pip_n(), bgp, ids)
         try:
             fps = int(v["fps"])
         except (TypeError, ValueError):
@@ -6318,7 +6343,7 @@ class Recorder:
         src0 = (W, H)
         if layout == LAYOUT_BG:
             W, H = self._bg_size()
-        rec_cells = layout_cells(layout, W, H, n, positions, self._pip_n(), bgp)
+        rec_cells = layout_cells(layout, W, H, n, positions, self._pip_n(), bgp, ids)
         rec_modes = self._extra_modes(ids, cams, rec_cells, fps)
         cmd = (["ffmpeg", "-hide_banner"] + ([] if kind == "wayland" else ["-nostdin"]) +
                ["-loglevel", "warning", "-fflags", "nobuffer"])
@@ -6638,11 +6663,13 @@ class Recorder:
         self.share_lost = None
         self._prog = (None, time.time())
         self.stopping = False
+        self.rec_begun, self._stop_asked, self._outputs = False, False, []
         self.lbl_saved.config(text="")
+        self.lbl_status.config(text="Starting…")
         self.start_time = time.time()
         threading.Thread(target=self._reader, args=(self.proc,), daemon=True).start()
-        self.btn_start.config(state="disabled")
-        self.btn_stop.config(state="normal")
+        self.btn_start.config(state="disabled")      # (Stop can be used when it has begun, see _watch_begin)
+        self.btn_stop.config(state="disabled")
         self._set_open_enabled(False)
         self.btn_preview.config(state="disabled")
         self.btn_test.config(state="disabled")
@@ -6735,9 +6762,30 @@ class Recorder:
             extra += 1.0  # a little margin
         return min(extra, STOP_EXTRA_MAX), target
 
+    BEGIN_WAIT = 10                              # seconds: a source that gives nothing must not take the Stop button away for ever
+
+    def _watch_begin(self, stat):
+        """Notice when the recording has really begun, which is when it can be stopped. ffmpeg writes "Output #..." for a file once every
+        source of it has given its first picture or sound; the cameras can need a second or more for that."""
+        names = [os.path.basename(p) for p in (self.out_path, *self._out_extras) if p]
+        begun = all(any(n in line for line in self._outputs) for n in names)
+        if not begun and stat:                   # (a name can be written in another way there)
+            begun = re.search(r"time=[\d:.]*[1-9]" if self.rec_sound_only else r"frame=\s*[1-9]", stat) is not None
+        if not begun:
+            if time.time() - self.start_time < self.BEGIN_WAIT:
+                return
+            self._log(f"Note: the recording has not begun after {self.BEGIN_WAIT} seconds. Stop can be used now.")
+        self.rec_begun = True
+        self.btn_stop.config(state="normal")
+        if self._stop_asked:
+            self.stop()
+
     def stop(self):
         """Keep recording for the configured extra seconds (plus the time the encoder still needs to
         catch up), then stop gracefully."""
+        if self.proc and not self.rec_begun:     # from the tray icon: as soon as there is something to stop
+            self._stop_asked = True
+            return
         if self.proc and self.proc.poll() is None and not self.stopping:
             self.stopping = True
             self.btn_stop.config(state="disabled")
@@ -6817,6 +6865,8 @@ class Recorder:
             if last_stat:
                 last_stat = self._true_progress(last_stat)
                 self._note_progress(last_stat)
+            if not self.rec_begun and not self.stopping:
+                self._watch_begin(last_stat)
             if last_stat and not self.stopping:
                 m_t = re.search(r"time=(\S+)", last_stat)
                 m_s = re.search(r"speed=\s*(\S+)", last_stat)
@@ -6829,7 +6879,8 @@ class Recorder:
                        f"speed {m_s.group(1) if m_s else '?'}")
                 if m_d and m_d.group(1) != "0":
                     txt += f"  dropped {m_d.group(1)}"
-                self.lbl_status.config(text=txt)
+                if self.rec_begun:
+                    self.lbl_status.config(text=txt)
             rc = self.proc.poll()
             if rc is not None:
                 self._finished(rc)
@@ -6968,7 +7019,7 @@ class Recorder:
             self._log(LogLine(f"ffmpeg exited with code {rc}; no output file was written.", "error"))
             self._drop_empty_folder()
         self._release(self.proc)
-        self.proc = None
+        self.proc, self.rec_begun = None, False
         self._stop_live_server()
         self.frame_reader = None
         self._show_placeholder("Preview off")

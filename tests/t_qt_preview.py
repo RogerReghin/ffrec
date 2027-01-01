@@ -329,7 +329,7 @@ check("5m the answer of GNOME is read: the mode in use, no screen that is off", 
 
 # ------------------------------------------------------------------ 6. the picture area is exactly as big as the picture
 w, _sizes = offered([Screen(1920, 1080, 1.0)])
-lbl, btn = w.preview.get("lbl_picture"), w.preview.get("btn_preview")
+lbl, btn = w.preview.get("lbl_picture"), w.preview.get("cfg_rec_preview")
 
 
 def settle():
@@ -355,7 +355,7 @@ for size in ((1000, 1000), (1500, 1200), (1004, 760)):     # (high enough for a 
         pm = lbl.pixmap().size()
         check(f"6b {size}, picture {pw}x{ph}: as wide as the panel, nothing around it", pm.width() == lbl.width() and 0 <= lbl.height() - pm.height() <= 1
               and "#111111" not in lbl.styleSheet(), f"{pm} {lbl.size()}")
-        check(f"6c {size}, picture {pw}x{ph}: at the top, with the buttons right below", 0 <= btn.y() - lbl.geometry().bottom() <= 12 and lbl.y() < 20, f"{lbl.geometry()} {btn.geometry()}")
+        check(f"6c {size}, picture {pw}x{ph}: at the top, with the checkboxes right below", 0 <= btn.y() - lbl.geometry().bottom() <= 12 and lbl.y() < 20, f"{lbl.geometry()} {btn.geometry()}")
 w.resize(1500, 700)
 img = QImage(480, 600, QImage.Format_RGB888)
 w.preview.show_frame(img)
@@ -371,10 +371,16 @@ split.moveSplitter(split.sizes()[0] - 150, 1)
 settle()
 check("6f the bar between the picture and the camera controls resizes both", lbl.width() == before - 150 and split.sizes()[1] == wide + 150
       and abs(lbl.maximumHeight() - lbl.width() * 600 / 480) <= 2, f"{before} {lbl.size()} {split.sizes()}")
+row = [pv.get(n) for n in ("btn_preview", "btn_detach", "lbl_view", "btn_ctl_panel")]
+at = [b.mapTo(w, b.rect().center()) for b in row]
+check("6f2 the buttons are in one row above the picture", [p.x() for p in at] == sorted(p.x() for p in at) and max(p.y() for p in at) - min(p.y() for p in at) < 3
+      and at[0].y() < lbl.mapTo(w, lbl.rect().topLeft()).y(), str(at))
+places = [b.geometry() for b in row]
 pv.get("btn_ctl_panel").click()
 settle()
 check("6g the button hides the camera controls: the picture has the whole width", controls.isHidden() and lbl.width() == split.width()
       and pv.get("btn_ctl_panel").text().startswith("Show"), f"{lbl.width()} {split.width()}")
+check("6g2 and the buttons stay where they are", [b.geometry() for b in row] == places, f"{places} {[b.geometry() for b in row]}")
 w.close()
 w, _sizes = offered([Screen(1920, 1080, 1.0)])
 w.resize(1400, 900)

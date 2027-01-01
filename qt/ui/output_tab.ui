@@ -58,6 +58,7 @@
        </item>
        <item>
         <widget class="QGroupBox" name="grp_stream">
+         <property name="collapsed" stdset="0"><bool>true</bool></property>
          <property name="title"><string>Live streaming</string></property>
          <layout class="QGridLayout" name="gridLayout_stream" columnstretch="0,1,0">
           <item row="0" column="0" colspan="3">
@@ -130,6 +131,7 @@
        </item>
        <item>
         <widget class="QGroupBox" name="grp_more">
+         <property name="collapsed" stdset="0"><bool>true</bool></property>
          <property name="title"><string>More outputs</string></property>
          <layout class="QGridLayout" name="gridLayout_more" columnstretch="0,1,0">
           <item row="0" column="0" colspan="3">

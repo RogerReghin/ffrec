@@ -105,7 +105,7 @@ def record(w, seconds=3):
     """Record, stop, and wait until everything that comes afterwards is done. Returns the main file."""
     e = w.engine
     w.controls.get("btn_start").click()
-    if not pump(10, lambda: e.proc is not None):
+    if not pump(10, lambda: e.rec_begun):
         return None
     t0 = time.time()
     pump(seconds)

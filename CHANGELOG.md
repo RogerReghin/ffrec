@@ -24,8 +24,13 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 - A new preset joins several cameras as "Picture-in-picture" (it was "Side by side"). Presets keep their layout.
 - "Preview FPS" is gone: the preview always has the FPS selected for the main camera, as it already had during a recording. Before, it had 10 unless another rate was chosen.
   This is smoother and uses more of the processor.
-- "Live preview" is called "Start preview".
-- New on the Preview tab: "Select preview", above the picture, shows the whole video, one camera alone, or the background of the "Background image" layout alone. What is shown is written beside it, also during a camera test.
+- "Live preview" is called "Start preview". It is above the picture now; "Detach preview" is there too, right of it.
+- "Start recording" and "Stop" are one button: it turns red and is called "Stop recording" while a recording runs. A double-click does not stop what it started.
+  After a click on Start it cannot be used until every camera and microphone has started and the recording has really begun (the status line says "Starting…"), or for 10 seconds at most.
+- "Automatically hide all windows before recording starts" is in the bar with that button now.
+- "Extra recording after Stop (s)" is called "Extra time after Stop (s)".
+- "Open folder" is in the menu of "Open video" (its arrow).
+- New on the Preview tab: the arrow of "Start preview" chooses what the tab shows: the whole video, one camera alone, or the background of the "Background image" layout alone. What is shown is written beside it, also during a camera test.
   It works together with the detached windows: the whole video can be in its own window while the tab shows one camera. Every preset remembers its choice, and the recording
   does not change. During a recording, only the whole video and the pictures that are already being made can be chosen.
 - "Detach preview": its arrow can also open a window for every camera at once ("Detach all cameras"), close them all ("Attach all cameras"), and open one for the background.
@@ -43,7 +48,20 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 - Linux: no microphone or speaker is called "-" or "null" any more. The "Loopback" card of ALSA (snd-aloop) says that it is one, and another device without a name shows its
   internal name. "Dummy Output", which Linux makes up when there is no output, is not in the list.
 - "Default microphone" is called "System default microphone". Presets that use it keep it.
-- Audio tab: the system sound is the last group. Closed, its title says "not used" when no camera uses it.
+- Audio tab: the title of the group "System sound" says "not used" when nothing uses it, also while the group is open. The box "Record the system sound (when no camera or screen
+  is in use)" is in that group now. "Overall audio delay" is called "Mixed audio delay", in a row of its own with a note that says what it does.
+- Audio tab: the microphones come first, then the background audio, the system sound, and the codec, delay and sync settings in the group "Other configurations" (it was "Audio").
+  The last two are closed in a new preset.
+- Output tab: "Live streaming" and "More outputs" are closed in a new preset, except when something in them is on.
+- Audio tab: the title of a microphone that is in use names the cameras that use it, such as "Microphone 1: used by Camera 1 – Desk cam". Closed, it has the name of the microphone too.
+- Box of a camera: "Transparent 90%" and "Transparent 10%" are new, and the list goes from "None" over 90% to 10% and "Solid". The number is the transparency now; before, it was the
+  opacity. Presets are converted and look as before: what was "Transparent 20%" is "Transparent 80%". The default is "Transparent 60%", the same box as before.
+- "Background image" and "Picture-in-picture" layouts: "Move the cameras anywhere in the video, also outside their places" lets the sliders move a camera up to the edges of the
+  video. Without it, as before, a camera moves inside its place, and one that fills the width of its place cannot move to the sides.
+- "Background image" layout: "Camera 1" to "Camera 4" are written above the sliders that move them, as with "Picture-in-picture".
+- "Background image" layout: a new table, "All cameras in the same size (2x2)", without a big camera. Camera 1 is top left, 2 top right, 3 bottom left and 4 bottom right.
+- "Background image" layout: every camera keeps its cell in the table. When another camera is not in use, its cell shows the background; before, the next camera moved into it.
+  Only in "Camera 1 in the center (1x1)", with its one cell, the first camera in use is shown.
 - A closed camera or microphone says what it holds in its title, such as "Microphone 2: not used".
 - ffrec speaks Brazilian Portuguese or European Portuguese when that is the language of the system. With any other language it is in US English, as before.
   `--lang pt_BR`, `--lang pt_PT` or `--lang en_US` chooses by hand. The log and the settings in the presets file stay in English.

@@ -530,7 +530,7 @@
           </item>
           <item row="4" column="0" colspan="3">
            <widget class="QLabel" name="lbl_bg_help">
-            <property name="text"><string>Camera 1 takes 4/5 of the table; cameras 2-4 take the three small cells in the other 1/5. Use the sliders below to move a camera inside its cell.</string></property>
+            <property name="text"><string>Camera 1 takes 4/5 of the table; cameras 2-4 take the three small cells in the other 1/5.</string></property>
             <property name="wordWrap"><bool>true</bool></property>
             <property name="styleSheet"><string notr="true">color: gray;</string></property>
            </widget>
@@ -832,6 +832,11 @@
              </layout>
             </item>
            </layout>
+          </item>
+          <item>
+           <widget class="QCheckBox" name="cfg_free_move">
+            <property name="text"><string>Move the cameras anywhere in the video, also outside their places</string></property>
+           </widget>
           </item>
           <item>
            <widget class="QLabel" name="lbl_pip_note">

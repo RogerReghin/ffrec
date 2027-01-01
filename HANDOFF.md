@@ -8,12 +8,19 @@ Last updated 2026-12-31. Update this file when something here changes.
   `QToolButton` with `MenuButtonPopup` (`btn_detach_more` is gone; its menu has only the cameras, and is taken away when there is one: `refresh` in `qt/pages_video.py`), "Add" and "Presets" of the effects are `QPushButton`s with `setMenu`. Groups: `dress_group` in
   `qt/qtbase.py` gives every `QGroupBox` the same title inside the frame. It can be closed, unless its property `collapsible` in the `.ui` file is false: then its arrow is gray (the default is true, chosen by the
   user; it opens and closes without an animation). The closed ones are the setting `folded` of each preset (the user, 2027-01-01); None: those with the property `collapsed` in
-  the `.ui` file are closed, when they are not in use (`remember_folds`). Named by the user so far: `grp_focus` and `grp_zoom` start closed, `grp_when` cannot be closed (2027-01-01). `panel_left` in `preview_tab.ui` has a smallest height of its own, because the open controls gave the picture its room before. `heads` of a page has all titles, `folds` those that can be closed. Change a title with `heads[name].rename()`, not `setTitle`. `keep_room` in `qt/pages_video.py` keeps the window wide enough for the camera
+  the `.ui` file are closed, when they are not in use (`remember_folds`). Named by the user so far: `grp_focus`, `grp_zoom`, `grp_audio`, `grp_sys`, `grp_stream` and `grp_more` start closed, `grp_when` cannot be closed (2027-01-01). `panel_left` in `preview_tab.ui` has a smallest height of its own, because the open controls gave the picture its room before. `heads` of a page has all titles, `folds` those that can be closed. Change a title with `heads[name].rename()`, not `setTitle`. `keep_room` in `qt/pages_video.py` keeps the window wide enough for the camera
   controls while they are hidden or closed (chosen by the user: showing them must not change the width of the window).
-- **v1.67.0, Select preview** (asked for by the user, 2027-01-01). The setting `preview_cam` of each preset (0: the whole video, 1 to 4: that camera, 5: the background), `view_cam` in `ffrec.py`. The
+- **v1.67.0, Select preview** (asked for by the user, 2027-01-01; the same day it became the arrow of "Start preview", see `PreviewWrap` and `set_arrow`). The setting `preview_cam` of each preset (0: the whole video, 1 to 4: that camera, 5: the background), `view_cam` in `ffrec.py`. The
   picture of one camera is the same tap as that of a camera window (`_prepare_cam_taps`), of the larger size when both show it; ffmpeg goes on making the whole video, so going back to
   it needs no new start. Another camera needs one, so during a recording only those with a tap can be chosen (`can_view`); a tap for every camera would cost processor time in every recording.
   `panel_cam` is what the tab shows now (a camera test comes first). Tests: `t_qt_view.py`, by the colors of the pictures.
+- **v1.67.0, Audio tab** (the user, 2027-01-01): the order is the microphones, the background audio, the system sound, "Other configurations" (`grp_audio`). `head.says` is what the title of a group says while it is open, `head.holds` while it is closed. The titles of the microphones name the cameras that use them (`cameras_of_mic`).
+- **v1.67.0, cells of the background layout** (the user, the same day): `bg_cells` gives every camera its own cell, by its number. The other layouts (side by side, grid) still have no empty places.
+- **v1.67.0, box transparency** (the user, the same day): the number in `BOX_STYLES` was the opacity and is the transparency now. `look` 3 tells them apart, `new_look` converts.
+- **v1.67.0, free movement** (the user, the same day): `free_move`, off by default, changes what `mx` and `my` are a percentage of (`_place`). 0 is the same place in both.
+- **v1.67.0, one button for Start and Stop** (the user, the same day): the recording code still has `btn_start` and `btn_stop`. `RecordWrap` in `host.py` shows the one that counts on the one button.
+  `_watch_begin` turns it into Stop when ffmpeg has written "Output #" for every file of the recording: it does that after the first picture and sound of every source (an encoder
+  can hold back its first picture for seconds, so the progress line is later). A Stop from the tray before that is kept and done then. Tests wait for `rec_begun`.
 - **v1.67.0, rate of the preview** (the user, 2027-01-01): `preview_fps` is no setting any more, it is the FPS of the main camera. `pick_preview_mode` opens a small mode that is fast enough.
   To watch: the processor time of the preview on slow computers (it was 10 pictures per second before).
 - **v1.67.0, background by itself** (the same day): `parts` lists what can be shown alone, the cameras and `BEHIND` (`preview_cam` 5). A video is a tap of its input, like a camera. A still picture
@@ -312,7 +319,7 @@ Still open: the .zip contains an ffmpeg under the GPL (its license and the addre
 
 - v1.67.0: the background audio with a real file (volume, "Allow preview", in a recording with a microphone), on Linux and Windows, and a preset from before v1.67.0 that has one.
 - v1.67.0: "Show detached preview" with two cameras: does it bring a covered or minimized window to the front on Wayland?
-- v1.67.0: "Select preview" with two real cameras, in the live preview and in a recording.
+- v1.67.0: the arrow of "Start preview" with two real cameras, in the live preview and in a recording.
 - v1.67.0: "Test the sound" and "Learn the noise" with two real microphones.
 - v1.67.0: the AppImage with ffmpeg 6.1: a recording with the graphics card, and one of a shared Wayland screen with the system sound (smooth, in sync).
 - v1.67.0: both .zip files on both Windows PCs, with the same preset for 60 seconds or more: FPS, dropped pictures, use of the processor, and the sync of the camera (its correction was only
@@ -347,6 +354,10 @@ Still open: the .zip contains an ffmpeg under the GPL (its license and the addre
 
 ## Open
 
+- To do next (the user, 2027-01-01), background audio: "Start at" and "End at", a button "Find and skip any silence" (only at the two ends of the file, never in the middle), and a
+  checkbox for a blend of a few ms where the file repeats. Without silence at its ends there can still be a click when the last and the first sample do not match.
+- To do after that (the user, 2027-01-01): a real pause of a network camera. Its stream goes on into a temporary file, and after the pause it is shown from where it stopped. A choice for
+  each camera (live again, or from where it stopped), a button "Back to live", and how far it is behind.
 - v1.65.14 on `main` leaves out a text with a `%`. Corrected on `windows-port` only; it is in v1.66.0.
 - To do: a YouTube link as a network camera. ffrec would ask `yt-dlp`, when it is installed, for the address of the stream (`yt-dlp -g`). The address expires
   after some hours, YouTube changes often, and videos of others need permission. Not tried yet.

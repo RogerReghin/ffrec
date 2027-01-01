@@ -21,26 +21,25 @@
       </widget>
      </item>
      <item>
-      <widget class="QPushButton" name="btn_stop">
-       <property name="text"><string>■ Stop</string></property>
-       <property name="enabled"><bool>false</bool></property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QPushButton" name="btn_open">
+      <widget class="QToolButton" name="btn_open">
        <property name="text"><string>▶ Open video</string></property>
+       <property name="popupMode"><enum>QToolButton::MenuButtonPopup</enum></property>
+       <property name="focusPolicy"><enum>Qt::StrongFocus</enum></property>
        <property name="enabled"><bool>false</bool></property>
       </widget>
      </item>
      <item>
-      <widget class="QPushButton" name="btn_open_more">
-       <property name="text"><string>Open folder</string></property>
-       <property name="enabled"><bool>false</bool></property>
+      <spacer name="spacer_hide"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeType"><enum>QSizePolicy::Fixed</enum></property><property name="sizeHint" stdset="0"><size><width>4</width><height>20</height></size></property></spacer>
+     </item>
+     <item>
+      <widget class="QCheckBox" name="cfg_tray_hide">
+       <property name="text"><string>Automatically hide all windows before recording starts</string></property>
+       <property name="toolTip"><string>ffrec stays in the system tray until the recording ends. Its icon can stop the recording and show the windows. Without a system tray the windows are minimized.</string></property>
       </widget>
      </item>
      <item>
       <widget class="QLabel" name="label_stop_delay">
-       <property name="text"><string>Extra recording after Stop&#160;(s)</string></property>
+       <property name="text"><string>Extra time after Stop&#160;(s)</string></property>
        <property name="alignment"><set>Qt::AlignRight|Qt::AlignVCenter</set></property>
        <property name="wordWrap"><bool>true</bool></property>
       </widget>

@@ -225,6 +225,42 @@ class Wrap(Dummy):
         return self.cget(key)
 
 
+class RecordWrap(Wrap):
+    """`btn_start` or `btn_stop` of the recording code: one button on the screen, which is Stop once a recording has begun. Each of the two
+    remembers if it can be used, and the button shows the one that counts now."""
+
+    def __init__(self, getter, host, name):
+        super().__init__(getter)
+        self.host = host
+        self.on = name == "btn_start"
+
+    def config(self, **kw):
+        if "state" in kw:
+            self.on = kw["state"] != "disabled"
+        self.host.show_record_button()
+
+    configure = config
+
+
+class PreviewWrap(Wrap):
+    """The button that starts and stops the preview. While it cannot (`on` is false), its arrow can still choose what is shown in a recording."""
+    on = True
+
+    def __init__(self, getter, host):
+        super().__init__(getter)
+        self.host = host
+
+    def config(self, **kw):
+        if "state" in kw:
+            self.on = kw.pop("state") != "disabled"
+        super().config(**kw)
+        pv = self.host.page("preview")
+        if pv is not None:
+            pv.show_preview_button()
+
+    configure = config
+
+
 class NumberWrap(Wrap):
     """A label with a decimal number, shown with the decimal sign of the regional settings."""
 
@@ -338,8 +374,8 @@ class Host(QObject):
 
     # names in the recording code -> (page, object name) of the widget
     WIDGETS = {
-        "btn_start": ("controls", "btn_start"), "btn_stop": ("controls", "btn_stop"),
-        "btn_open": ("controls", "btn_open"), "btn_open_more": ("controls", "btn_open_more"),
+        "btn_start": ("controls", "btn_start"), "btn_stop": ("controls", "btn_start"),      # (one button, see RecordWrap)
+        "btn_open": ("controls", "btn_open"),
         "lbl_status": ("controls", "lbl_state"), "lbl_saved": ("controls", "lbl_saved"),
         "btn_preview": ("preview", "btn_preview"), "btn_detach": ("preview", "btn_detach"), "btn_test": ("preview", "btn_test"),
         "btn_reselect": ("preview", "btn_reselect"), "lbl_result": ("preview", "lbl_result"),
@@ -392,6 +428,7 @@ class Host(QObject):
         self.rec_screen = False
         self.share_lost = None
         self._prog = (None, 0.0)
+        self.rec_begun, self._stop_asked, self._outputs = False, False, []      # see _watch_begin
         self._tray_why = ""
         self._down = None                            # see minimize
         self.tray = self._hide_then = None           # _hide_then: what starts when the windows are hidden
@@ -650,7 +687,8 @@ class Host(QObject):
         if name in self.WIDGETS:
             if name not in self._wraps:
                 page, obj = self.WIDGETS[name]
-                self._wraps[name] = Wrap(lambda p=page, o=obj: self._qt_widget(p, o))
+                get = (lambda p=page, o=obj: self._qt_widget(p, o))
+                self._wraps[name] = RecordWrap(get, self, name) if obj == "btn_start" else PreviewWrap(get, self) if obj == "btn_preview" else Wrap(get)
             return self._wraps[name]
         raw = inspect.getattr_static(self.core.Recorder, name)     # (AttributeError when there is no such name)
         if isinstance(raw, staticmethod):
@@ -762,9 +800,14 @@ class Host(QObject):
             self._detect_zoom()
         self._refresh_ctl_list()
 
+    def show_record_button(self):
+        bar = self.page("controls")
+        if bar is not None:
+            recording = self.proc is not None and self.rec_begun
+            bar.show_recording(recording, (self.btn_stop if recording else self.btn_start).on)
+
     def _set_open_enabled(self, on):
-        for n in ("btn_open", "btn_open_more"):
-            self.__getattr__(n).config(state="normal" if on else "disabled")
+        self.btn_open.config(state="normal" if on else "disabled")
 
     def _open_menu(self):
         pass
@@ -776,7 +819,7 @@ class Host(QObject):
     def preview_state(self):
         """Every setting that changes the picture of the live preview."""
         c = self.core
-        keys = (("cam1_on", "device", "area", "res", "fps", "layout", "pip_grid", "fx_bypass", "vfx") + c.BG_KEYS
+        keys = (("cam1_on", "device", "area", "res", "fps", "layout", "pip_grid", "free_move", "fx_bypass", "vfx") + c.BG_KEYS
                 + c.BOX_KEYS + c.BOXS_KEYS + c.POS_KEYS + c.SHAPE_KEYS + c.FRAME_KEYS + c.ROUND_KEYS + c.BSIZE_KEYS
                 + c.MX_KEYS + c.MY_KEYS)
         if self.v["listen"].get():               # also what is heard

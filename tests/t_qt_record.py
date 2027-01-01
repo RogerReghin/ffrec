@@ -23,6 +23,8 @@ import shutil
 if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
     print("SKIP: ffmpeg and ffprobe are needed")
     sys.exit(0)
+from PySide6.QtCore import QEvent, QPointF, Qt  # noqa: E402
+from PySide6.QtGui import QMouseEvent  # noqa: E402
 import ffrec_qt as q
 
 fails = []
@@ -133,30 +135,43 @@ def make(preset):
 def record(w, seconds=2.5):
     e, c = w.engine, w.controls
     c.get("btn_start").click()
-    started = pump(3, lambda: e.proc is not None)
+    started = pump(3, lambda: e.rec_begun)
     pump(seconds)
     return started
 
 
 def stop_and_wait(w, timeout=25):
     c, e = w.controls, w.engine
-    c.get("btn_stop").click()
+    c.get("btn_start").click()
     return pump(timeout, lambda: e.proc is None)
 
 
 # ------------------------------------------------------------------ 1. one camera with sound
 w = make({"audio": True})
 e, c = w.engine, w.controls
-check("1a the bar starts idle", c.get("btn_start").isEnabled() and not c.get("btn_stop").isEnabled())
+
+
+def look(on):
+    """Is the one button Start or Stop, can it be used, and has it its color?"""
+    b = c.get("btn_start")
+    color = b.grab().toImage().pixelColor(6, b.height() // 2)
+    return (b.isEnabled() == on, b.text(), "red" if color.red() > color.blue() else "blue")
+
+
+START, STOP = (True, "● Start recording", "blue"), (True, "■ Stop recording", "red")
+widths = [b.width() for b in (c.get("btn_start"), c.get("btn_open"))]
+check("1a the bar starts idle", look(True) == START, str(look(True)))
 check("1b Start launches ffmpeg", record(w), str(w.log_lines[-5:]))
-check("1c the buttons follow", not c.get("btn_start").isEnabled() and c.get("btn_stop").isEnabled())
+check("1c the button is Stop now, and nothing moves", look(True) == STOP and [b.width() for b in (c.get("btn_start"), c.get("btn_open"))] == widths, str(look(True)))
 check("1d the command is in the log", any(l.startswith("$ ffmpeg") for l in w.log_lines))
 kinds = {getattr(l, "kind", "?") for l in w.log_lines if l.startswith("$ ffmpeg")}, {getattr(l, "kind", "?") for l in w.log_lines if "Stream #" in l}
 check("1d2 it is known what the command is, and what ffmpeg says", kinds == ({"command"}, {"tool"}), str(kinds))
 check("1e the status shows REC", "REC" in c.get("lbl_state").text(), c.get("lbl_state").text())
 check("1f the video tab is locked while recording", not w.video.get("cfg_res").isEnabled())
-check("1g Start cannot be pressed twice", (c.get("btn_start").click(), True)[1] and e.proc is not None)
-check("1h Stop finishes the file", stop_and_wait(w), str(w.log_lines[-6:]))
+w.cfg["stop_delay"] = 1
+c.get("btn_start").click()
+check("1g after Stop it is off, and still red", look(False) == STOP and e.stopping, str(look(False)))
+check("1h Stop finishes the file", pump(25, lambda: e.proc is None), str(w.log_lines[-6:]))
 pump(0.5)
 files = sorted((tmp / "videos").glob("rec_*.mp4"))
 info = probe(files[0]) if files else {}
@@ -166,7 +181,21 @@ check("1k the picture size is the chosen one", info and info["v"][0]["width"] ==
 check("1l the log says it was saved", any(l.startswith("Finished") for l in w.log_lines), str(w.log_lines[-4:]))
 check("1m the bar shows the saved file", "Saved:" in c.get("lbl_saved").text(), c.get("lbl_saved").text())
 check("1n Open video is available afterwards", c.get("btn_open").isEnabled() and e.last_saved == str(files[0]))
-check("1o Start is available again, Stop is not", c.get("btn_start").isEnabled() and not c.get("btn_stop").isEnabled())
+check("1o it is Start again", look(True) == START, str(look(True)))
+opened = []
+e.open_video, e.open_folder = (lambda: opened.append("video")), (lambda: opened.append("folder"))
+c.get("btn_open").click()
+acts = c.get("btn_open").menu().actions()
+acts[0].trigger()
+check("1o2 Open video plays it, and its menu opens the folder", opened == ["video", "folder"] and [a.text() for a in acts] == ["Open folder"], str(opened))
+told = []
+e.start, real = (lambda: told.append("start")), e.start
+b = c.get("btn_start")
+mid = QPointF(b.rect().center())
+for kind in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease, QEvent.MouseButtonDblClick, QEvent.MouseButtonRelease):
+    app.sendEvent(b, QMouseEvent(kind, mid, b.mapToGlobal(mid), Qt.LeftButton, Qt.LeftButton if kind != QEvent.MouseButtonRelease else Qt.NoButton, Qt.NoModifier))
+e.start = real
+check("1o3 a double-click counts once", told == ["start"], str(told))
 check("1p the tabs are unlocked again", w.video.get("cfg_res").isEnabled())
 check("1q the status is Idle", c.get("lbl_state").text() == "Idle", c.get("lbl_state").text())
 check("1r the preset was saved by Start", json.loads(PRES.read_text())["presets"]["P"].get("template") == "rec_{res}")
@@ -177,7 +206,7 @@ w.close()
 w = make({"stop_delay": 2})
 t0 = time.time()
 record(w, 1.5)
-w.controls.get("btn_stop").click()
+w.controls.get("btn_start").click()
 pump(1, lambda: False)
 check("2a the countdown is shown", "stopping in" in w.controls.get("lbl_state").text(), w.controls.get("lbl_state").text())
 check("2b recording goes on during the countdown", w.engine.proc is not None)
@@ -196,6 +225,66 @@ f = tmp / "videos" / "pip.mp4"
 info = probe(f) if f.exists() else {}
 check("3b one video stream of the layout size", f.exists() and len(info.get("v", [])) == 1, str(list((tmp / "videos").glob("*"))))
 w.close()
+
+# ------------------------------------------------------------------ 3c. Stop waits until every camera has started
+FIFO = tmp / "late"
+os.mkfifo(FIFO)
+
+
+def late_camera(layout, template, seconds):
+    """A recording of two cameras that is starting. The second one gives its first picture after `seconds`."""
+    w = make({"layout": layout, "audio": False, "template": template, "xcams": json.dumps([{"on": True, "dev": "CamB", "res": "Auto", "fps": "Auto"}])})
+    real = w.engine._spawn
+
+    def spawn(cmd, **kw):
+        cmd = fake_inputs(cmd)
+        n = next(n for n, a in enumerate(cmd) if a.startswith("color=c=green"))
+        late = subprocess.Popen(["sh", "-c", f"sleep {seconds}; exec ffmpeg -loglevel quiet -y -re -f lavfi -i '{cmd[n]}' -t 20 -pix_fmt yuv420p -f yuv4mpegpipe {FIFO}"])
+        w.late.append(late)
+        return real(cmd[:n - 4] + ["-f", "yuv4mpegpipe", "-i", str(FIFO)] + cmd[n + 1:], **kw)
+    w.late, w.engine._spawn = [], spawn
+    w.controls.get("btn_start").click()
+    w.t0 = time.time()
+    return w
+
+
+def button(w):
+    b = w.controls.get("btn_start")
+    return b.isEnabled(), b.text(), w.controls.get("lbl_state").text()
+
+
+def finish(w):
+    done = pump(25, lambda: w.engine.proc is None)
+    for p in w.late:
+        p.kill()
+        p.wait()
+    w.close()
+    return done
+
+
+for layout, name in (("Picture-in-picture", "late"), ("Separate files", "lates")):
+    w = late_camera(layout, name, 2)
+    first = button(w)
+    pump(1.2)
+    check(f"3c {layout}: it waits for the second camera", first == button(w) == (False, "● Start recording", "Starting…") and w.engine.proc.poll() is None, f"{first} {button(w)}")
+    began = pump(8, lambda: w.controls.get("btn_start").isEnabled())
+    took = time.time() - w.t0
+    check(f"3d {layout}: then it is Stop, and not long after", began and button(w)[1] == "■ Stop recording" and 1.9 < took < 3.5, f"{took:.1f} {button(w)}")
+    pump(1)
+    w.controls.get("btn_start").click()
+    check(f"3e {layout}: it stops and saves", finish(w) and probe(w.engine.last_saved).get("dur", 0) > 0.8, str(w.log_lines[-3:]))
+w = late_camera("Picture-in-picture", "asked", 2)
+pump(0.5)
+w.engine.stop()                                  # (the Stop of the tray icon)
+check("3f a Stop from the tray before that is kept", not w.engine.stopping and w.engine.proc is not None)
+check("3g and ends the recording once it has begun", finish(w) and time.time() - w.t0 > 1.9 and Path(w.engine.last_saved or "").name == "asked.mp4", str(w.log_lines[-3:]))
+w = late_camera("Picture-in-picture", "never", 3)
+w.engine.BEGIN_WAIT = 1
+check("3h a camera that gives nothing does not take Stop away for ever", pump(2, lambda: w.controls.get("btn_start").isEnabled()) and button(w)[1] == "■ Stop recording"
+      and any("not begun after 1 seconds" in l for l in w.log_lines), str(w.log_lines[-3:]))
+pump(3)
+w.controls.get("btn_start").click()
+check("3i and it still records when it comes", finish(w) and probe(w.engine.last_saved).get("dur", 0) > 0.5)
 
 # ------------------------------------------------------------------ 4. separate files (a preset of an older version)
 w = make({"layout": "Separate files", "template": "sep",

@@ -137,7 +137,7 @@ check("gives up waiting at the cap", a.proc.sent == [_sig.SIGINT])
 a.after = real_after; a.proc = None; a.stopping = False
 
 # the whole stop() path
-a.proc = FakeProc(); a.stopping = False
+a.proc = FakeProc(); a.stopping = False; a.rec_begun = True
 hist(0.8, secs=10, t_now=time.time())
 v["stop_delay"].set(5)
 a.after = lambda ms, fn=None, *args: (fn() if fn else None, "x")[1]

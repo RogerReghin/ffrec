@@ -90,10 +90,10 @@ def record(seconds=4, size="854x480", **preset):
     pump(0.5)
     begin = len(made)
     w.controls.get("btn_start").click()
-    pump(20, lambda: e.proc is not None)
+    pump(20, lambda: e.rec_begun)
     pump(20, lambda: e._prog[0] not in (None, "N/A") and not str(e._prog[0]).startswith("00:00:00.0"))
     pump(seconds)
-    w.controls.get("btn_stop").click()
+    w.controls.get("btn_start").click()
     pump(30, lambda: e.proc is None and not e.fixing)
     pump(0.3)
     log, file = w.pages["log"].get("txt_log").toPlainText(), e.last_saved

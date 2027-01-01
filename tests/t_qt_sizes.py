@@ -98,7 +98,7 @@ for family, scale in [(own, 1.0), (own, 1.35)] + [(n, 1.0) for n in others]:
     least = w.size()
     w.resize(least)
     check(size + "every control has the same height", len(heights) == 1, str(heights))
-    bar = w.controls.widget.findChildren(QPushButton)
+    bar = [w.controls.get("btn_start"), w.controls.get("btn_open")]
     check(size + "the Start/Stop bar is even", len({(b.height(), b.width()) for b in bar}) == 1, str([(b.width(), b.height()) for b in bar]))
     check(size + "and it is as high as the other controls", {b.height() for b in bar} == heights, str(heights))
     print(size, "smallest window width", w.minimumSizeHint().width())
