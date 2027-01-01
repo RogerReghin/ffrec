@@ -519,6 +519,175 @@ def background_sound():
     close(w)
 
 
+def background_part():
+    """A part of the file as the background audio: "Start at", "End earlier by", the search for silence and the blend."""
+    def full(path):
+        """The sound at 48 kHz, one channel."""
+        return array.array("h", subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-ac", "1", "-ar", "48000", "-f", "s16le", "-"], capture_output=True).stdout)
+
+    def holes(a):
+        """The silences of 5 ms or more, in ms, without the start and the end of the recording."""
+        found, now = [], 0
+        for x in a[24000:-24000]:
+            if abs(x) < 60:
+                now += 1
+                continue
+            found += [round(now / 48, 1)] if now >= 240 else []
+            now = 0
+        return found
+
+    def click(a):
+        """The largest sudden change: a tone that does not fit at the repeat has one."""
+        a = a[24000:-24000]
+        return max((abs(x - 2 * y + z) for x, y, z in zip(a, a[1:], a[2:])), default=99999)
+
+    # 30 ms of silence, a tone (it does not end where it began), 0.2 s of silence in the middle, the tone again, 50 ms of silence
+    wav, mp3, mute, plain = tmp / "gap's.wav", tmp / "gap.mp3", tmp / "mute.wav", tmp / "plain.wav"
+    ff("-f", "lavfi", "-i", "sine=f=440.3:d=1.5:r=48000", "-af", "volume=4,volume=0:enable='between(t,0.6,0.8)',adelay=30:all=1,apad=pad_dur=0.05", "-ac", 2, wav)
+    ff("-i", wav, "-b:a", "192k", mp3)
+    ff("-f", "lavfi", "-i", "anullsrc=r=48000", "-t", 1, mute)
+    ff("-f", "lavfi", "-i", "sine=f=440.3:d=1.5:r=48000", "-af", "volume=4", plain)
+    pic = tmp / "no sound.png"
+    ff("-f", "lavfi", "-i", "color=red:s=64x64", "-frames:v", 1, pic)
+    before = wav.read_bytes()
+
+    got = core.sound_ends(str(wav))
+    check("14a silence at the two ends is found, to the millisecond, and not the one in the middle", abs(got.get("start", 9) - 0.030) <= 0.001 and abs(got.get("early", 9) - 0.050) <= 0.001, str(got))
+    got = core.sound_ends(str(mp3))
+    check("14b in an mp3 too", abs(got.get("start", 9) - 0.030) <= 0.003 and abs(got.get("early", 9) - 0.050) <= 0.003, str(got))
+    check("14c no silence, only silence, no sound at all", core.sound_ends(str(plain)) == {"start": 0.0, "early": 0.0} and "only silence" in core.sound_ends(str(mute)).get("error", "")
+          and "cannot be read" in core.sound_ends(str(pic)).get("error", "") and "error" in core.sound_ends(str(tmp / "gone.wav")), f"{core.sound_ends(str(plain))} {core.sound_ends(str(mute))} {core.sound_ends(str(pic))}")
+    check("14d what can be played", core.part_of(str(wav), 0.03, 0.05) == (0.03, 0.05, "") and core.part_of(str(wav), 0.5, 0) == (0.5, 0, "") and core.part_of(str(wav), 1, 0.9)[:2] == (0, 0) and core.part_of(str(wav), 1, 0.9)[2]
+          and core.part_of(str(wav), 5, 0)[2] and core.part_of(str(wav), 0, 1.5)[2])
+
+    # as a sample of the user: a tone of 440 Hz between 20 ms of very faint noise. Cut anywhere, its waves do not fit.
+    sample = tmp / "tone.wav"
+    ff("-f", "lavfi", "-i", "aevalsrc='if(between(t,0.023,2.023375),0.0885*sin(2*PI*440*t)*min(1,min(t-0.023,2.023375-t)/0.002),0.0006*(2*random(0)-1))':d=2.043375:s=48000", sample)
+    got = core.sound_ends(str(sample))
+    check("14d2 faint noise at the ends is silence too", abs(got.get("start", 9) - 0.023) <= 0.002 and abs(got.get("early", 9) - 0.020) <= 0.002, str(got))
+
+    def repeats(start, early, blend):
+        """(the largest sudden change, the quietest 3 ms against the usual level) where the part is repeated."""
+        job = core.sound_part(str(sample), start, early, blend)
+        job["done"].wait(20)
+        a = full(job["file"])
+        a = a[-4800:] + a[:4800]
+        loud = [max(map(abs, a[i:i + 150])) for i in range(0, len(a) - 150, 75)]
+        return max(abs(x - 2 * y + z) for x, y, z in zip(a, a[1:], a[2:])), round(min(loud) / sorted(loud)[len(loud) // 2], 2)
+    times = ((0.3, 0.143), (0.3, 0), (0.3, 0.2), (0.25, 0.333), (got["start"], got["early"]))
+    plain_cut, blended = [repeats(*t, False) for t in times], [repeats(*t, True) for t in times]
+    check("14d3 the blend finds where the waves fit: no click, and always as loud", all(c < 30 and q > 0.93 for c, q in blended) and max(c for c, _q in plain_cut) > 1000, f"{blended} {plain_cut}")
+    hiss = array.array("h", [(x * 7919 % 20011) - 10000 for x in range(1, 481)])
+    check("14d4 sounds that do not fit keep their end", core.best_end(hiss, array.array("h", [(x * 104729 % 20011) - 10000 for x in range(1, 2881)])) == (0, False) and core.best_end(hiss, hiss[:100]) == (0, False))
+
+    # the Audio tab
+    core.save_custom_inputs([{"label": "Gap", "url": str(wav)}, {"label": "Mp3", "url": str(mp3)}, {"label": "Mute", "url": str(mute)}])
+    ONLY = {"cam1_on": False, "audio": False, "xcams": "[]", "bg_on": True, "bg_src": "Gap", "acodec": "FLAC"}
+    w = make({**ONLY, "bg_on": False, "template": "ui"})
+    au = w.audio
+    au.folds["grp_bg_audio"].setChecked(True)
+    names = ("cfg_bg_start", "cfg_bg_early", "cfg_bg_blend", "btn_bg_silence")
+    usable = lambda: [n for n in names if au.get(n).isEnabled()]
+    check("14e off: nothing to set, no blend, the whole file", usable() == [] and (w.cfg["bg_start"], w.cfg["bg_early"], w.cfg["bg_blend"]) == (0, 0, False) and au.get("cfg_bg_early").value() == 0, f"{usable()} {au.get('cfg_bg_early').text()}")
+    au.get("cfg_bg_on").click()
+    check("14f on", usable() == list(names) and au.get("btn_bg_silence").text() == "Find and skip any silence", str(usable()))
+    au.get("btn_bg_silence").click()
+    check("14g while it looks the button is off", not au.get("btn_bg_silence").isEnabled() and "Looking" in au.get("lbl_bg_found").text())
+    pump(10, lambda: au._silence is None)
+    check("14h the button fills in the two times and says what it skipped", abs(w.cfg["bg_start"] - 0.03) <= 0.001 and abs(w.cfg["bg_early"] - 0.05) <= 0.001 and au.get("cfg_bg_start").value() == w.cfg["bg_start"]
+          and au.get("btn_bg_silence").isEnabled() and "30 ms at the beginning and 50 ms" in au.get("lbl_bg_found").text(), f"{w.cfg['bg_start']} {w.cfg['bg_early']} {au.get('lbl_bg_found').text()}")
+    au.get("cfg_bg_early").setValue(1.5)
+    check("14i nothing is left: a note, and the whole file is played", "whole file" in au.get("lbl_bg_note").text() and au.get("lbl_bg_found").isHidden() and w.engine._bg_played() == str(wav), au.get("lbl_bg_note").text())
+    au.get("cfg_bg_early").setValue(0.4)
+    check("14j a good one: no note", au.get("lbl_bg_note").isHidden() and w.engine._bg_played() != str(wav))
+    w.save_current(quiet=True)
+    kept = json.loads(Path(core.PRESET_DIR, w.preset + ".json").read_text()) if hasattr(core, "PRESET_DIR") else w.cfg
+    check("14k it is saved", kept["bg_early"] == 0.4 and kept["bg_start"] == w.cfg["bg_start"] > 0, str({k: v for k, v in kept.items() if k.startswith("bg_")}))
+    au.get("cfg_bg_src").setCurrentText("Mute")
+    check("14l another file: the times begin again", (w.cfg["bg_start"], w.cfg["bg_early"]) == (0, 0) == (au.get("cfg_bg_start").value(), au.get("cfg_bg_early").value()))
+    au.get("btn_bg_silence").click()
+    pump(10, lambda: au._silence is None)
+    check("14m a file with only silence", "only silence" in au.get("lbl_bg_found").text() and (w.cfg["bg_start"], w.cfg["bg_early"]) == (0, 0), au.get("lbl_bg_found").text())
+    au.get("btn_bg_silence").click()
+    au.get("cfg_bg_src").setCurrentText("Mp3")
+    pump(10, lambda: au._silence is None)
+    check("14n another file chosen while it looks: the answer is for the old one", (w.cfg["bg_start"], w.cfg["bg_early"]) == (0, 0) and not au.get("lbl_bg_found").text())
+    w.cfg.update({"bg_src": core.BG_CLIP, "layout": core.LAYOUT_BG, "bg_image": str(beep), "bg_start": 1.0, "bg_blend": True})
+    au.refresh()
+    check("14o the sound of the background video stays with its picture", usable() == [] and w.engine._bg_played() == str(beep), str(usable()))
+    close(w)
+
+    # the same command as before for a file without these settings
+    w = make({**ONLY, "template": "same"})
+    check("14p without them the file itself is played", w.engine._bg_part() is None and w.engine._bg_played() == str(wav))
+    close(w)
+
+    # recordings: only sound, in FLAC (nothing is lost)
+    CUT = {"bg_start": 0.03, "bg_early": 0.05}
+    sounds = {}
+    for name, cfg in (("whole", {}), ("cut", CUT), ("blend", {**CUT, "bg_blend": True}), ("mp3", {**CUT, "bg_src": "Mp3"}), ("part", {"bg_start": 0.1, "bg_early": 1.03, "bg_blend": True})):
+        w = make({**ONLY, **cfg, "template": "p_" + name})
+        out = record(w, 5)
+        sounds[name] = full(out)
+        said = [x for x in w.log_lines if "background audio:" in x]
+        if name == "blend":
+            check("14q the log tells the part", any("without its first 0.030 s and its last 0.050 s, its end blended into its start" in x for x in said), str(said))
+        check(f"14r {name}: complete", abs(len(sounds[name]) / 48000 - w.took) < 1.2, f"{len(sounds[name]) / 48000:.2f} {w.took:.2f} {w.log_lines[-3:]}")
+        close(w)
+    middle = max(holes(full(wav)))               # (ffmpeg makes it a little shorter than asked)
+    whole, cut, mp = (holes(sounds[k]) for k in ("whole", "cut", "mp3"))
+    check("14s the whole file: silence in the middle and at the repeat", middle > 180 and any(abs(x - 80) < 2 for x in whole) and any(abs(x - middle) < 1 for x in whole), f"{whole} {middle}")
+    check("14t the part: only the silence in the middle is left", len(cut) > 1 < len(mp) and all(abs(x - middle) < 1 for x in cut) and all(abs(x - middle) < 3 for x in mp), f"{cut} {mp} {middle}")
+    part = sounds["part"]
+    check("14u a part with the blend: no silence and no click, all the time", not holes(part) and click(part) < 250, f"{holes(part)} {click(part)}")
+    w = make({**ONLY, "bg_start": 0.1, "bg_early": 1.03, "template": "p_click"})
+    there = click(full(record(w, 4)))
+    close(w)
+    check("14v without the blend there is the click", there > 3000, str(there))
+    check("14w the file of the person is as it was", wav.read_bytes() == before)
+
+    # with a picture, and heard with the preview
+    w = make({**ONLY, "cam1_on": True, "bg_start": 0.1, "bg_early": 1.03, "bg_blend": True, "template": "pic"})
+    out = record(w, 4)
+    a = full(out)
+    check("14x with a camera", len(info(out)["streams"]) == 2 and not holes(a), f"{holes(a)}")
+    close(w)
+    played = []
+    real, core.play_file = core.play_file, lambda path, *a, **k: played.append(path)
+    w = make({**ONLY, "cam1_on": True, "listen": True, "template": "hear"})
+    w.show_tab("preview")
+    w.preview.get("btn_preview").click()
+    pump(8, lambda: played)
+    w.audio.get("cfg_bg_start").setValue(0.03)
+    pump(10, lambda: len(played) > 1)
+    check("14y the running preview follows, and plays the part", played[:1] == [str(wav)] and len(played) == 2 and played[1].endswith(".flac"), str(played))
+    close(w)
+    core.play_file = real
+
+    # a part that takes long to make: the recording starts when it is there, and once
+    slow, core._make_part = core._make_part, lambda *a, real=core._make_part: (time.sleep(1.5), real(*a))
+    w = make({**ONLY, "bg_start": 0.2, "template": "slow"})
+    t0 = time.time()
+    w.controls.get("btn_start").click()
+    w.controls.get("btn_start").click()
+    quick = time.time() - t0
+    check("14z the window is not held up", quick < 1 and w.engine.proc is None and pump(10, lambda: w.engine.rec_begun) and time.time() - t0 > 1.4, f"{quick:.2f}")
+    w.engine.stop()
+    pump(20, lambda: w.engine.proc is None and not w.engine.fixing)
+    close(w)
+    core._make_part = lambda job, *a: (job.update(error="no room"), job["done"].set())
+    w = make({**ONLY, "bg_start": 0.25, "template": "fails"})
+    check("14z2 it cannot be made: the whole file, and the log says so", w.engine._bg_played() == str(wav) and any("no room" in x for x in w.log_lines), str(w.log_lines[-2:]))
+    close(w)
+    core._make_part = slow
+    for n in range(8):
+        core.sound_part(str(wav), 0.3 + n / 100, 0, False)["done"].wait(10)
+    check("14z3 the files of old parts are removed", len(os.listdir(core._parts_dir[0])) <= 5, str(os.listdir(core._parts_dir[0])))
+    core._clear_parts()
+    check("14z4 and all of them at the end", not os.path.exists(core._parts_dir[0]))
+    core.save_custom_inputs([])
+
+
 def background_listening():
     """The background audio is played with the preview and during a recording."""
     BG = {"layout": core.LAYOUT_BG, "bg_size": "1280x720", "bg_margin": 10, "xcams": "[]"}
@@ -972,6 +1141,6 @@ while data := sys.stdin.buffer.read(1920):         # 10 ms
     close(w)
 
 
-(pausing if "pause" in sys.argv else listening if "listen" in sys.argv else network if "net" in sys.argv else background_listening if "bglisten" in sys.argv else background_sound if "bgsound" in sys.argv else background if "bg" in sys.argv else recordings if "rec" in sys.argv else lists_and_preview)()
+(pausing if "pause" in sys.argv else listening if "listen" in sys.argv else network if "net" in sys.argv else background_listening if "bglisten" in sys.argv else background_part if "bgpart" in sys.argv else background_sound if "bgsound" in sys.argv else background if "bg" in sys.argv else recordings if "rec" in sys.argv else lists_and_preview)()
 print("\n" + ("ALL QT FILES PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
 sys.exit(1 if fails else 0)

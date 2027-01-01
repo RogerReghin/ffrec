@@ -28,6 +28,7 @@ values you have typed.
 """
 import argparse
 import json
+import threading
 import traceback
 import sys
 
@@ -188,6 +189,8 @@ class AudioPage(SettingsPage):
     def __init__(self, core, cfg, preset, ui_path=AUDIO_UI, host=None, parent=None):
         self.host = host
         self.mic_map, self.mic_labels = {}, []
+        self._silence = None                     # the search for silence: {"path", "res"}
+        self._silence_said = ""
         super().__init__(core, cfg, preset, ui_path, parent)
 
     def choices(self):
@@ -229,7 +232,7 @@ class AudioPage(SettingsPage):
 
     def line_up(self):
         """The sliders of all groups begin and end at the same place, whatever their volume is."""
-        first = [self.get(n) for n in ("label_mon_gain", "cfg_audio", "cfg_mic2_on", "cfg_mic3_on", "cfg_mic4_on", "cfg_bg_on", *(f"label_vol_{n}" for n in range(1, 6)))]
+        first = [self.get(n) for n in ("label_mon_gain", "cfg_audio", "cfg_mic2_on", "cfg_mic3_on", "cfg_mic4_on", "cfg_bg_on", "label_bg_start", *(f"label_vol_{n}" for n in range(1, 6)))]
         shown = [self.get(f"val_{n}_gain") for n in ("mon", "mic", "mic2", "mic3", "mic4", "bg")]
         for group, width in ((first, max((w.sizeHint().width() for w in first if w), default=0)),
                              (shown, max((w.fontMetrics().horizontalAdvance("200%") for w in shown if w), default=0) + 2)):
@@ -266,7 +269,56 @@ class AudioPage(SettingsPage):
     def on_rescan(self):
         self.refresh_mics(log=True)
 
+    def bg_file(self):
+        """The file of the background audio, if a part of it can be chosen: the sound of the background video belongs to its picture."""
+        if not self.cfg.get("bg_on") or self.cfg.get("bg_src") == self.core.BG_CLIP:
+            return None
+        return self.core.bg_sound(self.cfg.get("bg_src"), self.cfg.get("layout"), self.cfg.get("bg_image"))[0]
+
+    def on_bg_silence(self):
+        """Look for silence at the two ends of the file, and play what is between them."""
+        path = self.bg_file()
+        if not path or self._silence is not None:
+            return
+        job = self._silence = {"path": path}
+        self._silence_said = "Looking for silence…"
+        self.refresh()
+
+        def work():
+            try:
+                job["res"] = self.core.sound_ends(path)
+            except Exception as e:               # (the button has to come back)
+                job["res"] = {"error": str(e)}
+
+        def poll():
+            if "res" not in job:
+                return
+            timer.stop()
+            timer.deleteLater()
+            self._silence, self._silence_said, res = None, "", job["res"]
+            if path == self.bg_file() and not self.bg_locked():       # (another one may have been chosen, or a recording started)
+                if "error" in res:
+                    self._silence_said = res["error"]
+                else:
+                    self.set_value("bg_start", res["start"])
+                    self.set_value("bg_early", res["early"])
+                    self._silence_said = (f"Silence skipped: {res['start'] * 1000:.0f} ms at the beginning and {res['early'] * 1000:.0f} ms at the end."
+                                          if res["start"] or res["early"] else "There is no silence at the beginning or at the end of this file.")
+            self.refresh()
+        threading.Thread(target=work, daemon=True).start()
+        timer = QTimer(self)
+        timer.timeout.connect(poll)
+        timer.start(100)
+
+    def bg_locked(self):
+        return self.host is not None and self.host.busy
+
     def on_changed(self, key):
+        if key in ("bg_on", "bg_src", "bg_start", "bg_early"):
+            self._silence_said = ""
+        if key == "bg_src":                      # the times were those of the other file
+            self.set_value("bg_start", 0.0)
+            self.set_value("bg_early", 0.0)
         if key == "bg_on" and self.cfg.get("bg_on") and not self.cfg.get("bg_src"):      # like a microphone: the first one of the list
             names = [n for n in self.bg_choices() if n != self.core.BG_CLIP] or self.bg_choices()
             self.put_setting("bg_src", names[0] if names else "")
@@ -280,6 +332,7 @@ class AudioPage(SettingsPage):
             wd.setEnabled(bool(on))
 
     def reload_from_cfg(self):
+        self._silence_said = ""
         super().reload_from_cfg()
         self.refresh_mics()
 
@@ -304,7 +357,12 @@ class AudioPage(SettingsPage):
         self.fill_background()
         for name in ("cfg_bg_src", "cfg_bg_hear", "cfg_bg_gain", "val_bg_gain", "cfg_bg_delay"):
             self.enable(name, self.cfg.get("bg_on"))
-        note = self.bg_note()
+        part = self.bg_file()
+        for name in ("cfg_bg_start", "cfg_bg_early", "cfg_bg_blend"):
+            self.enable(name, part)
+        self.enable("btn_bg_silence", part and self._silence is None and not self.bg_locked())
+        self.say("lbl_bg_found", self._silence_said if part else "")
+        note = self.bg_note() or (self.core.part_of(part, self.cfg.get("bg_start") or 0, self.cfg.get("bg_early") or 0)[2] if part else "")
         if not self.bg_choices():
             note = "Add an audio file or a video file to the Other Sources first."
         self.say("lbl_bg_note", note)
@@ -883,6 +941,8 @@ class Window(QMainWindow):
             for name, wd in pg.bound.items():
                 if (prefixes is None or name.startswith(prefixes)) and not name.endswith("_hear"):      # (what is heard is not recorded)
                     wd.setEnabled(False)
+            if key == "audio":
+                pg.enable("btn_bg_silence", False)
 
     def closeEvent(self, ev):
         if self.engine.shutdown():

@@ -236,6 +236,7 @@ python3 -m venv --system-site-packages .venv
 (Audio tab).
 
 **Background music:** add the file with *Add audio file* (Other Sources tab), then tick *Use* under *Background audio* (Audio tab).
+Is there a short gap each time it starts again? Press *Find and skip any silence* there. For a click, tick *Blend the end into the start*.
 
 **A video or picture behind the cameras:** choose the layout *Background image* (Video tab, *Layout*). Under *Picture or video*, choose a video file of Other Sources, or
 press *Browse…* for any picture or video on the computer.

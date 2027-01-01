@@ -42,6 +42,9 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
   effects of its own (Effects tab, "Apply to"). Its source is an audio file or a video file from "Other Sources". It works with every layout and in recordings
   of only sound; before, only with the "Background image" layout. The fields for it on the Layout page are gone. With a background
   video, "Sound of the background video" is one of the choices on the Audio tab. Presets keep their background audio, and its file is added to "Other Sources".
+- Background audio can play a part of its file: "Start at", and "End earlier by" for how long before its end it stops, in seconds with milliseconds. "Find and skip any silence" looks for silence at the
+  beginning and at the end of the file and fills in both; silence in the middle stays. Use it when there is a short gap each time the sound starts again. "Blend the
+  end into the start" (off at first) mixes the last 10 milliseconds into the first ones, at a point where their waves fit, against a click or a bump there. Your file is not changed.
 - "Background image" layout: the picture or video behind the cameras is chosen in a list now, with the video files of "Other Sources". "Browse…" still takes any picture
   or video of the computer. When the path of a file is changed in "Other Sources", the background follows.
 - The real cameras have "Camera: " in front of their name in the lists of Video > Sources, so they are together, like the files, network cameras and screens. Presets keep their cameras.

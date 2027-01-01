@@ -27,6 +27,13 @@ Last updated 2026-12-31. Update this file when something here changes.
   is made by an ffmpeg of its own (`_attach_cam_readers`): from the joined command, ffmpeg 6.1 never gave the only picture. `toggle_all_windows` opens or closes the windows of all cameras.
 - **v1.67.0, `effect_stack.ui`** (the user, the same day): the list of effects, its buttons and the group for the settings, loaded twice by `EffectStackWidget`. The fields of each effect are
   still made in code, from the catalogs `VFX` and `AFX`. Both groups are `grp_fx_params` in the file, but `grp_fx_video` and `grp_fx_sound` in the setting `folded`.
+- **v1.67.0, a part of the background audio** (the user, 2027-01-01: a file with 30 ms of silence made a bump at each repeat). `bg_start`, `bg_early` (seconds before its end: the user wanted it like that, not the time of the end) and
+  `bg_blend`. ffmpeg repeats only whole files without a gap, so `sound_part` makes a temporary FLAC file of the part (`_bg_played` gives the file to play; without these settings, and
+  for `BG_CLIP`, it is the file itself). Measured with ffmpeg 6.1 and 8.1: that file repeats to the exact sample. A file of one hour took 4 to 13 s, so the recording and the preview wait
+  for it without holding up the window (`_bg_wait`). The blend is `acrossfade` of the last 10 ms with the first 10 ms, which are taken away from the start: the part is 10 ms shorter.
+  The user's sample (a tone of 440 Hz with 20 ms of near silence at both ends; it is not in the repository, `samples/` is in `.gitignore`) had a bump with every blend: two waves that do not fit are not repaired by mixing them. `best_end`
+  moves the end up to 50 ms earlier, to where the 10 ms that are mixed are alike (correlation of 0.7 or more). Music and noise without such a place keep their end. Without the blend the times are used as typed.
+  For `bg_early` the samples of the file are counted first, because an mp3 can give a wrong length. `sound_ends` looks for silence below -50 dB (-60 dB took the faint noise in that sample for sound) only at the two ends, never in the middle (the user agreed). Another file sets the two times back to 0.
 - **v1.67.0, background audio and Other Sources** (asked for by the user, 2026-12-31). `SourcesPage` (`qt/sources.py`, `sources_tab.ui`) is a tab. `is_audio_file` tells the type
   of a source by the ending of its name; such a source is in no camera list. The background audio (`bg_on`, `bg_src`, `bg_gain`, `bg_delay`, `bg_hear`) is still the sound `bg` of
   `sounds_in_use`, always the last one and always in the mix, whatever the Sound boxes say. Its effects are `"bg"` in `afx_mic`. `old_background` translates the settings
@@ -317,6 +324,7 @@ Still open: the .zip contains an ffmpeg under the GPL (its license and the addre
 
 ## To check on the real machine
 
+- v1.67.0: "Find and skip any silence" and "Blend the end into the start" with real music: is the repeat free of a gap and a click?
 - v1.67.0: the background audio with a real file (volume, "Allow preview", in a recording with a microphone), on Linux and Windows, and a preset from before v1.67.0 that has one.
 - v1.67.0: "Show detached preview" with two cameras: does it bring a covered or minimized window to the front on Wayland?
 - v1.67.0: the arrow of "Start preview" with two real cameras, in the live preview and in a recording.
@@ -354,9 +362,7 @@ Still open: the .zip contains an ffmpeg under the GPL (its license and the addre
 
 ## Open
 
-- To do next (the user, 2027-01-01), background audio: "Start at" and "End at", a button "Find and skip any silence" (only at the two ends of the file, never in the middle), and a
-  checkbox for a blend of a few ms where the file repeats. Without silence at its ends there can still be a click when the last and the first sample do not match.
-- To do after that (the user, 2027-01-01): a real pause of a network camera. Its stream goes on into a temporary file, and after the pause it is shown from where it stopped. A choice for
+- To do next (the user, 2027-01-01): a real pause of a network camera. Its stream goes on into a temporary file, and after the pause it is shown from where it stopped. A choice for
   each camera (live again, or from where it stopped), a button "Back to live", and how far it is behind.
 - v1.65.14 on `main` leaves out a text with a `%`. Corrected on `windows-port` only; it is in v1.66.0.
 - To do: a YouTube link as a network camera. ffrec would ask `yt-dlp`, when it is installed, for the address of the stream (`yt-dlp -g`). The address expires

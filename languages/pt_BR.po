@@ -851,6 +851,51 @@ msgstr "A opção Ouvir o som, na aba Prévia, passa a tocá-lo"
 msgid "A file from Other Sources that is mixed with the other sounds and starts again at its end."
 msgstr "Um arquivo de Outras fontes que é mixado com os outros sons e recomeça quando termina."
 
+msgid "Start at (s)"
+msgstr "Começar em (s)"
+
+msgid "End earlier by (s)"
+msgstr "Terminar antes (s)"
+
+msgid "How many seconds before the end of the file the sound stops, with up to three decimals (0.001 is one millisecond). Your file is not changed."
+msgstr "Quantos segundos antes do fim do arquivo o som para, com até três casas decimais (0,001 é um milissegundo). O seu arquivo não é alterado."
+
+msgid "Seconds, with up to three decimals (0.001 is one millisecond). Your file is not changed."
+msgstr "Segundos, com até três casas decimais (0,001 é um milissegundo). O seu arquivo não é alterado."
+
+msgid "Find and skip any silence"
+msgstr "Encontrar e pular o silêncio"
+
+msgid "Looks for silence at the beginning and at the end of the file, and fills in \"Start at\" and \"End earlier by\". Silence in the middle stays."
+msgstr "Procura silêncio no começo e no fim do arquivo e preenche \"Começar em\" e \"Terminar antes\". O silêncio no meio fica como está."
+
+msgid "Blend the end into the start"
+msgstr "Misturar o fim com o começo"
+
+msgid "Mixes the last 10 milliseconds into the first ones each time it starts again, against a click or a bump there. The sound can end up to 50 milliseconds earlier, where its waves fit the start. Skip any silence first."
+msgstr "Mistura os últimos 10 milissegundos com os primeiros cada vez que recomeça, contra um clique ou um tranco nesse ponto. O som pode terminar até 50 milissegundos antes, onde as suas ondas combinam com o começo. Pule o silêncio primeiro."
+
+msgid "Looking for silence…"
+msgstr "Procurando silêncio…"
+
+msgid "Silence skipped: {} ms at the beginning and {} ms at the end."
+msgstr "Silêncio pulado: {} ms no começo e {} ms no fim."
+
+msgid "There is no silence at the beginning or at the end of this file."
+msgstr "Não há silêncio no começo nem no fim deste arquivo."
+
+msgid "There is only silence in this file."
+msgstr "Só há silêncio neste arquivo."
+
+msgid "The sound in this file is too short."
+msgstr "O som deste arquivo é curto demais."
+
+msgid "The file cannot be read."
+msgstr "Não é possível ler o arquivo."
+
+msgid "No sound is left with these times: the whole file is played."
+msgstr "Não sobra som com esses tempos: o arquivo inteiro é tocado."
+
 msgid "Manage extra sources…"
 msgstr "Gerenciar outras fontes…"
 

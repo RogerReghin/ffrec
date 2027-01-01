@@ -7,3 +7,5 @@ packaging/tools/
 /build/
 /dist/
 *.windows.zip
+# sounds and videos to try things with
+samples/

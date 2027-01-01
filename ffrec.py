@@ -8,6 +8,7 @@ Requirements (Ubuntu / Zorin), when it is not the AppImage: see README.md.
 
 APP_VERSION = "v1.67.0"
 
+import atexit
 import functools
 import array
 import base64
@@ -17,6 +18,7 @@ import glob
 import io
 import json
 import math
+import operator
 import os
 import re
 import shlex
@@ -226,6 +228,9 @@ DEFAULTS = {
     "bg_src": "",       # its name in the list of other sources, or BG_CLIP
     "bg_gain": 100,     # percent
     "bg_delay": 0,      # ms
+    "bg_start": 0.0,    # seconds: the part of the file that is played it begins at bg_start,
+    "bg_early": 0.0,    # and stops so many seconds before the end of the file
+    "bg_blend": False,  # mix the end of that part into its start, where it is played again
     "bg_hear": True,    # "Allow preview", as for the microphones
     "camcfg": "{}",     # JSON: zoom, pan, flip, focus, image settings of cameras 2-4
     "xcams": "[]",      # JSON: the additional cameras [{"on": bool, "dev": label}]
@@ -1679,18 +1684,175 @@ _SOUNDS = {}              # path -> (stamp, what sound_info found)
 
 
 def sound_info(path):
-    """{"start": second} of a file with sound, or None. Kept until the file changes."""
+    """{"start": second, "length": seconds (0: not known)} of a file with sound, or None. Kept until the file changes."""
     try:
         st = os.stat(path)
         stamp = (st.st_mtime_ns, st.st_size)
         if _SOUNDS.get(path, (None,))[0] != stamp:
-            run = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type:format=start_time", "-of", "json", "-i", path],
+            run = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type:format=start_time,duration", "-of", "json", "-i", path],
                                  stdin=subprocess.DEVNULL, capture_output=True, **TEXT, timeout=10)
             got = json.loads(run.stdout or "{}")
-            _SOUNDS[path] = (stamp, {"start": float(got.get("format", {}).get("start_time") or 0)} if got.get("streams") else None)
+            head = got.get("format", {})
+            _SOUNDS[path] = (stamp, {"start": float(head.get("start_time") or 0), "length": float(head.get("duration") or 0)} if got.get("streams") else None)
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
     return _SOUNDS[path][1]
+
+
+PART_LEAST = 0.1      # seconds of sound that can be played again and again
+PART_MOST = 359999.0
+BLEND = 0.01          # seconds of the end that are mixed into the start: enough against a click, and too short to be heard as a blend
+BLEND_MOVE = 0.05     # so much earlier the end can be for the blend, where its waves fit those of the start (see best_end)
+_parts, _parts_dir = {}, []
+
+
+def part_of(path, start, early):
+    """(start, early, why not) of the part of a sound file to play: from `start` until `early` seconds before its end. (0, 0, why) when
+    nothing is left then: all of it is played."""
+    length = (sound_info(path) or {"length": 0})["length"]
+    start, early = max(0.0, float(start)), max(0.0, float(early))
+    if (length or math.inf) - early - start < PART_LEAST:
+        return 0.0, 0.0, "No sound is left with these times: the whole file is played."
+    return start, early, ""
+
+
+def _clear_parts():
+    for job in _parts.values():
+        _stop_part(job)
+    for d in _parts_dir:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def _stop_part(job):
+    job["stop"] = True
+    if job["proc"] is not None and job["proc"].poll() is None:
+        job["proc"].kill()
+
+
+def sound_part(path, start, early, blend):
+    """Make a sound file of a part of another one. ffmpeg can repeat a file only as a whole, and a compressed one only from a packet on;
+    this one is repeated without a gap. Returns the job: {"done": Event, "file": its path, "error": text}. It works by itself, and its
+    file stays until the program ends or several other parts were asked for."""
+    st = os.stat(path)
+    key = (path, st.st_mtime_ns, st.st_size, round(start, 3), round(early, 3), bool(blend))
+    job = _parts.pop(key, None)
+    if job is None or (job["done"].is_set() and not job["error"] and not os.path.exists(job["file"])):
+        for other in _parts.values():            # (nobody waits for it any more)
+            _stop_part(other)
+        if not _parts_dir:
+            _parts_dir.append(tempfile.mkdtemp(prefix="ffrec_part_"))
+            atexit.register(_clear_parts)
+        os.makedirs(_parts_dir[0], exist_ok=True)
+        fd, out = tempfile.mkstemp(suffix=".flac", dir=_parts_dir[0])
+        os.close(fd)
+        job = {"done": threading.Event(), "file": out, "error": "", "proc": None, "stop": False}
+        threading.Thread(target=_make_part, args=(job, path, start, early, blend), daemon=True).start()
+    _parts[key] = job                            # the last one asked for is the last one here
+    for old in [k for k, j in _parts.items() if j["done"].is_set()][:-4]:
+        try:
+            os.remove(_parts[old]["file"])
+        except OSError:                          # (Windows: it is being played)
+            continue
+        del _parts[old]
+    return job
+
+
+def best_end(head, tail):
+    """(how many samples earlier the end must be, do the waves fit then?) for a blend of the end into the start. `head`: the samples of
+    the start that are mixed, `tail`: its last ones, with BLEND_MOVE more. A tone that starts again in the middle of a wave makes a bump, and mixing two
+    waves that do not fit only makes it longer. Of the ends that fit, the last one is taken. Most music has none: its end stays."""
+    n = len(head)
+    power = lambda a: math.sqrt(sum(x * x for x in a))
+    own = power(head)
+    if not own or len(tail) < n:
+        return 0, False
+    fit = []
+    for k in range(len(tail) - n + 1):
+        part = tail[len(tail) - n - k:len(tail) - k]
+        fit.append(sum(map(operator.mul, head, part)) / (own * power(part) or 1))
+    best = max(fit)
+    if best < 0.7:
+        return 0, False
+    k = next(k for k, x in enumerate(fit) if x >= best - 0.02)
+    while k + 1 < len(fit) and fit[k + 1] > fit[k]:              # to the top of this wave
+        k += 1
+    return k, True
+
+
+def _make_part(job, path, start, early, blend):
+    rate = SoundPlayer.RATE
+    even = f"aresample={rate},asetpts=N/SR/TB"   # (no holes, and the first sample is at 0)
+    cut = lambda a, b: f"{even},atrim=start_sample={a}" + (f":end_sample={b}" if b else "") + ",asetpts=N/SR/TB"
+    first, end, fits = round(start * rate), 0, False
+
+    def run(*args, **how):
+        job["proc"] = subprocess.Popen(["ffmpeg", "-v", "error", "-nostdin", "-y", *args], stdin=subprocess.DEVNULL, **how)
+        if job["stop"]:
+            job["proc"].kill()
+        return job["proc"]
+
+    def listen():
+        """(samples of the file, the first ones of the part, the last ones of it). They are counted: the length that a file says it has can
+        be wrong (mp3, aac)."""
+        look, back = round(BLEND * rate) * 2, round((early + BLEND_MOVE + BLEND) * rate) * 2
+        p, count, head, tail = run("-i", path, "-map", "0:a:0", "-af", even, "-ac", "1", "-f", "s16le", "-", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **PROGRAM), 0, b"", bytearray()
+        with p.stdout:
+            while data := p.stdout.read(2 ** 18):
+                if len(head) < look and count + len(data) > first * 2:
+                    head += data[max(0, first * 2 - count):][:look - len(head)]
+                count += len(data)
+                tail += data
+                if len(tail) > back + 2 ** 22:
+                    del tail[:-back]
+        p.wait()
+        stop = count // 2 - round(early * rate)
+        tail = tail[:len(tail) - round(early * rate) * 2] if early else tail
+        room = max(0, min(back - round(early * rate) * 2, (stop - first) * 2 - look))         # (not before the part)
+        return stop, array.array("h", head), array.array("h", bytes(tail[len(tail) - room:]))
+    try:
+        if early or blend:
+            end, head, tail = listen()
+            if end - first < PART_LEAST * rate:
+                job["error"] = "No sound is left with these times."
+            elif blend:
+                earlier, fits = best_end(head, tail)
+                end -= earlier
+        inputs, graph = ["-i", path], f"[0:a:0]{cut(first, end)}[out]"
+        if blend:        # the first 10 ms are taken away and come back at the end, over the last 10 ms
+            n, curve = round(BLEND * rate), "tri" if fits else "qsin"          # (two different sounds would be quieter in the middle with "tri")
+            inputs += ["-i", path]
+            graph = f"[0:a:0]{cut(first + n, end)}[body];[1:a:0]{cut(first, first + n)}[head];[body][head]acrossfade=ns={n}:c1={curve}:c2={curve}[out]"
+        if not job["error"]:
+            p = run(*inputs, "-filter_complex", graph, "-map", "[out]", "-ac", "2", "-c:a", "flac", "-sample_fmt", "s16", job["file"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **TEXT)
+            said = p.communicate()[1].strip().splitlines()
+            if p.returncode:
+                job["error"] = (said or ["ffmpeg stopped"])[-1]
+    except (OSError, ValueError) as e:
+        job["error"] = str(e)
+    job["done"].set()
+
+
+def sound_ends(path):
+    """Look for silence (below -50 dB) at the two ends of a sound file: {"start": s, "early": s}, how long it is at the beginning and at the end,
+    in whole milliseconds; or {"error": text}. Silence between two sounds is part of the music: it is left alone."""
+    try:
+        run = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-nostdin", "-i", path, "-map", "0:a:0", "-af",
+                              f"aresample={SoundPlayer.RATE},asetpts=N/SR/TB,apad=pad_dur=1,silencedetect=noise=-50dB:d=0.001", "-f", "null", "-"],
+                             stdin=subprocess.DEVNULL, capture_output=True, **TEXT)
+    except OSError as e:
+        return {"error": str(e)}
+    found = [float(x) for x in re.findall(r"silence_(?:start|end): (-?[\d.]+(?:e-?\d+)?)", run.stderr)]
+    lasts = re.findall(r"silence_duration: ([\d.]+)", run.stderr)
+    if run.returncode or len(found) < 2 or len(found) % 2 or not lasts:
+        return {"error": "The file cannot be read."}
+    # A second of silence was added, so the last silence is always the one at the end. (Its length: ffmpeg 6.1 writes only 6 digits, which are
+    # too few for the time in a long file.)
+    length, after = found[-1] - 1, max(0.0, float(lasts[-1]) - 1)
+    before = found[1] if found[0] < 0.0005 else 0.0
+    if length - after - before < PART_LEAST:
+        return {"error": "There is only silence in this file." if before > length else "The sound in this file is too short."}
+    return {"start": math.floor(before * 1000 + 0.001) / 1000, "early": math.floor(after * 1000 + 0.001) / 1000}
 
 
 def bg_sound(src, layout, clip):
@@ -3557,6 +3719,50 @@ class Recorder:
             return None, ""
         return bg_sound(*(self.v[k].get() for k in ("bg_src", "layout", "bg_image")))
 
+    def _bg_part(self):
+        """The job that makes the chosen part of the background audio (see sound_part), or None: the file is played as it is. The sound of
+        the background video always is: it belongs to its picture."""
+        path = self._bg_sound()
+        if not path or self.v["bg_src"].get() == BG_CLIP:
+            return None
+        start, early, _why = part_of(path, self.v["bg_start"].get(), self.v["bg_early"].get())
+        try:
+            return sound_part(path, start, early, self.v["bg_blend"].get()) if start or early or self.v["bg_blend"].get() else None
+        except OSError:
+            return None
+
+    def _bg_played(self):
+        """The file to play again and again: the background audio, or the chosen part of it."""
+        job = self._bg_part()
+        if job is None:
+            return self._bg_sound()
+        job["done"].wait()
+        if job["error"]:
+            self._log("⚠ Background audio: the whole file is played. Its part could not be made: " + job["error"])
+            return self._bg_sound()
+        return job["file"]
+
+    def _bg_part_text(self):
+        """What the log says about the chosen part of the background audio."""
+        if self.v["bg_src"].get() == BG_CLIP:
+            return ""
+        start, early, _why = part_of(self._bg_sound(), self.v["bg_start"].get(), self.v["bg_early"].get())
+        return (f", without its first {start:.3f} s and its last {early:.3f} s" if start or early else "") + (", its end blended into its start" if self.v["bg_blend"].get() else "")
+
+    def _bg_wait(self, then):
+        """Is the chosen part of the background audio still being made? (A long file takes some seconds.) `then` is called when it is there."""
+        job = self._bg_part()
+        if job is None or job["done"].is_set():
+            return False
+        if then.__name__ not in self._bg_waits:
+            self._bg_waits.add(then.__name__)
+
+            def again():
+                self._bg_waits.discard(then.__name__)
+                then()
+            self.after(50, again)
+        return True
+
     def _bg_gain(self):
         return max(0, min(200, int(self.v["bg_gain"].get()))) / 100
 
@@ -5148,7 +5354,7 @@ class Recorder:
         if path:
             n = max((n for n, k in enumerate(k for k, a in enumerate(cmd) if a == "-i") if cmd[k + 1] == path), default=None)
             if n is None or self.v["bg_src"].get() != BG_CLIP:         # it belongs to no picture: see play_file
-                self._player_file, path = (path, held + self._bg_delay(), recording), None
+                self._player_file, path = (self._bg_played(), held + self._bg_delay(), recording), None
         if path:
             link = Link()
             self._player_links.append((link, held + self._bg_delay()))
@@ -5267,7 +5473,7 @@ class Recorder:
         self._with_feed(self._start_preview_go)
 
     def _start_preview_go(self):
-        if self.proc or self.test_proc or self.preview_proc:
+        if self.proc or self.test_proc or self.preview_proc or (self.v["listen"].get() and self._bg_wait(self._start_preview_go)):
             return
         self._prepare_camera()
         self._prepare_cam_taps()
@@ -5923,7 +6129,7 @@ class Recorder:
         asrc, adel, akeys = self._sound_sources(v)
         cmd = ["ffmpeg", "-hide_banner", "-nostdin"]
         for (src, _g), d in zip(asrc, adel):
-            cmd += self._bg_sound_input(self._bg_sound()) if src is None else (
+            cmd += self._bg_sound_input(self._bg_played()) if src is None else (
                 ["-thread_queue_size", "1024"] + (["-itsoffset", f"{d:.3f}"] if d > 0 else []) + ["-f", "pulse", "-i", src])
         outs = self._with_own_tracks(["mix"], akeys) if v["sound_tracks"] else ["mix"]
         fc, labels = self._sound_graph({**v, "audio_delay": 0}, asrc, akeys, range(len(asrc)), [outs])      # (that one is for recordings with a picture)
@@ -6002,7 +6208,7 @@ class Recorder:
         behind = bg_idx                               # the background audio: of the clip that is an input already, or of another file
         if "bg" in akeys and v["bg_src"] != BG_CLIP:
             behind, base = base, base + 1
-            cmd += self._bg_sound_input(self._bg_sound())
+            cmd += self._bg_sound_input(self._bg_played())
         for (src, _g), d in zip(asrc, adel):
             if src is None:
                 continue
@@ -6455,6 +6661,8 @@ class Recorder:
             messagebox.showerror("Live streaming",
                                  "Streaming is on, but the server address is missing or does not "
                                  "start with rtmp://, rtmps://, srt:// or rtsp://.")
+            return
+        if self._bg_wait(self.start):
             return
         name = self._file_name()
         self._own_folder = None
@@ -6955,7 +7163,7 @@ class Recorder:
             if is_own(key):
                 self._log("Sound: " + self._sound_name(key) + ", its own sound.")
             elif key == "bg":
-                self._log(f"Sound: background audio: {os.path.basename(self._bg_sound())}, volume {self._bg_gain() * 100:.0f}%.")
+                self._log(f"Sound: background audio: {os.path.basename(self._bg_sound())}, volume {self._bg_gain() * 100:.0f}%{self._bg_part_text()}.")
         if self._bg_found()[1]:
             self._log("⚠ No background audio: " + self._bg_found()[1])
         for who, label in labels:

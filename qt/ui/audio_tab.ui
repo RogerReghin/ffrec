@@ -311,7 +311,59 @@
         </item>
        </layout>
       </item>
-      <item row="2" column="0" colspan="4">
+      <item row="2" column="0">
+       <widget class="QLabel" name="label_bg_start">
+        <property name="text"><string>Start at (s)</string></property>
+       </widget>
+      </item>
+      <item row="2" column="1" colspan="3">
+       <layout class="QHBoxLayout" name="row_bg_part">
+        <item>
+         <widget class="QDoubleSpinBox" name="cfg_bg_start">
+          <property name="toolTip"><string>Seconds, with up to three decimals (0.001 is one millisecond). Your file is not changed.</string></property>
+          <property name="decimals"><number>3</number></property>
+          <property name="maximum"><double>359999.000000000000000</double></property>
+          <property name="singleStep"><double>0.010000000000000</double></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QLabel" name="label_bg_early">
+          <property name="text"><string>End earlier by (s)</string></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QDoubleSpinBox" name="cfg_bg_early">
+          <property name="toolTip"><string>How many seconds before the end of the file the sound stops, with up to three decimals (0.001 is one millisecond). Your file is not changed.</string></property>
+          <property name="decimals"><number>3</number></property>
+          <property name="maximum"><double>359999.000000000000000</double></property>
+          <property name="singleStep"><double>0.010000000000000</double></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QPushButton" name="btn_bg_silence">
+          <property name="toolTip"><string>Looks for silence at the beginning and at the end of the file, and fills in "Start at" and "End earlier by". Silence in the middle stays.</string></property>
+          <property name="text"><string>Find and skip any silence</string></property>
+         </widget>
+        </item>
+        <item>
+         <spacer name="spacer_bg_part"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>20</height></size></property></spacer>
+        </item>
+       </layout>
+      </item>
+      <item row="3" column="0" colspan="4">
+       <widget class="QCheckBox" name="cfg_bg_blend">
+        <property name="toolTip"><string>Mixes the last 10 milliseconds into the first ones each time it starts again, against a click or a bump there. The sound can end up to 50 milliseconds earlier, where its waves fit the start. Skip any silence first.</string></property>
+        <property name="text"><string>Blend the end into the start</string></property>
+       </widget>
+      </item>
+      <item row="4" column="0" colspan="4">
+       <widget class="QLabel" name="lbl_bg_found">
+        <property name="text"><string/></property>
+        <property name="wordWrap"><bool>true</bool></property>
+        <property name="styleSheet"><string notr="true">color: gray;</string></property>
+       </widget>
+      </item>
+      <item row="5" column="0" colspan="4">
        <layout class="QHBoxLayout" name="hbox_bg_note" stretch="1,0">
         <item>
          <widget class="QLabel" name="lbl_bg_help">
@@ -327,7 +379,7 @@
         </item>
        </layout>
       </item>
-      <item row="3" column="0" colspan="4">
+      <item row="6" column="0" colspan="4">
        <widget class="QLabel" name="lbl_bg_note">
         <property name="text"><string/></property>
         <property name="wordWrap"><bool>true</bool></property>
