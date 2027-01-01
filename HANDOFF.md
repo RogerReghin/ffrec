@@ -8,7 +8,7 @@ Last updated 2026-12-31. Update this file when something here changes.
   `QToolButton` with `MenuButtonPopup` (`btn_detach_more` is gone; its menu has only the cameras, and is taken away when there is one: `refresh` in `qt/pages_video.py`), "Add" and "Presets" of the effects are `QPushButton`s with `setMenu`. Groups: `dress_group` in
   `qt/qtbase.py` gives every `QGroupBox` the same title inside the frame. It can be closed, unless its property `collapsible` in the `.ui` file is false: then its arrow is gray (the default is true, chosen by the
   user; it opens and closes without an animation). `heads` of a page has all titles, `folds` those that can be closed. Change a title with `heads[name].rename()`, not `setTitle`. `keep_room` in `qt/pages_video.py` keeps the window wide enough for the camera
-  controls while they are hidden or closed (chosen by the user: showing them must not change the width of the window). There is one AppImage, see below.
+  controls while they are hidden or closed (chosen by the user: showing them must not change the width of the window).
 - **v1.67.0, background audio and Other Sources** (asked for by the user, 2026-12-31). `SourcesPage` (`qt/sources.py`, `sources_tab.ui`) is a tab. `is_audio_file` tells the type
   of a source by the ending of its name; such a source is in no camera list. The background audio (`bg_on`, `bg_src`, `bg_gain`, `bg_delay`, `bg_hear`) is still the sound `bg` of
   `sounds_in_use`, always the last one and always in the mix, whatever the Sound boxes say. Its effects are `"bg"` in `afx_mic`. `old_background` translates the settings
@@ -170,7 +170,7 @@ What is known:
 
 Decided by the user on 2026-12-30:
 
-- The port becomes **v1.66.0, for Linux and Windows together**, and both keep the same version from then on: one tag, one release with both AppImages and the .zip.
+- The port becomes **v1.66.0, for Linux and Windows together**, and both keep the same version from then on: one tag, one release with both AppImages and the .zip files.
 - Only a .zip for Windows, no installer for now. It has to be easy to use.
 - H.265 on the graphics card is done; to be tried on the Windows 11 PC (its card can do it).
 - The tray icon (`_Tray` in `systems/windows.py`, made with Qt, behaves like the program of Linux; `start_tray` in both systems) and the controls of the camera itself
@@ -276,12 +276,22 @@ Still open: the .zip contains an ffmpeg under the GPL (its license and the addre
   because it records an X11 screen and GitHub has none (now it gets one from xvfb). The second run passed, and its AppImage worked on Zorin OS 18.
   What fails is said on the page of the run. Up to v1.65.8 every AppImage was made
   from the one before it, so the first ones built from scratch need a careful look on the real machine.
-- **One AppImage since v1.67.0, with ffmpeg 8.1**, like the .zip (v1.65.14 and v1.66.0 had two, with 6.1 and 8). `packaging/build_ffmpeg.sh` compiles a fixed version with only what
-  ffrec uses, linked with the libraries of Ubuntu; GitHub keeps the result until the script changes. `build_appimage.sh` stops without an ffmpeg 8.
-  Decided by the user on 2026-12-31, after trying a computer of 2011 with X11: 30 fps in 720p with both versions.
-  The tests still run with 6.1 too: who starts ffrec from the source code on Ubuntu 24.04 has that one. A release needs both to pass.
+- The tests and the build run twice, with the ffmpeg 6.1 of Ubuntu 24.04 and with ffmpeg 8 (`packaging/build_ffmpeg.sh` compiles
+  a fixed version with only what ffrec uses, linked with the libraries of Ubuntu; GitHub keeps the result until the script changes).
+  A release gets both AppImages, `ffrec.vX.Y.Z.appimage` and `ffrec.vX.Y.Z-ffmpeg8.appimage`, and only when everything passed with both.
+  Decided on 2026-12-29. The job that makes the draft ran for the first time with the tag v1.65.14, and worked.
+- **Linux keeps both AppImages (decided by the user, 2027-01-01):** the one with ffmpeg 6.1 is the default, the one with ffmpeg 8 is for WHIP. A single one with ffmpeg 8 was made on
+  2026-12-31 (`211c7db`) and taken back: a slow computer of 2011 (X11) is twice as fast with ffmpeg 6.1. Measured by the
+  user, many times: one webcam with its microphone, 1080p, 1 minute, same preset: 30+ fps with 6.1, at most 15 with 8. (In 720p it once had 30 fps with both.)
+  **Cause not known.** There is no screen in it, so it is not the X11 capture (`SCREEN_APART`). Decoding, converting and x264 encoding of a 1080p file took about the same
+  processor time with both versions on a newer computer, 2 cores: the ffmpeg 8 of `build_ffmpeg.sh` is not slow in general. Not examined: live sources, the preview beside the
+  recording, the graphics card, an old processor without AVX2. Next: the Log tab of one such recording with each version.
+- **Windows has two .zip files since v1.67.0, in the same way (asked for by the user, 2027-01-01):** ffmpeg 6.1.1 is the default, 8.1.2 (`-ffmpeg8`) is for WHIP. `FFMPEG` in `build.py` has both
+  versions; the program is built once and packed twice, and `run_windows.py 6` and `8` test with each. Up to then Windows only ever had 9.0.2 and 8.1.2: 6.1 was **not yet tried on a
+  real PC**. If it is worse there, change the names in `FFMPEG`, and the texts. What made ffmpeg 7 and newer so slow with a screen beside other inputs is avoided on Windows with every version
+  (`SCREEN_APART = 0`). Both builds have the same encoders and protocols that ffrec uses, apart from WHIP.
 - Qt (`.github/actions/setup/action.yml`) and the tools (`packaging/get_tools.sh`) have fixed versions.
-- A tag also runs `windows.yml` (the job `windows` of `appimage.yml`), and the draft gets the .zip too: only when everything passed on both systems. That worked with the tag v1.66.0.
+- A tag also runs `windows.yml` (the job `windows` of `appimage.yml`), and the draft gets the .zip files too: only when everything passed on both systems. That worked with the tag v1.66.0.
 - For macOS: a `build` job, whose files the `release` job also takes.
 
 ## To check on the real machine
@@ -289,7 +299,9 @@ Still open: the .zip contains an ffmpeg under the GPL (its license and the addre
 - v1.67.0: the background audio with a real file (volume, "Allow preview", in a recording with a microphone), on Linux and Windows, and a preset from before v1.67.0 that has one.
 - v1.67.0: "Show detached preview" with two cameras: does it bring a covered or minimized window to the front on Wayland?
 - v1.67.0: "Test the sound" and "Learn the noise" with two real microphones.
-- v1.67.0: the AppImage with ffmpeg 8: a recording with the graphics card, and one of a shared Wayland screen with the system sound (smooth, in sync).
+- v1.67.0: the AppImage with ffmpeg 6.1: a recording with the graphics card, and one of a shared Wayland screen with the system sound (smooth, in sync).
+- v1.67.0: both .zip files on both Windows PCs, with the same preset for 60 seconds or more: FPS, dropped pictures, use of the processor, and the sync of the camera (its correction was only
+  confirmed with ffmpeg 9.0.2).
 - v1.67.0: the warning about full screen (`fullscreen_freezes` in `systems/linux.py`, `_note_still`, `_warn_still`): is it shown on a real GNOME 46 without the extension, and gone with
   it? It asks GNOME Shell for `ShellVersion` and `ListExtensions`; only a stand-in answered here.
 - Done: v1.67.0 chooses the language of the system by itself (told by the user on 2026-12-31: right on all systems).

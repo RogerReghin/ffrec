@@ -1,6 +1,7 @@
-"""Make ffrec.vX.Y.Z.windows.zip: the program with its own Python, Qt (PyInstaller) and ffmpeg. Run it on Windows, with a Python that has
-PySide6-Essentials and pyinstaller:   python packaging/windows/build.py [--ffmpeg FOLDER]
-Without --ffmpeg, the build of FFmpeg named below is downloaded and checked."""
+"""Make the packages for Windows: the program with its own Python, Qt (PyInstaller) and ffmpeg. There are two, like the AppImages:
+ffrec.vX.Y.Z.windows.zip with ffmpeg 6.1, and ffrec.vX.Y.Z-ffmpeg8.windows.zip with ffmpeg 8, for WHIP.
+Run it on Windows, with a Python that has PySide6-Essentials and pyinstaller:   python packaging/windows/build.py [--ffmpeg FOLDER]
+The builds of FFmpeg named below are downloaded and checked. With --ffmpeg there is only the first package, with the files of that folder."""
 import argparse
 import ast
 import hashlib
@@ -19,10 +20,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packaging"))
 from copy_program import copy_program  # noqa: E402
 
-# (ffmpeg 8, as in the AppImage)
-FFMPEG = "https://github.com/GyanD/codexffmpeg/releases/download/8.1.2/ffmpeg-8.1.2-essentials_build.zip"
-FFMPEG_SHA256 = "db580001caa24ac104c8cb856cd113a87b0a443f7bdf47d8c12b1d740584a2ec"
-FFMPEG_SOURCE = "https://github.com/FFmpeg/FFmpeg/commit/38b88335f9"             # (from the README.txt of that build)
+# {version: (what the name of the package gets, SHA-256 of the download, the source code: from the README.txt of that build)}
+FFMPEG = {"6.1.1": ("", "742e32fc9f92681f9f254b925e1b613fdd8074ba40749d4879aefdb009b94cc5", "https://github.com/FFmpeg/FFmpeg/commit/e38092ef93"),
+          "8.1.2": ("-ffmpeg8", "db580001caa24ac104c8cb856cd113a87b0a443f7bdf47d8c12b1d740584a2ec", "https://github.com/FFmpeg/FFmpeg/commit/38b88335f9")}
+FFMPEG_URL = "https://github.com/GyanD/codexffmpeg/releases/download/{0}/ffmpeg-{0}-essentials_build.zip"
 WORK, EXE = ROOT / "build", ".exe" if os.name == "nt" else ""
 # What one system does not have. ffrec does without PIL, and without audioop, which left Python in 3.13.
 OTHER_SYSTEMS = {"fcntl", "winsound", "winreg", "gi", "gi.repository", "PIL", "audioop"}
@@ -88,15 +89,17 @@ def icon(png, ico):
     ico.write_bytes(head + b"".join(data for _size, data in parts))
 
 
-def get_ffmpeg(target):
-    """Download FFmpeg and unpack what is needed."""
-    file = WORK / FFMPEG.rsplit("/", 1)[1]
+def get_ffmpeg(number):
+    """Download this version of FFmpeg and unpack what is needed, into build/ffmpeg6 or build/ffmpeg8 (the tests take it from there too)."""
+    url, target = FFMPEG_URL.format(number), WORK / f"ffmpeg{number.split('.')[0]}"
+    file = WORK / url.rsplit("/", 1)[1]
     if not file.exists():
-        print("Downloading", FFMPEG, flush=True)
-        urllib.request.urlretrieve(FFMPEG, file)
-    if hashlib.sha256(file.read_bytes()).hexdigest() != FFMPEG_SHA256:
+        print("Downloading", url, flush=True)
+        urllib.request.urlretrieve(url, file)
+    if hashlib.sha256(file.read_bytes()).hexdigest() != FFMPEG[number][1]:
         file.unlink()
-        raise SystemExit("The download of ffmpeg is not the file that was expected.")
+        raise SystemExit(f"The download of ffmpeg {number} is not the file that was expected.")
+    shutil.rmtree(target, ignore_errors=True)
     target.mkdir()
     with zipfile.ZipFile(file) as z:
         for name in z.namelist():
@@ -104,15 +107,28 @@ def get_ffmpeg(target):
             if to:
                 with z.open(name) as a, open(target / to, "wb") as b:
                     shutil.copyfileobj(a, b)
+    return target
+
+
+def pack(out, version, name, ffmpeg, source):
+    """The .zip of the program in out/ffrec, with the ffmpeg of this folder."""
+    folder, result = out / "ffrec", ROOT / f"ffrec.{version}{name}.windows.zip"
+    shutil.rmtree(folder / "ffmpeg", ignore_errors=True)
+    shutil.copytree(ffmpeg, folder / "ffmpeg")
+    (folder / "README.txt").write_text(README.format(version=version, source=source), encoding="utf-8", newline="\r\n")
+    result.unlink(missing_ok=True)
+    with zipfile.ZipFile(result, "w", zipfile.ZIP_DEFLATED) as z:
+        for path in sorted(folder.rglob("*")):
+            if path.is_file() and "__pycache__" not in path.parts:
+                z.write(path, path.relative_to(out))
+    print(f"{result.name}: {result.stat().st_size / 1e6:.0f} MB", flush=True)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--ffmpeg", help="use the files of this folder")
+    ap.add_argument("--ffmpeg", help="make only the first package, with the files of this folder")
     args = ap.parse_args()
     version = re.search(r'^APP_VERSION = "(.*)"', (ROOT / "ffrec.py").read_text(encoding="utf-8"), re.M).group(1)
-    result = ROOT / f"ffrec.{version}.windows.zip"
-    result.unlink(missing_ok=True)
     WORK.mkdir(exist_ok=True)
     app, out = WORK / "app", WORK / "out"
     copy_program(str(app))
@@ -130,17 +146,12 @@ def main():
         names = f"qtbase_{po.stem.split('_')[0]}*.qm"
         if any(Path(PySide6.__file__).parent.rglob(names)) and not any(folder.rglob(names)):
             raise SystemExit(f"The package has no Qt texts for {po.stem}")
-    if args.ffmpeg:
-        shutil.copytree(args.ffmpeg, folder / "ffmpeg")
-    else:
-        get_ffmpeg(folder / "ffmpeg")
-    (folder / "README.txt").write_text(README.format(version=version, source=FFMPEG_SOURCE), encoding="utf-8", newline="\r\n")
     (folder / "LICENSE.txt").write_text((ROOT / "LICENSE").read_text(encoding="utf-8"), encoding="utf-8", newline="\r\n")
-    with zipfile.ZipFile(result, "w", zipfile.ZIP_DEFLATED) as z:
-        for path in sorted(folder.rglob("*")):
-            if path.is_file() and "__pycache__" not in path.parts:
-                z.write(path, path.relative_to(out))
-    print(f"{result.name}: {result.stat().st_size / 1e6:.0f} MB")
+    if args.ffmpeg:
+        pack(out, version, "", args.ffmpeg, "see ffmpeg.org")
+        return
+    for number, (name, _sum, source) in FFMPEG.items():
+        pack(out, version, name, get_ffmpeg(number), source)
 
 
 if __name__ == "__main__":

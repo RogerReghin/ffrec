@@ -132,7 +132,7 @@ start from a preset.
 
 - RTMP and RTMPS (YouTube, Twitch and others), SRT and RTSP, in the size of the recording or smaller.
 - HLS and DASH folders, with a small web server for your network.
-- WebRTC through WHIP. It needs ffmpeg 8 or newer, which the AppImage and the Windows .zip have.
+- WebRTC through WHIP. It needs ffmpeg 8 or newer: take the package with `-ffmpeg8` in its name.
 - A virtual webcam, so that other programs can use the picture (Linux only).
 - One encode can feed the file and the live outputs together, which saves processor time.
 
@@ -164,7 +164,9 @@ There is no version for macOS yet.
 
 It needs a 64-bit Intel or AMD computer, with a system about as new as Ubuntu 24.04 or newer. Python, Qt and ffmpeg are inside.
 
-1. Download `ffrec.vX.Y.Z.appimage` from the [Releases](https://github.com/RogerReghin/ffrec/releases/latest) page.
+1. Download one of the two files from the [Releases](https://github.com/RogerReghin/ffrec/releases/latest) page:
+   - `ffrec.vX.Y.Z.appimage`, with ffmpeg 6.1. **Take this one when in doubt.**
+   - `ffrec.vX.Y.Z-ffmpeg8.appimage`, with ffmpeg 8. It can also stream with WHIP.
 2. Make it executable and start it (write the real version in place of `X.Y.Z`):
 
    ```
@@ -204,7 +206,9 @@ python3 -m venv --system-site-packages .venv
 
 ## Install on Windows
 
-1. Download `ffrec.vX.Y.Z.windows.zip` from the [Releases](https://github.com/RogerReghin/ffrec/releases/latest) page.
+1. Download one of the two files from the [Releases](https://github.com/RogerReghin/ffrec/releases/latest) page:
+   - `ffrec.vX.Y.Z.windows.zip`, with ffmpeg 6.1. **Take this one when in doubt.**
+   - `ffrec.vX.Y.Z-ffmpeg8.windows.zip`, with ffmpeg 8. It can also stream with WHIP.
 2. Right-click it and choose *Extract All*. ffrec cannot start from inside the .zip.
 3. Open the folder `ffrec` and double-click `ffrec.exe`. Python, Qt and ffmpeg are inside.
 
@@ -410,22 +414,29 @@ tests/run_qt.sh tabs preview    # only these
 On Ubuntu 24.04 or Zorin OS 18:
 
 ```
-sudo apt install $(grep -hv '^#' packaging/ubuntu-packages.txt packaging/ffmpeg8-packages.txt)
+sudo apt install $(grep -v '^#' packaging/ubuntu-packages.txt)
 packaging/get_tools.sh
-packaging/build_ffmpeg.sh       # ffmpeg 8, which Ubuntu 24.04 does not have
 packaging/build_appimage.sh
 packaging/check_appimage.sh ffrec.vX.Y.Z.appimage --tests
 ```
 
+With ffmpeg 8, which Ubuntu 24.04 does not have:
+
+```
+sudo apt install $(grep -v '^#' packaging/ffmpeg8-packages.txt)
+packaging/build_ffmpeg.sh
+FFMPEG=packaging/tools/ffmpeg8 packaging/build_appimage.sh
+```
+
 ### Builds on GitHub
 
-- *Run workflow* on the Actions page tests and builds the AppImage or the Windows .zip. The result is under "Artifacts" of that run.
+- *Run workflow* on the Actions page tests and builds the AppImages or the Windows .zip files. The result is under "Artifacts" of that run.
 - A tag with the version, such as `v1.66.0`, tests and builds everything, and makes a draft release with the notes of [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
 ffrec is under the [MIT license](LICENSE). The packages also contain programs and libraries of others, which keep their own licenses: among them
-FFmpeg (GPL), Qt and PySide6 (LGPL) and Python (PSF). The FFmpeg in the Windows .zip is a build by
+FFmpeg (GPL), Qt and PySide6 (LGPL) and Python (PSF). The FFmpeg in the Windows .zip files is a build by
 [gyan.dev](https://www.gyan.dev/ffmpeg/builds/), under the GPL version 3.
 
 The noise models `models/bd.rnnn` and `models/lq.rnnn` are "beguiling-drafter" and "leavened-quisling" from

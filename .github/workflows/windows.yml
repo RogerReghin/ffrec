@@ -1,4 +1,5 @@
-# Tests ffrec on Windows and builds its .zip, which is under "Artifacts" of the run. The computers of GitHub have no camera and no microphone:
+# Tests ffrec on Windows and builds its two .zip files, which are under "Artifacts" of the run: ffrec.vX.Y.Z.windows.zip with ffmpeg 6.1, and
+# ffrec.vX.Y.Z-ffmpeg8.windows.zip with ffmpeg 8. The computers of GitHub have no camera and no microphone:
 # those are made up in the tests, only the screen is real.
 name: Windows
 
@@ -16,7 +17,7 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       PYTHONUTF8: "1"
     steps:
@@ -42,12 +43,22 @@ jobs:
             ffrec.*.windows.zip.sha256
           compression-level: 0
           if-no-files-found: error
-      - name: Tests
+      - name: Tests with ffmpeg 6.1
         if: always()
-        run: python tests/run_windows.py
-      - name: Check the package
+        run: python tests/run_windows.py 6
+      - name: Tests with ffmpeg 8
         if: always()
-        run: python packaging/windows/check.py (Get-Item ffrec.*.windows.zip).FullName pictures
+        run: python tests/run_windows.py 8
+      - name: Check the packages
+        if: always()
+        shell: bash
+        run: |
+          bad=0; n=0
+          for zip in ffrec.*.windows.zip; do
+            n=$((n + 1)); echo "=== $zip"
+            python packaging/windows/check.py "$zip" "pictures/$zip" || bad=1
+          done
+          [ $n = 2 ] && [ $bad = 0 ]
       - uses: actions/upload-artifact@v7
         if: always()
         with:

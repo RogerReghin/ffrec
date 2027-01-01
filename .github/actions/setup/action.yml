@@ -2,8 +2,8 @@ name: Set up ffrec
 description: Install what the tests and the AppImage need, and make the .venv with Qt
 inputs:
   ffmpeg:
-    description: '"8", compiled by packaging/build_ffmpeg.sh and first in PATH, or "6.1", the one of Ubuntu 24.04'
-    default: "8"
+    description: '"6.1", the one of Ubuntu 24.04, or "8", compiled by packaging/build_ffmpeg.sh and first in PATH'
+    default: "6.1"
 runs:
   using: composite
   steps:

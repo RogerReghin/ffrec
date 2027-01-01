@@ -1,8 +1,8 @@
 #!/bin/bash
-# Compile ffmpeg 8 for the AppImage: Ubuntu 24.04 only has 6.1. It writes ffmpeg and ffprobe into packaging/tools/ffmpeg8/.
+# Compile ffmpeg 8 for the second AppImage: Ubuntu 24.04 only has 6.1. It writes ffmpeg and ffprobe into packaging/tools/ffmpeg8/.
 #   packaging/build_ffmpeg.sh                                       needs the packages of ffmpeg8-packages.txt
 #   PATH=$PWD/packaging/tools/ffmpeg8:$PATH tests/run_qt.sh         the tests with it
-#   packaging/build_appimage.sh                                     takes it into the AppImage
+#   FFMPEG=packaging/tools/ffmpeg8 packaging/build_appimage.sh      ffrec.vX.Y.Z-ffmpeg8.appimage
 # For a newer version, change the number and the checksum (check the .asc file of ffmpeg.org first), and run the tests with it.
 set -e
 VERSION=8.1.4

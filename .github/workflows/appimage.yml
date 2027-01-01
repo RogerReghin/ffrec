@@ -1,6 +1,7 @@
-# Tests ffrec and builds its AppImage, with ffmpeg 8; for a release also its .zip for Windows (see windows.yml).
-#   A tag such as v1.66.0 also makes a DRAFT release with these and the .zip: try the files, then press Publish on GitHub.
-#   "Run workflow" on the Actions page only builds: the AppImage is under "Artifacts" of that run.
+# Tests ffrec and builds its AppImages; for a release also its .zip files for Windows (see windows.yml).
+#   There are two: ffrec.vX.Y.Z.appimage with ffmpeg 6.1, and ffrec.vX.Y.Z-ffmpeg8.appimage with ffmpeg 8.
+#   A tag such as v1.66.0 also makes a DRAFT release with these and the two .zip files: try the files, then press Publish on GitHub.
+#   "Run workflow" on the Actions page only builds: the AppImages are under "Artifacts" of that run.
 name: AppImage
 
 on:
@@ -34,7 +35,7 @@ jobs:
           python3 packaging/release_notes.py "$version" > /dev/null
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  # The tests run twice: with ffmpeg 8, which is in the AppImage, and with the 6.1 of Ubuntu 24.04, which ffrec has there when it is started from its source code.
+  # Everything is tested and built twice: with the ffmpeg of Ubuntu 24.04, and with ffmpeg 8. The release gets both AppImages, and only when all of it passed.
   test:
     needs: version
     runs-on: ubuntu-24.04
@@ -62,21 +63,27 @@ jobs:
     needs: version
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        ffmpeg: ["6.1", "8"]
     env:
-      IMAGE: ffrec.${{ needs.version.outputs.version }}.appimage
+      IMAGE: ffrec.${{ needs.version.outputs.version }}${{ matrix.ffmpeg == '8' && '-ffmpeg8' || '' }}.appimage
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+        with:
+          ffmpeg: ${{ matrix.ffmpeg }}
       - name: Build
         run: |
           packaging/get_tools.sh
-          packaging/build_appimage.sh
+          FFMPEG=${{ matrix.ffmpeg == '8' && 'packaging/tools/ffmpeg8' || '' }} packaging/build_appimage.sh
           sha256sum "$IMAGE" | tee "$IMAGE.sha256"
       - uses: actions/upload-artifact@v7
         with:
-          name: appimage
+          name: appimage${{ matrix.ffmpeg == '8' && '-ffmpeg8' || '' }}
           path: |
             ${{ env.IMAGE }}
             ${{ env.IMAGE }}.sha256
@@ -87,7 +94,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: check-logs
+          name: check-logs-ffmpeg${{ matrix.ffmpeg }}
           path: ${{ runner.temp }}/logs
           if-no-files-found: ignore
 
@@ -113,7 +120,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          name: appimage
+          pattern: appimage*
+          merge-multiple: true
           path: files
       - uses: actions/download-artifact@v8
         with:
@@ -121,7 +129,7 @@ jobs:
           path: files
       - name: Draft release
         run: |
-          (cd files && ls && test -f "ffrec.$VERSION.appimage" && test -f "ffrec.$VERSION.windows.zip" && sha256sum --check ./*.sha256)
+          (cd files && ls && test -f "ffrec.$VERSION.appimage" && test -f "ffrec.$VERSION-ffmpeg8.appimage" && test -f "ffrec.$VERSION.windows.zip" && test -f "ffrec.$VERSION-ffmpeg8.windows.zip" && sha256sum --check ./*.sha256)
           state=$(gh release view "$VERSION" --json isDraft --jq .isDraft 2>/dev/null || echo none)
           if [ "$state" = false ]; then
             echo "::error::$VERSION is published already. Its files are not replaced."; exit 1
@@ -132,4 +140,4 @@ jobs:
             python3 packaging/release_notes.py "$VERSION" "$before" > notes.md
             gh release create "$VERSION" files/* --draft --verify-tag --title "ffrec $VERSION" --notes-file notes.md
           fi
-          echo "The draft of $VERSION is ready: try the AppImage and the .zip, then publish it on the Releases page." >> "$GITHUB_STEP_SUMMARY"
+          echo "The draft of $VERSION is ready: try both AppImages and both .zip files, then publish it on the Releases page." >> "$GITHUB_STEP_SUMMARY"

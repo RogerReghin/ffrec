@@ -1,4 +1,4 @@
-"""Is this package complete, and does it start?   python packaging/windows/check.py ffrec.vX.Y.Z.windows.zip [FOLDER FOR PICTURES]
+"""Is this package complete, and does it start?   python packaging/windows/check.py ffrec.vX.Y.Z[-ffmpeg8].windows.zip [FOLDER FOR PICTURES]
 It is unpacked in a folder with a space and an accent, and started without the Python, Qt and ffmpeg of this computer."""
 import filecmp
 import os
@@ -98,6 +98,12 @@ if exe:
     r = subprocess.run([home / "ffmpeg/ffmpeg.exe", "-hide_banner", "-encoders"], capture_output=True, text=True, env=env)
     missing = [e for e in ("libx264", "libx265", "libvpx-vp9", "libopus", "libmp3lame", "h264_amf", "h264_qsv", "h264_nvenc", "h264_mf", "hevc_amf", "hevc_qsv", "hevc_nvenc", "hevc_mf") if f" {e} " not in r.stdout]
     check("ffmpeg has the encoders", not missing, str(missing))
+    new = "-ffmpeg8." in Path(sys.argv[1]).name
+    r = subprocess.run([home / "ffmpeg/ffmpeg.exe", "-version"], capture_output=True, text=True, env=env)
+    check(f"its ffmpeg is version {'8' if new else '6.1'}", r.stdout.startswith("ffmpeg version 8." if new else "ffmpeg version 6.1."), r.stdout[:60])
+    if new:                                      # why this package exists
+        r = subprocess.run([home / "ffmpeg/ffmpeg.exe", "-hide_banner", "-muxers"], capture_output=True, text=True, env=env)
+        check("ffmpeg has WHIP", " whip " in r.stdout)
     seen = icon_pictures(home / "ffrec.exe")
     print("      the middle of its icon:", seen)
     check("ffrec.exe has its icon, the red dot, in every size", all(c and c[0] > 170 and c[1] < 90 and c[2] < 90 for c in seen.values()), str(seen))

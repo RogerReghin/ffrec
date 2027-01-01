@@ -4,7 +4,8 @@ Every version is one commit; `git diff vA..vB` (by commit) shows the exact chang
 Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 
 ## v1.67.0
-- There is one AppImage again, `ffrec.vX.Y.Z.appimage`, and it has ffmpeg 8, like the .zip for Windows. The one with ffmpeg 6.1 is gone, and `-ffmpeg8` is no longer part of the name.
+- Windows has two .zip files now, like the AppImages for Linux. `ffrec.vX.Y.Z.windows.zip` has ffmpeg 6.1 and is the one to take when in doubt (v1.66.0 had ffmpeg 8).
+  `ffrec.vX.Y.Z-ffmpeg8.windows.zip` has ffmpeg 8 and can also stream with WHIP.
 - "Detach preview" and the small arrow beside it are one button now: a click detaches the preview, its arrow (or Alt+Down) lists each camera when
   there are several. With one camera the arrow is gray and opens nothing.
 - All groups of all tabs look the same: the title is inside the frame, and a click on it closes or opens the group. ffrec remembers which ones are closed. "Pictures" (Video tab, Appearance)

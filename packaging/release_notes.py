@@ -15,7 +15,9 @@ if old:                                          # (the notes of a release: whic
     print(f"""| Your computer | File |
 |---|---|
 | Linux | `ffrec.{new}.appimage`: allow it to run as a program, then double-click it |
+| Linux, to stream with WHIP | `ffrec.{new}-ffmpeg8.appimage` |
 | Windows 10 or 11 | `ffrec.{new}.windows.zip`: right-click it, *Extract All*, then start `ffrec.exe` in the new folder |
+| Windows, to stream with WHIP | `ffrec.{new}-ffmpeg8.windows.zip` |
 
 Windows may say "Windows protected your PC", because the program is not signed: *More info*, then *Run anyway*.
 """)

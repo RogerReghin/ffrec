@@ -125,6 +125,10 @@ with tempfile.TemporaryDirectory() as folder:
     except SystemExit as e:
         got = [str(e)]
 check("2i the package knows every module that the program needs", "PySide6.QtWidgets" in got and "subprocess" in got, str(got))
+got = [(number.split(".")[0], name) for number, (name, *_rest) in build.FFMPEG.items()]
+texts = {f: (ROOT / f).read_text(encoding="utf-8") for f in ("README.md", "packaging/release_notes.py", ".github/workflows/appimage.yml")}
+lost = [(f, name) for f, text in texts.items() for _n, name in got if not re.search(r"ffrec\.[\w.{}$]+" + name + r"\.windows\.zip", text)]
+check("2j two packages, as on Linux: ffmpeg 6 is the default, and the release and the texts know both", got == [("6", ""), ("8", "-ffmpeg8")] and not lost, f"{got} {lost}")
 
 
 class Beeps:

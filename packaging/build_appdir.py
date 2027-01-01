@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Assemble AppDir for ffrec from this (Ubuntu 24.04) system. Run: build_appdir.py <version> <ffrec.py>
-FFMPEG=folder is where ffmpeg and ffprobe come from (see build_ffmpeg.sh)."""
+FFMPEG=folder takes ffmpeg and ffprobe from there (see build_ffmpeg.sh)."""
 import os, re, shutil, subprocess, sys, glob
 
 VERSION, APP = sys.argv[1], sys.argv[2]
@@ -67,7 +67,7 @@ elfs = []
 
 # ---- programs
 for exe in ("ffmpeg", "ffprobe", "v4l2-ctl", "pactl", "paplay", "pacat", "xrandr", "gst-launch-1.0", "gst-inspect-1.0"):
-    p = shutil.which(exe, path=os.environ["FFMPEG"] if exe in ("ffmpeg", "ffprobe") else "/usr/bin")
+    p = shutil.which(exe, path=os.environ.get("FFMPEG") or "/usr/bin" if exe in ("ffmpeg", "ffprobe") else "/usr/bin")
     shutil.copy2(p, f"{BIN}/{exe}")
     elfs.append(f"{BIN}/{exe}")
 shutil.copy2(os.path.realpath("/usr/bin/python3.12"), f"{BIN}/python3.12")
