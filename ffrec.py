@@ -100,6 +100,43 @@ def save_store(store):
     os.replace(tmp, PRESETS_FILE)
 
 
+def clock(seconds):
+    """A time as it is shown: 0:37, 12:05 or 1:02:03. A part of a second counts as a whole one."""
+    s = max(0, math.ceil(seconds - 0.001))
+    return (f"{s // 3600}:{s // 60 % 60:02d}" if s >= 3600 else str(s // 60)) + f":{s % 60:02d}"
+
+
+ENDED = ((660, 0.0, 0.25), (880, 0.16, 0.5))      # two soft notes, for a recording that has ended: (Hz, start and length in seconds)
+ENDS_SOON = ((880, 0.0, 0.15),)                  # a little beep
+
+
+def play_notes(device, notes):
+    """Play one of the short sounds above. False: it could not be played."""
+    rate, lasts, data = 48000, max(at + long for _hz, at, long in notes), array.array("h")
+    for i in range(int(rate * lasts)):
+        t = i / rate
+        x = sum(math.sin(2 * math.pi * hz * (t - at)) * min(1, (t - at) / 0.005) * math.exp(-(t - at) * 9) for hz, at, long in notes if at <= t < at + long)
+        data.extend([int(7000 * x)] * 2)
+    if sys.byteorder == "big":
+        data.byteswap()
+    p = audio_stream(device, rate)
+    if p is None:
+        return False
+    try:
+        p.stdin.write(data.tobytes())
+        time.sleep(lasts + 0.25)                 # (until it has been heard)
+        return p.poll() is None
+    except (OSError, ValueError):
+        return False
+    finally:
+        p.kill()
+        p.wait()
+        try:
+            p.stdin.close()
+        except OSError:
+            pass
+
+
 def sorted_presets(store):
     return sorted(store["presets"], key=lambda n: (n.casefold(), n))
 
@@ -164,6 +201,9 @@ DEFAULTS = {
     "template": "rec_{res}_{fps}fps_{timestamp}",
     "container": "mp4",
     "stop_delay": 5,
+    "rec_limit_on": False,     # stop by itself after rec_limit seconds, counted from when every source has started; stop_delay is added
+    "rec_limit": 60,
+    "rec_sound": False,        # a short sound when a recording has ended
     "rec_preview": True,       # (not used while tray_hide hides the windows)
     "preview_cam": 0,          # what the Preview tab shows: 0 the whole video, 1 to 4 that camera alone, 5 the background
     "listen": False,           # play the own sound of video files and network cameras, and the microphones with mic_hear, with the preview
@@ -5483,11 +5523,14 @@ class Recorder:
         for key in list(self._mics):
             self._end_mic(key)
 
-    def heard_twice(self):
-        """Is the played sound also recorded as part of the system sound?"""
+    def records_what_plays(self):
+        """Is what ffrec plays also recorded, as part of the system sound?"""
         dev = self.v["listen_dev"].get()
-        return "sys" in self.sounds_in_use() and (self.files_to_hear() or self.mics_to_hear()) and (
-            dev == "default" or dev + ".monitor" == default_monitor())
+        return "sys" in self.sounds_in_use() and (dev == "default" or dev + ".monitor" == default_monitor())
+
+    def heard_twice(self):
+        """Is the sound of the preview also recorded as part of the system sound?"""
+        return self.records_what_plays() and (self.files_to_hear() or self.mics_to_hear())
 
     def _start_preview(self):
         if self.proc or self.test_proc or self.preview_proc or self._feed_job or self._hide_then:
@@ -7011,10 +7054,47 @@ class Recorder:
             if time.time() - self.start_time < self.BEGIN_WAIT:
                 return
             self._log(f"Note: the recording has not begun after {self.BEGIN_WAIT} seconds. Stop can be used now.")
-        self.rec_begun = True
+        self.rec_begun, self._begun_at = True, time.monotonic()
+        self.rec_limit, self._soon_told = None, False
+        if self.v["rec_limit_on"].get():
+            self.rec_limit = max(1, int(self.v["rec_limit"].get()))
+            self._log(f"The recording stops by itself after {clock(self.rec_limit)}, counted from now. The extra time after Stop is added.")
         self.btn_stop.config(state="normal")
         if self._stop_asked:
             self.stop()
+
+    rec_limit = None                             # seconds: the chosen time of the recording that runs
+
+    def time_left(self):
+        """Seconds until this recording stops by itself, or None."""
+        return None if self.rec_limit is None or not self.rec_begun else max(0.0, self.rec_limit - (time.monotonic() - self._begun_at))
+
+    def ends_soon(self):
+        """Is it the last minute of the chosen time? For a minute or less: the last 10 seconds."""
+        left = self.time_left()
+        return left is not None and not self.stopping and left <= (60 if self.rec_limit > 60 else 10)
+
+    def _play(self, notes):
+        threading.Thread(target=play_notes, args=(self.v["listen_dev"].get(), notes), daemon=True).start()
+
+    def _watch_limit(self):
+        """Stop when the chosen time is over. It can be switched off during the recording, which then goes on until Stop."""
+        if self.time_left() is None or self.stopping:
+            return
+        if not self.v["rec_limit_on"].get():
+            self.rec_limit = None
+            self._log("The recording time was switched off: the recording goes on until Stop.")
+            self.show_record_button()
+        elif self.time_left() <= 0:
+            self._log(f"The chosen time of {clock(self.rec_limit)} is over: stopping.")
+            self.stop()
+        elif self.ends_soon() and not self._soon_told:
+            self._soon_told = True
+            if self.v["rec_sound"].get():
+                if self.records_what_plays():
+                    self._log("No beep before the end: it would be in the recording, which has the system sound.")
+                else:
+                    self._play(ENDS_SOON)
 
     def stop(self):
         """Keep recording for the configured extra seconds (plus the time the encoder still needs to
@@ -7115,8 +7195,11 @@ class Recorder:
                        f"speed {m_s.group(1) if m_s else '?'}")
                 if m_d and m_d.group(1) != "0":
                     txt += f"  dropped {m_d.group(1)}"
+                if self.time_left() is not None:
+                    txt += f"  stops in {clock(self.time_left())}"
                 if self.rec_begun:
                     self.lbl_status.config(text=txt)
+            self._watch_limit()
             rc = self.proc.poll()
             if rc is not None:
                 self._finished(rc)
@@ -7255,7 +7338,9 @@ class Recorder:
             self._log(LogLine(f"ffmpeg exited with code {rc}; no output file was written.", "error"))
             self._drop_empty_folder()
         self._release(self.proc)
-        self.proc, self.rec_begun = None, False
+        self.proc, self.rec_begun, self.rec_limit = None, False, None
+        if ok and self.v["rec_sound"].get():
+            self._play(ENDED)
         self._stop_live_server()
         self.frame_reader = None
         self._show_placeholder("Preview off")

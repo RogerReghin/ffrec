@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "qt"))
 try:
     from PySide6.QtCore import QLocale, Qt
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QAbstractButton, QAbstractSpinBox, QApplication, QLineEdit, QPushButton
+    from PySide6.QtWidgets import QAbstractButton, QAbstractSpinBox, QApplication, QLineEdit, QPushButton, QTimeEdit
 except ImportError:
     print("SKIP: PySide6 is not installed")
     sys.exit(0)
@@ -157,7 +157,7 @@ e, v = w.engine, w.video
 check("5a a corner of 0, saved by mistake, is the normal value again", v.get("cfg_round1").value() == 18.0 and w.cfg["round1"] == 18.0)
 check("5b another corner stays as it was", v.get("cfg_round2").value() == 5.5)
 stuck = []
-boxes = [b for b in w.findChildren(QAbstractSpinBox) if b.objectName().startswith("cfg_")]
+boxes = [b for b in w.findChildren(QAbstractSpinBox) if b.objectName().startswith("cfg_") and not isinstance(b, QTimeEdit)]
 for b in boxes:
     b.setValue(b.minimum())
     b.stepUp()
@@ -166,6 +166,17 @@ for b in boxes:
     if not (b.minimum() < up <= b.maximum() and b.value() == b.minimum() and b.singleStep() > 0):
         stuck.append(b.objectName())
 check("5c the arrows change every number field", len(boxes) > 4 and not stuck, f"{len(boxes)} fields, stuck: {stuck}")
+w.controls.get("cfg_rec_limit_on").setChecked(True)
+b = w.controls.get("cfg_rec_limit")
+line = b.findChild(QLineEdit)
+QTest.mouseClick(line, Qt.LeftButton, Qt.NoModifier, line.cursorRect().center())
+b.setCurrentSection(b.sectionAt(0))
+b.setSelectedSection(b.sectionAt(0))
+QTest.keyClicks(b, "013005")
+typed = w.cfg["rec_limit"]
+b.setCurrentSection(b.sectionAt(1))
+b.stepUp()
+check("5c2 a time can be typed, and the arrows change its parts", (typed, w.cfg["rec_limit"]) == (5405, 5465), f"{typed} {w.cfg['rec_limit']}")
 r1 = v.get("cfg_round1")
 check("5d a corner goes from 0.01 to 50", (r1.minimum(), r1.maximum(), r1.singleStep()) == (0.01, 50.0, 0.5))
 v.get("cfg_shape1").setCurrentText("Rounded rectangle")     # (the field is locked for the other shapes)

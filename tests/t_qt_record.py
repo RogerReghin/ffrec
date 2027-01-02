@@ -140,6 +140,10 @@ def record(w, seconds=2.5):
     return started
 
 
+def look_of(b):
+    return b.text(), b.property("flash") or None, bool(b.property("recording"))
+
+
 def stop_and_wait(w, timeout=25):
     c, e = w.controls, w.engine
     c.get("btn_start").click()
@@ -215,6 +219,98 @@ files = sorted((tmp / "videos").glob("rec_*.mp4"))
 dur = probe(files[-1]).get("dur", 0)
 check("2d the file holds the extra seconds", dur >= 3.0, str(dur))
 w.close()
+
+# ------------------------------------------------------------------ 2e. a recording that stops by itself
+check("2e the texts of a time", [core.clock(x) for x in (0, 0.2, 37, 60, 725, 3723)] == ["0:00", "0:01", "0:37", "1:00", "12:05", "1:02:03"])
+w = make({})
+c, e = w.controls, w.engine
+on, field, times = c.get("cfg_rec_limit_on"), c.get("cfg_rec_limit"), c.get("btn_rec_times")
+check("2f off at first, one minute", not on.isChecked() and not field.isEnabled() and times.isEnabled() and field.text() == "00:01:00" and w.cfg["rec_limit_on"] is False)
+acts = {a.text(): a for a in times.menu().actions()}
+acts["1 hour"].trigger()
+check("2g a time of the list is used at once", on.isChecked() and field.isEnabled() and field.text() == "01:00:00" and (w.cfg["rec_limit_on"], w.cfg["rec_limit"]) == (True, 3600))
+field.setTime(field.time().addSecs(-3600 + 4))
+check("2h hours, minutes and seconds", w.cfg["rec_limit"] == 4, str(w.cfg["rec_limit"]))
+w.save_current()
+check("2i saved in the preset", json.loads(PRES.read_text())["presets"]["P"]["rec_limit"] == 4)
+w.close()
+played = []
+
+
+class Speaker:
+    """Takes the place of the sound card."""
+
+    def __init__(self, device):
+        self.device, self.data, self.stdin = device, b"", self
+        played.append(self)
+
+    def write(self, data):
+        self.data += data
+
+    poll = close = kill = wait = lambda self, *a, **k: None
+
+
+real_stream, core.audio_stream = core.audio_stream, lambda device, rate: Speaker(device)
+w = make({"rec_limit_on": True, "rec_limit": 4, "stop_delay": 1, "template": "limit", "rec_sound": True, "listen_dev": "head"})
+c, e = w.controls, w.engine
+b = c.get("btn_start")
+b.click()
+check("2j before it has begun nothing counts", e.time_left() is None and not c.fill.isVisible())
+pump(8, lambda: e.rec_begun)
+t0, parts, said = time.time(), [], ""
+while not e.stopping and time.time() - t0 < 8:
+    pump(0.1)
+    parts.append(c.fill.part or 0)
+    said = said or (c.get("lbl_state").text() if "stops in" in c.get("lbl_state").text() else "")
+took = time.time() - t0
+check("2k it stops by itself after the time, counted from when it has begun", 3.9 < took < 4.7, f"{took:.2f}")
+check("2l the button fills up meanwhile", parts == sorted(parts) and parts[0] < 0.3 and parts[-1] > 0.8, str(parts))
+check("2m the status says when", said.split("stops in ")[-1] in ("0:04", "0:03"), said)
+check("2n the time cannot be changed during the recording", not c.get("cfg_rec_limit").isEnabled() and not c.get("btn_rec_times").isEnabled())
+check("2o then the extra time, and the end", pump(20, lambda: e.proc is None))
+dur = probe(tmp / "videos" / "limit.mp4").get("dur", 0)
+check("2p the file has the time and the extra time", 4.95 < dur < 7, str(dur))
+check("2q one beep before the end, and another sound after the recording, on the device of the preview", pump(2, lambda: len(played) == 2 and played[1].data) and {p.device for p in played} == {"head"}
+      and 20000 < len(played[0].data) < 40000 < 100000 < len(played[1].data), str([(p.device, len(p.data)) for p in played]))
+check("2r the button is Start again, empty", look_of(b) == ("● Start recording", None, False) and not c.fill.isVisible(), str(look_of(b)))
+
+w.cfg.update(rec_limit=120, rec_sound=False, stop_delay=0, template="long")
+c.reload_from_cfg()
+b.click()
+pump(8, lambda: e.rec_begun)
+c.show_time()
+check("2s it does not flash while there is time", not any((c.show_time(), b.property("flash"))[1] for _ in range(4)))
+e._begun_at -= 70
+c.tick.stop()
+flashes, colors = [], {}
+for _ in range(4):
+    c.show_time()
+    flashes.append(bool(b.property("flash")))
+    colors[flashes[-1]] = b.grab().toImage().pixelColor(8, 6)        # (where it is filled)
+check("2t in the last minute it flashes in orange", sorted(set(flashes)) == [False, True] and flashes[0] != flashes[1] and flashes[1] != flashes[2], str(flashes))
+check("2t2 a light orange, far from the red", colors[True].green() > 170 and colors[False].green() < 60 and colors[True].lightness() > colors[False].lightness() + 50, str(colors))
+c.get("cfg_rec_limit_on").setChecked(False)
+pump(1, lambda: e.time_left() is None)
+pump(0.3)
+check("2u switched off during the recording: it goes on until Stop", e.time_left() is None and not e.stopping and not b.property("flash") and not c.fill.isVisible() and not c.get("cfg_rec_limit_on").isEnabled())
+pump(1)
+check("2v it is still running", e.proc is not None and not e.stopping)
+check("2w Stop ends it, without a sound", stop_and_wait(w) and len(played) == 2)
+c.get("cfg_rec_limit_on").setChecked(True)
+b.click()
+pump(8, lambda: e.rec_begun)
+check("2x Stop before the time is over", e.time_left() > 100 and stop_and_wait(w) and e.time_left() is None)
+c.get("cfg_rec_sound").setChecked(True)
+b.click()
+pump(8, lambda: e.rec_begun)
+e.records_what_plays = lambda: True
+e._begun_at -= 70
+pump(0.6)
+check("2y no beep when it would be in the recording", len(played) == 2 and any("No beep" in x for x in w.log_lines) and e.proc is not None)
+check("2z the sound after it is played all the same", stop_and_wait(w) and pump(2, lambda: len(played) == 3))
+pump(0.3)
+w.close()
+core.audio_stream = real_stream
 
 # ------------------------------------------------------------------ 3. two cameras joined
 w = make({"layout": "Picture-in-picture", "audio": False, "template": "pip",

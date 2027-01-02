@@ -8,13 +8,13 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QFile, QFileSystemWatcher, QLocale, QObject, QSize, QTimer, Qt, Signal
+from PySide6.QtCore import QEvent, QFile, QFileSystemWatcher, QLocale, QObject, QSize, QTime, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpinBox, QApplication, QCheckBox, QComboBox,
                                QColorDialog, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget,
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit,
-                               QGroupBox, QPushButton, QScrollArea, QSlider, QSpinBox, QStyle, QStyledItemDelegate, QStyleOptionButton, QStylePainter, QTabWidget, QToolButton, QTreeWidget, QVBoxLayout, QWidget)
+                               QGroupBox, QPushButton, QScrollArea, QSlider, QSpinBox, QStyle, QStyledItemDelegate, QStyleOptionButton, QStylePainter, QTabWidget, QTimeEdit, QToolButton, QTreeWidget, QVBoxLayout, QWidget)
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -188,6 +188,8 @@ def widget_get(w):
         if w.property("by_data"):
             return w.currentData() if w.currentData() is not None else w.currentText()
         return w.currentText()
+    if isinstance(w, QTimeEdit):
+        return QTime(0, 0).secsTo(w.time())
     if isinstance(w, QPushButton):
         return w.property("hex")
     raise TypeError(type(w).__name__)
@@ -211,6 +213,11 @@ def widget_set(w, value):
         elif isinstance(w, QDoubleSpinBox):
             try:
                 w.setValue(float(value))
+            except (TypeError, ValueError):
+                pass
+        elif isinstance(w, QTimeEdit):           # (a number of seconds)
+            try:
+                w.setTime(QTime(0, 0).addSecs(max(0, min(86399, int(value)))))
             except (TypeError, ValueError):
                 pass
         elif isinstance(w, QLineEdit):
@@ -242,6 +249,8 @@ def widget_signal(w):
         return w.toggled
     if isinstance(w, (QSpinBox, QDoubleSpinBox, QSlider)):
         return w.valueChanged
+    if isinstance(w, QTimeEdit):
+        return w.timeChanged
     if isinstance(w, QLineEdit):
         return w.textChanged
     if isinstance(w, QComboBox):
@@ -251,7 +260,7 @@ def widget_signal(w):
     raise TypeError(type(w).__name__)
 
 
-BINDABLE = (QCheckBox, QSpinBox, QDoubleSpinBox, QSlider, QLineEdit, QComboBox, QPushButton)
+BINDABLE = (QCheckBox, QSpinBox, QDoubleSpinBox, QTimeEdit, QSlider, QLineEdit, QComboBox, QPushButton)
 # Fields of the additional cameras (kept by ffrec as the JSON list "xcams") and microphones ("xmics"):
 # cfg_cam2_on / _dev / _res / _fps and cfg_mic2_on / _src / _gain / _delay / _hear (numbers 2 to 4).
 EXTRA = {"mic": ("xmics", ("on", "src", "gain", "delay", "hear")), "cam": ("xcams", ("on", "dev", "res", "fps"))}
@@ -587,6 +596,11 @@ class UiPage(QObject):
 
     def get(self, name):
         return self.w.get(name)
+
+    def enable(self, name, on):
+        wd = self.get(name)
+        if wd is not None:
+            wd.setEnabled(bool(on))
 
     def need(self, name, cls):
         """A widget the code cannot work without; a problem is reported when it is missing."""

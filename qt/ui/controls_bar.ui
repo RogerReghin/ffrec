@@ -9,15 +9,17 @@
    <property name="rightMargin"><number>0</number></property>
    <property name="bottomMargin"><number>0</number></property>
    <item>
-    <layout class="QHBoxLayout" name="row_controls" stretch="0,0,0,0,1,0">
+    <layout class="QHBoxLayout" name="row_controls" stretch="0,0,0,0,0,1,0,0">
      <property name="spacing"><number>6</number></property>
      <property name="leftMargin"><number>14</number></property>
      <property name="topMargin"><number>10</number></property>
      <property name="rightMargin"><number>14</number></property>
      <property name="bottomMargin"><number>10</number></property>
      <item>
-      <widget class="QPushButton" name="btn_start">
+      <widget class="QToolButton" name="btn_start">
        <property name="text"><string>● Start recording</string></property>
+       <property name="popupMode"><enum>QToolButton::MenuButtonPopup</enum></property>
+       <property name="focusPolicy"><enum>Qt::StrongFocus</enum></property>
       </widget>
      </item>
      <item>
@@ -29,13 +31,40 @@
       </widget>
      </item>
      <item>
-      <spacer name="spacer_hide"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeType"><enum>QSizePolicy::Fixed</enum></property><property name="sizeHint" stdset="0"><size><width>4</width><height>20</height></size></property></spacer>
+      <spacer name="spacer_limit"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeType"><enum>QSizePolicy::Fixed</enum></property><property name="sizeHint" stdset="0"><size><width>4</width><height>20</height></size></property></spacer>
      </item>
      <item>
-      <widget class="QCheckBox" name="cfg_tray_hide">
-       <property name="text"><string>Automatically hide all windows before recording starts</string></property>
-       <property name="toolTip"><string>ffrec stays in the system tray until the recording ends. Its icon can stop the recording and show the windows. Without a system tray the windows are minimized.</string></property>
+      <layout class="QHBoxLayout" name="line_limit">
+       <property name="spacing"><number>6</number></property>
+     <item>
+      <widget class="QCheckBox" name="cfg_rec_limit_on">
+       <property name="text"><string>Stop after</string></property>
+       <property name="toolTip"><string>ffrec stops the recording by itself after this time, in hours, minutes and seconds. It counts from the moment all cameras and microphones have started, and the extra time after Stop is added.</string></property>
       </widget>
+     </item>
+     <item>
+      <layout class="QHBoxLayout" name="line_time">
+       <property name="spacing"><number>0</number></property>
+     <item>
+      <widget class="QTimeEdit" name="cfg_rec_limit">
+       <property name="toolTip"><string>ffrec stops the recording by itself after this time, in hours, minutes and seconds. It counts from the moment all cameras and microphones have started, and the extra time after Stop is added.</string></property>
+       <property name="displayFormat"><string notr="true">HH:mm:ss</string></property>
+       <property name="minimumTime"><time><hour>0</hour><minute>0</minute><second>1</second></time></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="btn_rec_times">
+       <property name="own_width" stdset="0"><bool>true</bool></property>
+       <property name="text"><string></string></property>
+       <property name="toolTip"><string>Choose a time from a list</string></property>
+      </widget>
+     </item>
+      </layout>
+     </item>
+      </layout>
+     </item>
+     <item>
+      <spacer name="spacer_delay"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeType"><enum>QSizePolicy::Fixed</enum></property><property name="sizeHint" stdset="0"><size><width>4</width><height>20</height></size></property></spacer>
      </item>
      <item>
       <widget class="QLabel" name="label_stop_delay">
@@ -50,7 +79,28 @@
        <property name="maximum"><number>60</number></property>
       </widget>
      </item>
+     <item>
+      <spacer name="spacer_end"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>20</height></size></property></spacer>
+     </item>
     </layout>
+   </item>
+   <item>
+    <widget class="QWidget" name="box_start_opt">
+     <layout class="QVBoxLayout" name="col_start_opt">
+      <item>
+      <widget class="QCheckBox" name="cfg_tray_hide">
+       <property name="text"><string>Automatically hide all windows before recording starts</string></property>
+       <property name="toolTip"><string>ffrec stays in the system tray until the recording ends. Its icon can stop the recording and show the windows. Without a system tray the windows are minimized.</string></property>
+      </widget>
+      </item>
+      <item>
+      <widget class="QCheckBox" name="cfg_rec_sound">
+       <property name="text"><string>Play a sound before the end and when the recording has ended</string></property>
+       <property name="toolTip"><string>It is played on the device of &quot;Play audio preview on&quot; (Preview options). With &quot;Stop after&quot;, there is also a little beep when the Stop button starts to flash. A microphone near the speakers records that beep: use headphones.</string></property>
+      </widget>
+      </item>
+     </layout>
+    </widget>
    </item>
    <item>
     <widget class="QFrame" name="status_bar">

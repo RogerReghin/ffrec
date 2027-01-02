@@ -32,11 +32,6 @@ class SourcesPage(EnginePage):
         super().refresh()
         self.refresh_sources()
 
-    def enable(self, name, on):
-        wd = self.get(name)
-        if wd is not None:
-            wd.setEnabled(bool(on))
-
     def log(self, text):
         if self.host is not None:
             self.host.log(text)

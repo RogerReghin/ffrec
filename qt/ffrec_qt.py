@@ -39,11 +39,12 @@ from pages_fx import EffectsPage, EffectStackWidget
 from host import Host, normalise
 from navbar import MARGIN, MenuButton, NavBar
 from sources import SourcesPage
-from PySide6.QtCore import QLibraryInfo, QTranslator, Signal
-from PySide6.QtGui import QTextCharFormat, QTextCursor
+from PySide6.QtCore import QLibraryInfo, QRectF, QTranslator, Signal
+from PySide6.QtGui import QPainter, QPainterPath, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import QTreeWidgetItem
 import desktop
 import style
+import volume
 
 
 class OutputPage(SettingsPage):
@@ -327,11 +328,6 @@ class AudioPage(SettingsPage):
             self.host.video.settle()             # it decides whether the system sound is recorded
 
     # ---- what is usable when
-    def enable(self, name, on):
-        wd = self.get(name)
-        if wd is not None:
-            wd.setEnabled(bool(on))
-
     def reload_from_cfg(self):
         self._silence_said = ""
         super().reload_from_cfg()
@@ -650,10 +646,46 @@ class PresetsPage(UiPage):
             self.host.load_preset(name)
 
 
+class Fill(QWidget):
+    """Fills a button from the left, over its color and under the mouse: how much of a time has passed."""
+
+    def __init__(self, button):
+        super().__init__(button)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.part = None
+        self.hide()
+        button.installEventFilter(self)
+
+    def show_part(self, part):
+        """part: 0 to 1, or None for nothing."""
+        if part != self.part:
+            self.part = part
+            self.resize(self.parentWidget().size())
+            self.setVisible(part is not None)
+            self.update()
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == QEvent.Resize:
+            self.resize(obj.size())
+        return False
+
+    def paintEvent(self, _ev):
+        p, shape = QPainter(self), QPainterPath()
+        p.setRenderHint(QPainter.Antialiasing)
+        shape.addRoundedRect(QRectF(self.rect()), 4, 4)
+        p.setClipPath(shape)
+        wide = self.width() * max(0.0, min(1.0, self.part or 0))
+        light = self.parentWidget().property("flash")            # (the orange stays as light as it is: darker, it looks like the red)
+        p.fillRect(QRectF(0, 0, wide, self.height()), QColor(0, 0, 0, 0 if light else 50))
+        p.fillRect(QRectF(0, self.height() - 3, wide, 3), QColor(0, 0, 0, 130) if light else QColor(255, 255, 255, 220))
+
+
 class ControlsPage(SettingsPage):
-    """The bar at the bottom: the button that starts and stops a recording, Open video with Open folder in its menu, and the seconds after
-    Stop. The buttons call the recording code (host.py); the status line and the name of the last file are shown here."""
+    """The bar at the bottom: the button that starts and stops a recording, Open video with Open folder in its menu, the time after which a
+    recording stops by itself, and the seconds after Stop. The buttons call the recording code (host.py); the status line and the name of the last file are shown here."""
     START, STOP = "● Start recording", "■ Stop recording"
+    TIMES = (("30 seconds", 30), ("1 minute", 60), ("2 minutes", 120), ("5 minutes", 300), ("10 minutes", 600), ("30 minutes", 1800), ("1 hour", 3600), ("2 hours", 7200))
+    fill = tick = None
 
     def __init__(self, core, host, ui_path=CONTROLS_UI, parent=None):
         self.host = host
@@ -663,6 +695,25 @@ class ControlsPage(SettingsPage):
         if btn is not None:
             btn.setProperty("texts", [tr(self.START), tr(self.STOP)])       # (the bar does not move when it changes, see even_out)
             btn.installEventFilter(self)
+            self.fill = Fill(btn)
+        boxes = [self.get(n) for n in ("cfg_tray_hide", "cfg_rec_sound") if self.get(n) is not None and n not in self.absent]
+        if isinstance(btn, QToolButton) and self.get("box_start_opt") is not None and boxes:
+            self.get("box_start_opt").hide()
+            self.start_menu = volume.BoxMenu(btn, boxes)
+            set_arrow(btn, self.start_menu)
+            QShortcut(QKeySequence("Alt+Down"), btn, activated=btn.showMenu, context=Qt.WidgetShortcut)
+        btn = self.get("btn_rec_times")
+        if btn is not None:
+            self.times = menu = QMenu(btn)
+            for text, seconds in self.TIMES:
+                menu.addAction(tr(text)).triggered.connect(lambda _c=False, s=seconds: self.pick_time(s))
+            btn.setMenu(menu)
+            btn.setAccessibleName(btn.toolTip())
+        for name, text, more in (("cfg_rec_limit", "00:00:00", 42), ("label_stop_delay", None, 2)):      # no wider than what is in it
+            wd = self.get(name)
+            if wd is not None:
+                wd.setMaximumWidth(wd.fontMetrics().horizontalAdvance(text or wd.text()) + more)
+        self.tick = QTimer(self.widget, interval=500, timeout=self.show_time)
         btn = self.get("btn_open")
         if isinstance(btn, QToolButton):
             self.open_menu = menu = QMenu(btn)
@@ -684,6 +735,39 @@ class ControlsPage(SettingsPage):
         if bool(btn.property("recording")) != recording:
             btn.setText(tr(self.STOP if recording else self.START))
             btn.setProperty("recording", recording)
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+
+        self.show_time()
+
+    def refresh(self):
+        super().refresh()
+        self.show_time()
+
+    def pick_time(self, seconds):
+        """A time of the list: it is used at once."""
+        self.set_value("rec_limit", seconds)
+        self.set_value("rec_limit_on", True)
+
+    def on_rec_times(self):
+        pass                                         # its menu opens
+
+    def show_time(self):
+        """The Stop button fills up while the chosen time passes, and flashes in orange before its end."""
+        eng, btn = getattr(self.host, "engine", None), self.get("btn_start")
+        if eng is None or btn is None or self.tick is None:
+            return
+        left, runs = eng.time_left(), eng.proc is not None
+        self.enable("cfg_rec_limit_on", not runs or left is not None and not eng.stopping)       # (during a recording it can only be switched off)
+        self.enable("cfg_rec_limit", not runs and bool(self.cfg.get("rec_limit_on")))
+        self.enable("btn_rec_times", not runs)
+        if (left is not None) != self.tick.isActive():
+            self.tick.start() if left is not None else self.tick.stop()
+        if self.fill is not None:
+            self.fill.show_part(None if left is None else 1 - left / eng.rec_limit)
+        flash = eng.ends_soon() and not btn.property("flash")
+        if bool(btn.property("flash")) != flash:
+            btn.setProperty("flash", flash)
             btn.style().unpolish(btn)
             btn.style().polish(btn)
 

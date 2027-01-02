@@ -13,14 +13,14 @@ from PySide6.QtWidgets import QAbstractButton, QApplication, QCheckBox, QRadioBu
 LIGHT = {"bg": "#f4f5f7", "field": "#ffffff", "stripe": "#eaeef4", "border": "#d5d9e0", "text": "#1f2328", "muted": "#6b7280",
          "bar": "#e9ebef", "btn": "#e6e8ec", "hover": "#d9dce2", "pressed": "#cbd0d8",
          "accent": "#2563eb", "accent_hover": "#1d4ed8", "accent_pressed": "#1e40af", "accent_off": "#a9c1f5",
-         "danger": "#dc2626", "danger_hover": "#b91c1c", "danger_pressed": "#991b1b", "danger_off": "#f2aaaa",
+         "danger": "#dc2626", "danger_hover": "#b91c1c", "danger_pressed": "#991b1b", "danger_off": "#f2aaaa", "flash": "#ffc04d", "on_flash": "#1f2328",
          "off": "#eceef1", "off_text": "#9aa1ab", "thumb": "#c4c9d1", "thumb_hover": "#a9afb9", "link": "#2563eb",
          "on_off": "#ffffff",
          "log_error": "#c81e1e", "log_warning": "#b85c00", "log_command": "#15803d", "log_tool": "#2b5fa8"}
 DARK = {"bg": "#1e2126", "field": "#282c33", "stripe": "#323842", "border": "#3d434d", "text": "#e6e8eb", "muted": "#9aa3af",
         "bar": "#16181c", "btn": "#343a43", "hover": "#404752", "pressed": "#4b5360",
         "accent": "#2563eb", "accent_hover": "#3b76f0", "accent_pressed": "#1e40af", "accent_off": "#28406f",
-        "danger": "#dc2626", "danger_hover": "#e54848", "danger_pressed": "#991b1b", "danger_off": "#5c2b2d",
+        "danger": "#dc2626", "danger_hover": "#e54848", "danger_pressed": "#991b1b", "danger_off": "#5c2b2d", "flash": "#ffc04d", "on_flash": "#1f2328",
         "off": "#24282e", "off_text": "#6d7580", "thumb": "#4b5360", "thumb_hover": "#5f6876", "link": "#7aa7ff",
         "on_off": "#8f98a5",
         "log_error": "#ff7b72", "log_warning": "#f0a54a", "log_command": "#6fcf8a", "log_tool": "#86b5f5"}
@@ -51,14 +51,21 @@ QToolButton#btn_speaker { background: transparent; padding: 2px 4px; }
 QToolButton#btn_speaker:hover, QToolButton#btn_speaker[by_key="true"]:focus { background: @btn@; }
 QToolButton#btn_speaker:disabled { background: transparent; }
 QPushButton:disabled, QToolButton:disabled, QToolButton[half="true"], QToolButton[half="true"]:hover, QToolButton[half="true"]:pressed { background: @off@; color: @off_text@; }
-QPushButton#btn_start { background: @accent@; color: white; font-weight: bold; }
-QPushButton#btn_start:hover, QPushButton#btn_start[by_key="true"]:focus { background: @accent_hover@; }
-QPushButton#btn_start:pressed { background: @accent_pressed@; }
-QPushButton#btn_start:disabled { background: @accent_off@; color: @on_off@; }
-QPushButton#btn_start[recording="true"] { background: @danger@; color: white; font-weight: bold; }
-QPushButton#btn_start[recording="true"]:hover, QPushButton#btn_start[recording="true"][by_key="true"]:focus { background: @danger_hover@; }
-QPushButton#btn_start[recording="true"]:pressed { background: @danger_pressed@; }
-QPushButton#btn_start[recording="true"]:disabled { background: @danger_off@; color: @on_off@; }
+QToolButton#btn_start { background: @accent@; color: white; font-weight: bold; }
+QToolButton#btn_start:hover, QToolButton#btn_start[by_key="true"]:focus { background: @accent_hover@; }
+QToolButton#btn_start:pressed { background: @accent_pressed@; }
+QToolButton#btn_start:disabled { background: @accent_off@; color: @on_off@; }
+QToolButton#btn_start[recording="true"] { background: @danger@; color: white; font-weight: bold; }
+QToolButton#btn_start[recording="true"]:hover, QToolButton#btn_start[recording="true"][by_key="true"]:focus { background: @danger_hover@; }
+QToolButton#btn_start[recording="true"]:pressed { background: @danger_pressed@; }
+QToolButton#btn_start[recording="true"]:disabled { background: @danger_off@; color: @on_off@; }
+QToolButton#btn_start[flash="true"], QToolButton#btn_start[flash="true"]:hover { background: @flash@; color: @on_flash@; }
+QToolButton#btn_start::menu-button { border-left: 1px solid rgba(255, 255, 255, 90); }
+QToolButton#btn_start[empty="false"]::menu-button:hover { background: rgba(0, 0, 0, 50); }
+QToolButton#btn_start::menu-arrow { image: url(@icons@/down_white.png); }
+QTimeEdit#cfg_rec_limit { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+QPushButton#btn_rec_times { padding: 0; min-width: 22px; max-width: 22px; border: 1px solid @border@; border-left: none; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+QPushButton#btn_rec_times::menu-indicator { subcontrol-position: center; right: 0; }
 QPushButton[swatch="true"] { border: 1px solid @border@; }
 QPushButton[swatch="true"][by_key="true"]:focus { border: 1px solid @text@; }
 QPushButton[place="true"], QPushButton[place="true"]:focus { padding: 0; border: 1px solid @border@; border-radius: 3px; }
@@ -195,6 +202,7 @@ def sheet(dark):
         for name, pts in (("down", down), ("up", up)):
             _draw(d / f"{name}.png", pts, colours["muted"])
             _draw(d / f"{name}_off.png", pts, colours["thumb"])
+        _draw(d / "down_white.png", down, "#ffffff")
         _draw(d / "right.png", ((.35, .2), (.65, .5), (.35, .8)), colours["muted"])
         _draw(d / "check.png", ((.2, .52), (.42, .74), (.8, .28)), "#ffffff")
         _draw(d / "dot.png", (), "#ffffff", dot=True)

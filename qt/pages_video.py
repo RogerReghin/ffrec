@@ -659,11 +659,6 @@ class VideoPage(EnginePage):
         self._centre(4)
 
     # ------------------------------------------------------------ what is usable when, and the notes
-    def enable(self, name, on):
-        wd = self.get(name)
-        if wd is not None:
-            wd.setEnabled(bool(on))
-
     def show(self, name, on):
         wd = self.get(name)
         if wd is not None:
@@ -1423,8 +1418,3 @@ class PreviewPage(EnginePage):
             if not area and self.get("lbl_area_note") is not None:
                 self.get("lbl_area_note").hide()
             self.enable("btn_area", not (eng.proc or eng.test_proc or eng._feed_job))
-
-    def enable(self, name, on):
-        wd = self.get(name)
-        if wd is not None:
-            wd.setEnabled(bool(on))

@@ -403,8 +403,8 @@ places = []
 for wide in (win.minimumSizeHint().width(), 1500, 1250):
     win.resize(wide, 700)
     app.processEvents()
-    places.append((win.controls.widget.width() - extra.geometry().right(), text.contentsRect().right() - words > 100))
-check("10ab3 they stay at the right edge in every width", len({a for a, _far in places}) == 1 and places[1][1] and places[2][1], str(places))
+    places.append((text.x() - win.controls.get("btn_rec_times").geometry().right(), extra.x() - text.geometry().right()))
+check("10ab3 they are right of Stop after in every width", len(set(places)) == 1 and all(0 < x < 25 for x in places[0]), str(places))
 check("10ab9 their text is on one line when there is room", text.width() >= words)
 extra.setValue(7)
 check("10ab4 a change is used by the recording code", win.engine.v["stop_delay"].get() == 7)

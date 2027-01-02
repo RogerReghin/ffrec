@@ -27,9 +27,14 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 - "Live preview" is called "Start preview". It is above the picture now; "Detach preview" is there too, right of it.
 - "Start recording" and "Stop" are one button: it turns red and is called "Stop recording" while a recording runs. A double-click does not stop what it started.
   After a click on Start it cannot be used until every camera and microphone has started and the recording has really begun (the status line says "Starting…"), or for 10 seconds at most.
-- "Automatically hide all windows before recording starts" is in the bar with that button now.
 - "Extra recording after Stop (s)" is called "Extra time after Stop (s)".
 - "Open folder" is in the menu of "Open video" (its arrow).
+- New at the bottom: "Stop after" stops a recording by itself after a time in hours, minutes and seconds (up to 23:59:59); the arrow beside it has ready times. The time counts from the
+  moment every camera and microphone has started, and the "Extra time after Stop" is added: one minute with 5 extra seconds is a video of at least 1:05. Off by default, saved in the preset.
+  - "Stop recording" fills up while the time passes, and flashes in orange in the last minute (in the last 10 seconds when the time is one minute or less). The status line says when it stops.
+  - During the recording the time can only be switched off; then the recording goes on until you stop it.
+- "Start recording" has an arrow with a menu: "Automatically hide all windows before recording starts" is there now, and "Play a sound before the end and when the recording has
+  ended" is new: with "Stop after", a little beep when the button starts to flash, and two notes after the recording. The beep is left out when the recording has the system sound, which would record it.
 - Presets tab: the list is a table now. For each preset it shows the layout, the resolution (of its first camera or screen, or of the "Background image" layout), how many cameras and microphones it uses,
   and whether it has a screen, a network camera or video file ("Remote"), background audio and the system sound. The columns can be made wider and narrower with the mouse, and ffrec remembers their widths.
 - Preview tab: what was below the picture takes less room, so the picture can be larger.

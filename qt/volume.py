@@ -48,31 +48,46 @@ class StayMenu(QMenu):
             super().keyPressEvent(ev)
 
 
+class BoxMenu(StayMenu):
+    """The menu of `button` with `boxes`: checkboxes that are not shown where they are (None is a line between them)."""
+
+    def __init__(self, button, boxes):
+        super().__init__(button)
+        self.setToolTipsVisible(True)
+        self.setProperty("boxes", True)          # (see style.py)
+        self.ticks = []
+        for box in boxes:
+            if box is None:
+                self.addSeparator()
+                continue
+            act = QAction(box.text().replace("&", "&&"), self)
+            act.setCheckable(True)
+            act.setToolTip(box.toolTip())
+            act.triggered.connect(lambda on, box=box: (box.setChecked(on), self.sync()))
+            self.addAction(act)
+            self.ticks.append((act, box))
+        self.aboutToShow.connect(self.sync)
+
+    def sync(self):
+        for act, box in self.ticks:
+            act.setChecked(box.isChecked())
+            act.setEnabled(box.isEnabled())
+
+
 class OptionsMenu(QObject):
     """The menu of `button`: `boxes` (checkboxes; None is a line between them), and `device` (a list) as a menu of its own, called `name`."""
 
     def __init__(self, button, boxes, device, name, look_again):
         super().__init__(button)
         self.button, self.device, self.look_again = button, device, look_again
-        self.menu = StayMenu(button)
-        self.menu.setToolTipsVisible(True)
-        self.menu.setProperty("boxes", True)         # (see style.py)
-        self.ticks = []
-        for box in boxes:
-            if box is None:
-                self.menu.addSeparator()
-                continue
-            act = QAction(box.text().replace("&", "&&"), self.menu)
-            act.setCheckable(True)
-            act.setToolTip(box.toolTip())
-            act.triggered.connect(lambda on, box=box: (box.setChecked(on), self.sync()))
-            self.menu.addAction(act)
-            self.ticks.append((act, box))
+        self.menu = BoxMenu(button, boxes)
         self.devices = self.menu.addMenu(name)
         self.devices.setProperty("boxes", True)
         self.one = QActionGroup(self.devices)    # (one of them: round boxes)
         self.devices.aboutToShow.connect(self.fill)
         self.menu.aboutToShow.connect(self.sync)
+        for act, _box in self.menu.ticks:
+            act.triggered.connect(self.sync)
         button.setMenu(self.menu)
         button.setIconSize(QSize(20, 16))
         button.installEventFilter(self)
@@ -84,9 +99,7 @@ class OptionsMenu(QObject):
         self.button.setIcon(drawn(GEAR, "text", 16, 4))
 
     def sync(self):
-        for act, box in self.ticks:
-            act.setChecked(box.isChecked())
-            act.setEnabled(box.isEnabled())
+        self.menu.sync()
         self.devices.menuAction().setEnabled(self.device.isEnabled())
 
     def fill(self):
