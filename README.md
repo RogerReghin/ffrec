@@ -10,7 +10,7 @@ front of a background. Mix up to four microphones with the sound of the computer
 ffrec is a window for [FFmpeg](https://ffmpeg.org): it builds the ffmpeg command from your choices, runs it, and shows it in the Log tab. You
 don't need to know ffmpeg. It is free, open source, and needs no account.
 
-![The ffrec window: the preview, the camera controls and the recording buttons](docs/screenshot.png)
+![The ffrec window: the preview of three cameras, a paused network camera and a video file that plays, the camera controls and the recording buttons](docs/screenshot.png)
 
 **[Download the latest version](https://github.com/RogerReghin/ffrec/releases/latest)** · [What is new](CHANGELOG.md)
 

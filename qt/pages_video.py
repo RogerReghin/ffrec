@@ -907,8 +907,8 @@ class PreviewPage(EnginePage):
             keep = net and bool(self.cfg.get(f"keep{i + 1}"))
             behind = getattr(feed, "behind", 0)
             late = self.core.clock(int(behind)) if behind >= 1 else ""
-            name = self.core.plain_source(self.camera_source(i)) if path else ""
-            self.feeds[i] = (("Paused: {} ({} behind)", name, late) if paused else ("Playing: {} ({} behind)", name, late)) if late else (
+            name = self.core.plain_source(self.camera_source(i)) if self.core.is_source(path) else ""
+            self.feeds[i] = ("", "") if not self.core.is_source(path) else (("Paused: {} ({} behind)", name, late) if paused else ("Playing: {} ({} behind)", name, late)) if late else (
                 "Not playing: {}" if feed is None else "Paused: {}" if paused else "Playing: {}", name)
             self.show_feed(i)
             self.mark_paused(i, paused)
@@ -939,6 +939,9 @@ class PreviewPage(EnginePage):
         if not isinstance(lbl, QLabel):
             return
         text, name, *late = self.feeds[i]
+        if not text:                                 # (neither a network camera nor a file: the line is hidden)
+            lbl.setText("")
+            return
         room = lbl.width() - lbl.indent() - lbl.fontMetrics().horizontalAdvance(tr(text, "", *late)) - 2
         lbl.setText(tr(text, lbl.fontMetrics().elidedText(name, Qt.ElideRight, max(room, lbl.fontMetrics().horizontalAdvance("…"))), *late))
         lbl.setToolTip(tr(text, name, *late))
