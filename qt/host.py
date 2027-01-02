@@ -923,12 +923,13 @@ class Host(QObject):
             self._mics_seen = time.time()
             self._follow_mics()
         running = getattr(self.proc or self.preview_proc, "feeds", None) or ()
-        now = [(id(f), f.paused, f.stopped) for f in running] + [bool(self.test_proc)]
+        now = [(id(f), f.paused, f.stopped) for f in running] + [bool(self.test_proc), bool(self._players)]
         if now != self._feeds_seen:              # the buttons that pause them, and the choice of the picture
             self._feeds_seen = now
             pv = self.page("preview")
             if pv is not None:
                 pv.refresh_pause(self)
+                pv.refresh_listen(self)
                 pv.tell_view()
         self.after(max(5, min(70, 700 // self.preview_fps(self.recorded_fps() or 10))), self._tick_preview)     # more often than pictures arrive
 

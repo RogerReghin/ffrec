@@ -47,6 +47,9 @@ QPushButton:hover, QToolButton:hover { background: @hover@; }
 QPushButton:pressed, QToolButton:pressed { background: @pressed@; }
 QPushButton, QToolButton { outline: none; }
 QPushButton[by_key="true"]:focus, QToolButton[by_key="true"]:focus { background: @hover@; }
+QToolButton#btn_speaker { background: transparent; padding: 2px 4px; }
+QToolButton#btn_speaker:hover, QToolButton#btn_speaker[by_key="true"]:focus { background: @btn@; }
+QToolButton#btn_speaker:disabled { background: transparent; }
 QPushButton:disabled, QToolButton:disabled, QToolButton[half="true"], QToolButton[half="true"]:hover, QToolButton[half="true"]:pressed { background: @off@; color: @off_text@; }
 QPushButton#btn_start { background: @accent@; color: white; font-weight: bold; }
 QPushButton#btn_start:hover, QPushButton#btn_start[by_key="true"]:focus { background: @accent_hover@; }
@@ -123,6 +126,14 @@ QMenu { background: @field@; color: @text@; border: 1px solid @border@; padding:
 QMenu::item { padding: 5px 22px 5px 12px; border-radius: 3px; }
 QMenu::item:selected { background: @accent@; color: white; }
 QMenu::item:disabled { color: @off_text@; }
+QMenu[boxes="true"]::item { padding-left: 30px; }
+QMenu[boxes="true"]::indicator { width: 14px; height: 14px; left: 8px; border: 1px solid @thumb_hover@; border-radius: 3px; background: @field@; }
+QMenu[boxes="true"]::indicator:exclusive { border-radius: 8px; }
+QMenu[boxes="true"]::indicator:checked { background: @accent@; border-color: @accent@; image: url(@icons@/check.png); }
+QMenu[boxes="true"]::indicator:exclusive:checked { image: url(@icons@/dot.png); }
+QMenu[boxes="true"]::indicator:checked:selected { border-color: white; }
+QMenu[boxes="true"]::indicator:disabled { background: @off@; border-color: @border@; }
+QMenu[boxes="true"]::indicator:checked:disabled { background: @thumb@; border-color: @thumb@; }
 QMenu::right-arrow { image: url(@icons@/right.png); width: 9px; height: 9px; }
 
 QSplitter::handle:horizontal { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 transparent,

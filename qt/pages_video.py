@@ -6,10 +6,11 @@ import os
 import re
 
 from PySide6.QtCore import QEvent, Qt, QTimer
-from PySide6.QtGui import QKeySequence, QPixmap, QShortcut
+from PySide6.QtGui import QActionGroup, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import QCheckBox, QLabel, QMenu, QSizePolicy, QSplitter, QToolButton
+import volume
 from qtbase import (QComboBox, QFileDialog, QGridLayout, QPushButton, QSlider, QVBoxLayout, control_height,
-                    QWidget, SettingsPage, VIDEO_UI, PREVIEW_UI, OpenFilter, file_kinds, least_width, set_arrow, tr, widget_get, widget_set)
+                    QWidget, SettingsPage, VIDEO_UI, PREVIEW_UI, OpenFilter, button_width, file_kinds, least_width, set_arrow, tr, widget_get, widget_set)
 
 
 def fill_combo(cb, items, data=None):
@@ -895,20 +896,29 @@ class PreviewPage(EnginePage):
         widget_set(cb, cur)
 
     # ---- pausing network cameras and video files
+    PAUSE, RESUME = "⏸ Pause", "▶ Resume"
+
     def refresh_pause(self, eng):
-        """A button for each camera that is a file or a network camera; it works while there is a preview or recording of it."""
-        used = self.camera_ids() if eng is not None else []
+        """A line for each camera that is a file or a network camera; its button works while there is a preview or recording of it."""
+        used, shown = self.camera_ids() if eng is not None else [], False
         for i in range(4):
             wd = self.get(f"btn_pause{i + 1}")
             if wd is None:
                 continue
             path = str(eng._path_of(i)) if i in used else ""
-            wd.setVisible(self.core.is_source(path))
             feed = eng.feed_of(i) if self.core.is_source(path) else None
+            paused = feed is not None and feed.paused
+            self.say(f"lbl_feed{i + 1}", "Not playing" if feed is None else "Paused" if paused else "Playing")
+            for name in (f"label_feed{i + 1}", f"lbl_feed{i + 1}", f"btn_pause{i + 1}"):
+                if self.get(name) is not None:
+                    self.get(name).setVisible(self.core.is_source(path))
+            shown = shown or self.core.is_source(path)
             wd.setEnabled(feed is not None)
-            wd.setText(tr(f"▶ Resume Camera {i + 1}" if feed is not None and feed.paused else f"⏸ Pause Camera {i + 1}"))
+            wd.setText(tr(self.RESUME if paused else self.PAUSE))
             wd.setToolTip(tr("Its picture stands still, without sound. " + ("When it goes on, it is live again." if self.core.is_network(path[4:])
                                                                          else "The video goes on from the same point.")))
+        if self.get("grp_playback") is not None:
+            self.get("grp_playback").setVisible(shown)
 
     def toggle_pause(self, i):
         eng = self.engine()
@@ -929,14 +939,43 @@ class PreviewPage(EnginePage):
     def on_pause4(self):
         self.toggle_pause(3)
 
+    speaker = options = None
+
+    def add_preview_options(self):
+        """"Preview options" and the speaker, see volume.py. The widgets in box_preview_opt are shown as a menu."""
+        for n in range(1, 5):
+            if self.get(f"btn_pause{n}") is not None:
+                self.get(f"btn_pause{n}").setProperty("texts", [tr(self.PAUSE), tr(self.RESUME)])
+                self.get(f"btn_pause{n}").setMinimumWidth(button_width(self.get(f"btn_pause{n}")))
+        btn, name = self.get("btn_preview_opt"), self.get("label_listen_dev")
+        boxes = [self.get(n) for n in ("cfg_rec_preview", "cfg_listen", "cfg_listen_rec")]
+        if None not in boxes + [btn, name, self.get("cfg_listen_dev"), self.get("box_preview_opt")]:
+            self.get("box_preview_opt").hide()
+            self.options = volume.OptionsMenu(btn, [boxes[0], None, *boxes[1:]], self.get("cfg_listen_dev"), name.text(), self.fill_speakers)
+        if self.get("btn_speaker") is not None and self.get("cfg_listen_vol") is not None:
+            self.speaker = volume.Speaker(self.get("btn_speaker"), self.get("cfg_listen_vol"), self.get("lbl_view"), lambda: self.get("cfg_listen").setChecked(True))
+
+    def on_preview_opt(self):
+        pass                                         # its menu opens
+
+    def on_speaker(self):
+        if self.speaker is not None:
+            self.speaker.click()
+
     def refresh_listen(self, eng):
         on, rec = bool(self.cfg.get("listen")), bool(eng is not None and eng.proc)
-        for name in ("cfg_listen_vol", "val_listen_vol", "label_listen_vol", "cfg_listen_dev", "label_listen_dev"):
+        for name in ("cfg_listen_vol", "cfg_listen_dev", "label_listen_dev"):
             self.enable(name, on)
         self.enable("cfg_listen_rec", on and not rec)
         ready = eng is not None and eng.page("video") is not None and eng.page("audio") is not None
         mics = ready and bool(eng.mics_to_hear())
-        self.enable("cfg_listen", not rec or bool(eng._players) or (mics and self.cfg.get("listen_rec")))
+        can = not rec or bool(eng._players) or bool(mics and self.cfg.get("listen_rec"))
+        self.enable("cfg_listen", can)
+        if self.speaker is not None:
+            self.speaker.show(on and can)
+            self.enable("btn_speaker", can)
+        if self.options is not None:
+            self.options.sync()
         twice = on and self.cfg.get("listen_rec") and eng is not None and eng.page("video") is not None and eng.heard_twice()
         notes = []
         if on and mics:
@@ -971,8 +1010,7 @@ class PreviewPage(EnginePage):
             self.look = lbl.styleSheet()             # of the messages; a picture has no background around it
             lbl.installEventFilter(self)
             self.fit_picture()
-        if self.get("cfg_listen_dev") is not None:
-            self.get("cfg_listen_dev").installEventFilter(self)
+        self.add_preview_options()
         split = self.get("split_preview")
         if isinstance(split, QSplitter):
             split.setStretchFactor(0, 1)             # a wider window makes the picture wider
@@ -1158,8 +1196,6 @@ class PreviewPage(EnginePage):
         if obj is self.picture() and ev.type() == QEvent.Resize and self.engine() is not None:
             self.fit_picture(self.shape)
             self.engine().box_resized(ev.size().width(), ev.size().height())
-        if ev.type() == QEvent.MouseButtonPress and obj is self.get("cfg_listen_dev"):
-            self.fill_speakers()                     # what is connected now
         return False
 
     # ---- buttons
@@ -1211,6 +1247,8 @@ class PreviewPage(EnginePage):
         if isinstance(btn, QToolButton):
             self.view_menu = menu = QMenu(btn)
             menu.setToolTipsVisible(True)
+            menu.setProperty("boxes", True)          # (round ones, for one choice: style.py)
+            self.view_group = QActionGroup(menu)
             menu.aboutToShow.connect(lambda: self.fill_view_menu(menu))
             QShortcut(QKeySequence("Alt+Down"), btn, activated=btn.showMenu, context=Qt.WidgetShortcut)
         if isinstance(lbl, QLabel):
@@ -1235,6 +1273,7 @@ class PreviewPage(EnginePage):
         for i in [None] + eng.parts():
             act = menu.addAction(tr(self.view_label(i)).replace("&", "&&"))
             act.setCheckable(True)
+            self.view_group.addAction(act)
             act.setChecked(i == eng.view_cam())
             act.setEnabled(eng.can_view(i))
             if not act.isEnabled():

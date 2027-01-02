@@ -132,7 +132,7 @@ e, pv = w.engine, w.preview
 check("1a the whole video at first, and the title says so", title(w) == WHOLE and e.view_cam() is None, title(w))
 acts = menu(w)
 check("1b the menu has the whole video and every camera", [a.text() for a in acts] == [WHOLE, "Camera 1 – CamA", "Camera 2 – CamB"]
-      and [a.isChecked() for a in acts] == [True, False, False] and all(a.isEnabled() for a in acts), str([a.text() for a in acts]))
+      and [a.isChecked() for a in acts] == [True, False, False] and all(a.actionGroup() and a.actionGroup().isExclusive() for a in acts) and all(a.isEnabled() for a in acts), str([a.text() for a in acts]))
 acts[2].trigger()
 check("1c choosing a camera changes the title, and starts nothing", title(w) == "Camera 2 – CamB" and not w.starts and tab(w) == "Preview off", f"{title(w)} {tab(w)}")
 menu(w)[0].trigger()

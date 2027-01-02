@@ -30,6 +30,12 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 - "Automatically hide all windows before recording starts" is in the bar with that button now.
 - "Extra recording after Stop (s)" is called "Extra time after Stop (s)".
 - "Open folder" is in the menu of "Open video" (its arrow).
+- Preview tab: what was below the picture takes less room, so the picture can be larger.
+  - The button "Preview options", right of "Detach preview", has a menu with "Show preview while recording", "Allow audio preview" (it was "Listen to the sound"), "Also preview audio while recording" and
+    "Play audio preview on". The menu stays open while you tick several of them.
+  - A speaker beside it shows the volume of the audio preview with one to three waves. It is crossed at volume 0, and gray when the audio preview is off. A click mutes it or brings
+    the sound back; when it is gray, a click turns the audio preview on. The volume slider is shown while the mouse is over it. The mouse wheel and the arrow keys work too.
+  - Network cameras and video files have a line each in the group "Playback", which says whether they play or are paused, with the button "Pause" or "Resume".
 - New on the Preview tab: the arrow of "Start preview" chooses what the tab shows: the whole video, one camera alone, or the background of the "Background image" layout alone. What is shown is written beside it, also during a camera test.
   It works together with the detached windows: the whole video can be in its own window while the tab shows one camera. Every preset remembers its choice, and the recording
   does not change. During a recording, only the whole video and the pictures that are already being made can be chosen.

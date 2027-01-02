@@ -4,7 +4,7 @@
  <widget class="QWidget" name="PreviewTab">
   <layout class="QVBoxLayout" name="layout_root" stretch="0,1">
    <item>
-    <layout class="QHBoxLayout" name="row_top" stretch="0,0,1,0">
+    <layout class="QHBoxLayout" name="row_top" stretch="0,0,0,0,1,0">
      <item>
       <widget class="QToolButton" name="btn_preview">
        <property name="text"><string>▶ Start preview</string></property>
@@ -21,10 +21,49 @@
       </widget>
      </item>
      <item>
-      <widget class="QLabel" name="lbl_view">
+      <widget class="QPushButton" name="btn_preview_opt">
+       <property name="own_width" stdset="0"><bool>true</bool></property>
+       <property name="text"><string>Preview options</string></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QToolButton" name="btn_speaker">
        <property name="text"><string></string></property>
-       <property name="minimumSize"><size><width>40</width><height>0</height></size></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QWidget" name="box_view">
+       <property name="minimumSize"><size><width>76</width><height>0</height></size></property>
        <property name="sizePolicy"><sizepolicy hsizetype="Ignored" vsizetype="Preferred"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
+       <layout class="QHBoxLayout" name="line_view" stretch="1,1,0">
+        <property name="leftMargin"><number>0</number></property>
+        <property name="topMargin"><number>0</number></property>
+        <property name="rightMargin"><number>0</number></property>
+        <property name="bottomMargin"><number>0</number></property>
+        <item>
+        <widget class="QSlider" name="cfg_listen_vol">
+         <property name="toolTip"><string>Only of what you hear, not of the recording</string></property>
+         <property name="minimumSize"><size><width>70</width><height>0</height></size></property>
+         <property name="maximumSize"><size><width>130</width><height>16777215</height></size></property>
+         <property name="minimum"><number>0</number></property>
+         <property name="maximum"><number>100</number></property>
+         <property name="singleStep"><number>5</number></property>
+         <property name="pageStep"><number>5</number></property>
+         <property name="value"><number>100</number></property>
+         <property name="orientation"><enum>Qt::Horizontal</enum></property>
+        </widget>
+        </item>
+        <item>
+        <widget class="QLabel" name="lbl_view">
+         <property name="text"><string></string></property>
+         <property name="minimumSize"><size><width>40</width><height>0</height></size></property>
+         <property name="sizePolicy"><sizepolicy hsizetype="Ignored" vsizetype="Preferred"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
+        </widget>
+        </item>
+        <item>
+         <spacer name="spacer_view"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer>
+        </item>
+       </layout>
       </widget>
      </item>
      <item>
@@ -42,7 +81,7 @@
      <property name="childrenCollapsible"><bool>false</bool></property>
      <widget class="QWidget" name="panel_left">
       <property name="minimumSize"><size><width>0</width><height>634</height></size></property>
-    <layout class="QVBoxLayout" name="col_left" stretch="1,0,0,0,0">
+    <layout class="QVBoxLayout" name="col_left" stretch="1,0,0,0,0,0">
      <property name="leftMargin"><number>0</number></property>
      <property name="topMargin"><number>0</number></property>
      <property name="rightMargin"><number>0</number></property>
@@ -57,103 +96,131 @@
       </widget>
      </item>
      <item>
-      <layout class="QHBoxLayout" name="row_pause">
-       <item>
-        <widget class="QPushButton" name="btn_pause1">
-         <property name="text"><string>⏸ Pause Camera 1</string></property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QPushButton" name="btn_pause2">
-         <property name="text"><string>⏸ Pause Camera 2</string></property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QPushButton" name="btn_pause3">
-         <property name="text"><string>⏸ Pause Camera 3</string></property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QPushButton" name="btn_pause4">
-         <property name="text"><string>⏸ Pause Camera 4</string></property>
-        </widget>
-       </item>
-       <item>
-        <spacer name="spacer_pause"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer>
-       </item>
-      </layout>
+      <widget class="QGroupBox" name="grp_playback">
+       <property name="title"><string>Playback</string></property>
+       <layout class="QVBoxLayout" name="col_playback">
+        <item>
+         <layout class="QHBoxLayout" name="line_feed1" stretch="0,1,0">
+          <item>
+           <widget class="QLabel" name="label_feed1">
+            <property name="text"><string>Camera 1</string></property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QLabel" name="lbl_feed1">
+            <property name="text"><string></string></property>
+            <property name="indent"><number>12</number></property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="btn_pause1">
+            <property name="text"><string>⏸ Pause</string></property>
+           </widget>
+          </item>
+         </layout>
+        </item>
+        <item>
+         <layout class="QHBoxLayout" name="line_feed2" stretch="0,1,0">
+          <item>
+           <widget class="QLabel" name="label_feed2">
+            <property name="text"><string>Camera 2</string></property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QLabel" name="lbl_feed2">
+            <property name="text"><string></string></property>
+            <property name="indent"><number>12</number></property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="btn_pause2">
+            <property name="text"><string>⏸ Pause</string></property>
+           </widget>
+          </item>
+         </layout>
+        </item>
+        <item>
+         <layout class="QHBoxLayout" name="line_feed3" stretch="0,1,0">
+          <item>
+           <widget class="QLabel" name="label_feed3">
+            <property name="text"><string>Camera 3</string></property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QLabel" name="lbl_feed3">
+            <property name="text"><string></string></property>
+            <property name="indent"><number>12</number></property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="btn_pause3">
+            <property name="text"><string>⏸ Pause</string></property>
+           </widget>
+          </item>
+         </layout>
+        </item>
+        <item>
+         <layout class="QHBoxLayout" name="line_feed4" stretch="0,1,0">
+          <item>
+           <widget class="QLabel" name="label_feed4">
+            <property name="text"><string>Camera 4</string></property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QLabel" name="lbl_feed4">
+            <property name="text"><string></string></property>
+            <property name="indent"><number>12</number></property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="btn_pause4">
+            <property name="text"><string>⏸ Pause</string></property>
+           </widget>
+          </item>
+         </layout>
+        </item>
+       </layout>
+      </widget>
      </item>
      <item>
-      <layout class="QVBoxLayout" name="col_preview_opt">
-       <item>
-        <widget class="QCheckBox" name="cfg_rec_preview">
-         <property name="text"><string>Show preview while recording</string></property>
-        </widget>
-       </item>
-       <item>
-        <layout class="QHBoxLayout" name="line_listen">
-         <item>
-          <widget class="QCheckBox" name="cfg_listen">
-           <property name="text"><string>Listen to the sound</string></property>
-           <property name="toolTip"><string>Plays, together with the preview: the microphones and capture cards with &quot;Allow preview&quot; (Audio tab), the sound of every camera whose Sound is its own (Video tab, Sources) and the background audio with &quot;Allow preview&quot; (Audio tab)</string></property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QCheckBox" name="cfg_listen_rec">
-           <property name="text"><string>Also while recording</string></property>
-           <property name="toolTip"><string>Use headphones when you record a microphone: it also hears the speakers</string></property>
-          </widget>
-         </item>
-         <item>
-          <spacer name="spacer_listen"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property></spacer>
-         </item>
-        </layout>
-       </item>
-       <item>
-        <layout class="QHBoxLayout" name="line_listen_dev" stretch="0,2,0,1,0">
-         <item>
-          <widget class="QLabel" name="label_listen_dev">
-           <property name="text"><string>Play on</string></property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QComboBox" name="cfg_listen_dev">
-           <property name="editable"><bool>false</bool></property>
-           <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
-           <property name="minimumContentsLength"><number>12</number></property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QLabel" name="label_listen_vol">
-           <property name="text"><string>Volume</string></property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QSlider" name="cfg_listen_vol">
-           <property name="toolTip"><string>Only of what you hear, not of the recording</string></property>
-           <property name="minimum"><number>0</number></property>
-           <property name="maximum"><number>100</number></property>
-           <property name="singleStep"><number>5</number></property>
-           <property name="pageStep"><number>5</number></property>
-           <property name="value"><number>100</number></property>
-           <property name="orientation"><enum>Qt::Horizontal</enum></property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QLabel" name="val_listen_vol">
-           <property name="text"><string>100%</string></property>
-          </widget>
-         </item>
-        </layout>
-       </item>
-       <item>
-        <widget class="QLabel" name="lbl_listen_note">
-         <property name="text"><string></string></property>
-         <property name="wordWrap"><bool>true</bool></property>
-         <property name="styleSheet"><string notr="true">color: gray;</string></property>
-        </widget>
-       </item>
-      </layout>
+      <widget class="QWidget" name="box_preview_opt">
+       <layout class="QVBoxLayout" name="col_preview_opt">
+        <item>
+         <widget class="QCheckBox" name="cfg_rec_preview">
+          <property name="text"><string>Show preview while recording</string></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QCheckBox" name="cfg_listen">
+          <property name="text"><string>Allow audio preview</string></property>
+          <property name="toolTip"><string>Plays, together with the preview: the microphones and capture cards with &quot;Allow preview&quot; (Audio tab), the sound of every camera whose Sound is its own (Video tab, Sources) and the background audio with &quot;Allow preview&quot; (Audio tab)</string></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QCheckBox" name="cfg_listen_rec">
+          <property name="text"><string>Also preview audio while recording</string></property>
+          <property name="toolTip"><string>Use headphones when you record a microphone: it also hears the speakers</string></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QLabel" name="label_listen_dev">
+          <property name="text"><string>Play audio preview on</string></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QComboBox" name="cfg_listen_dev">
+          <property name="editable"><bool>false</bool></property>
+         </widget>
+        </item>
+       </layout>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLabel" name="lbl_listen_note">
+       <property name="text"><string></string></property>
+       <property name="wordWrap"><bool>true</bool></property>
+       <property name="styleSheet"><string notr="true">color: gray;</string></property>
+      </widget>
      </item>
      <item>
       <widget class="QLabel" name="lbl_result">

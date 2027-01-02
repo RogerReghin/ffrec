@@ -101,11 +101,11 @@ msgstr "Encaixar câmara {}"
 msgid "Its arrow chooses what this panel shows: the whole video, one camera or the background. The recording does not change."
 msgstr "A seta escolhe o que este painel mostra: o vídeo inteiro, uma câmara ou o fundo. A gravação não muda."
 
-msgid "⏸ Pause Camera {}"
-msgstr "⏸ Pausar câmara {}"
+msgid "⏸ Pause"
+msgstr "⏸ Pausar"
 
-msgid "▶ Resume Camera {}"
-msgstr "▶ Retomar câmara {}"
+msgid "▶ Resume"
+msgstr "▶ Retomar"
 
 msgid "Its picture stands still, without sound."
 msgstr "A imagem fica parada, sem som."
@@ -125,23 +125,59 @@ msgstr "O ffrec fica na área de notificação até ao fim da gravação. O íco
 msgid "Show preview while recording"
 msgstr "Mostrar a antevisão durante a gravação"
 
-msgid "Listen to the sound"
-msgstr "Ouvir o som"
+msgid "Allow audio preview"
+msgstr "Permitir antevisão do som"
 
 msgid "Plays, together with the preview: the microphones and capture cards with \"Allow preview\" (Audio tab), the sound of every camera whose Sound is its own (Video tab, Sources) and the background audio with \"Allow preview\" (Audio tab)"
 msgstr "Reproduz, junto com a antevisão: os microfones e placas de captura com \"Permitir antevisão\" (separador Áudio), o som de cada câmara que usa o seu próprio som (separador Vídeo, Fontes) e o áudio de fundo com \"Permitir antevisão\" (separador Áudio)"
 
-msgid "Also while recording"
-msgstr "Também ao gravar"
+msgid "Also preview audio while recording"
+msgstr "Ouvir a antevisão do som também durante a gravação"
 
 msgid "Use headphones when you record a microphone: it also hears the speakers"
 msgstr "Use auscultadores ao gravar um microfone: este também capta os altifalantes"
 
-msgid "Play on"
-msgstr "Reproduzir em"
+msgid "Play audio preview on"
+msgstr "Reproduzir a antevisão do som em"
 
 msgid "Only of what you hear, not of the recording"
 msgstr "Só do que ouve, não da gravação"
+
+msgid "Preview options"
+msgstr "Opções"
+
+msgid "Playback"
+msgstr "Reprodução"
+
+msgid "Playing"
+msgstr "A reproduzir"
+
+msgid "Paused"
+msgstr "Em pausa"
+
+msgid "Not playing"
+msgstr "Parado"
+
+msgid "The sound is not played with the preview."
+msgstr "O som não é reproduzido com a antevisão."
+
+msgid "A click turns it on."
+msgstr "Um clique ativa-o."
+
+msgid "Muted."
+msgstr "Sem som."
+
+msgid "A click turns the sound on again."
+msgstr "Um clique volta a ativar o som."
+
+msgid "Volume: {}%."
+msgstr "Volume: {}%."
+
+msgid "A click mutes it."
+msgstr "Um clique silencia-o."
+
+msgid "This is only what you hear, not the recording."
+msgstr "Isto é só o que ouve, não a gravação."
 
 msgid "Controls for"
 msgstr "Controlos de"

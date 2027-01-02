@@ -399,7 +399,7 @@ class WheelGuard(QObject):
     """The wheel scrolls the tab; it changes a list, number or slider only after that was clicked."""
 
     def eventFilter(self, obj, ev):
-        if ev.type() == QEvent.Wheel and not obj.hasFocus():
+        if ev.type() == QEvent.Wheel and not obj.hasFocus() and not obj.property("any_wheel"):
             ev.ignore()                      # Qt then gives it to the scrolling tab
             return True
         return False

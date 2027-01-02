@@ -877,9 +877,9 @@ def pausing():
     show = pv.show_frame
     pv.show_frame = lambda img: (seen.append((time.time(), img.pixelColor(img.width() * 3 // 4, img.height() // 2).lightness())), show(img))[1]
     pv.get("btn_preview").click()
-    check("10b on with the preview", pump(8, lambda: len(seen) > 30 and b.isEnabled()) and b.text() == "⏸ Pause Camera 2", b.text())
+    check("10b on with the preview", pump(8, lambda: len(seen) > 30 and b.isEnabled()) and b.text() == "⏸ Pause", b.text())
     b.click()
-    check("10c it says what it does next", b.text() == "▶ Resume Camera 2", b.text())
+    check("10c it says what it does next", b.text() == "▶ Resume", b.text())
     pump(0.6)
     k = len(seen)
     pump(2)
@@ -891,7 +891,7 @@ def pausing():
     check("10e then it goes on from the same point", max(y for _t, y in after[:3]) - still[-1][1] < 15 and after[-1][1] > still[-1][1] + 20, f"{still[-1]} {after[:3]} {after[-1]}")
     b.click()
     pv.get("btn_preview").click()
-    check("10f off again with the preview, and not paused the next time", pump(3, lambda: not b.isEnabled()) and b.text() == "⏸ Pause Camera 2")
+    check("10f off again with the preview, and not paused the next time", pump(3, lambda: not b.isEnabled()) and b.text() == "⏸ Pause")
     check("10g nothing is left running", pump(3, lambda: not alive()), str(alive()))
 
     # ---- a file in a recording
