@@ -32,6 +32,7 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 - New at the bottom: "Stop after" stops a recording by itself after a time in hours, minutes and seconds (up to 23:59:59); the arrow beside it has ready times. The time counts from the
   moment every camera and microphone has started, and the "Extra time after Stop" is added: one minute with 5 extra seconds is a video of at least 1:05. Off by default, saved in the preset.
   - "Stop recording" fills up while the time passes, and flashes in orange in the last minute (in the last 10 seconds when the time is one minute or less). The status line says when it stops.
+    While ffrec is hidden, its icon in the system tray flashes in orange too.
   - During the recording the time can only be switched off; then the recording goes on until you stop it.
 - "Start recording" has an arrow with a menu: "Automatically hide all windows before recording starts" is there now, and "Play a sound before the end and when the recording has
   ended" is new: with "Stop after", a little beep when the button starts to flash, and two notes after the recording. The beep is left out when the recording has the system sound, which would record it.
@@ -43,6 +44,12 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
   - A speaker beside it shows the volume of the audio preview with one to three waves. It is crossed at volume 0, and gray when the audio preview is off. A click mutes it or brings
     the sound back; when it is gray, a click turns the audio preview on. The volume slider is shown while the mouse is over it. The mouse wheel and the arrow keys work too.
   - Network cameras and video files have a line each in the group "Playback", which says whether they play or are paused, with the button "Pause" or "Resume".
+- New: a real pause for network cameras. The arrow of "Pause" has the choice "After a pause, continue from where it stopped", for each camera. What the camera sends during the pause is kept on the disk, so that nothing is
+  missed: after "Resume" the camera is behind live, in the preview and in the recording. The line in "Playback" says how far ("Playing, 2:00 behind live"), and "Back to live" leaves out the rest.
+  - Without the choice (the default) the camera is live again after a pause, as before. Video files always go on from where they stopped.
+  - It cannot be changed during a recording. In the preview the camera is opened again when it is changed, which takes some seconds.
+  - What is not shown yet when the recording stops is not in the video; the log says how much that is.
+  - Up to 4 GB are kept for each camera, and 1 GB always stays free on the disk. If that is not enough, or the camera stops answering, what is there is shown, and then the camera is live again.
 - New on the Preview tab: the arrow of "Start preview" chooses what the tab shows: the whole video, one camera alone, or the background of the "Background image" layout alone. What is shown is written beside it, also during a camera test.
   It works together with the detached windows: the whole video can be in its own window while the tab shows one camera. Every preset remembers its choice, and the recording
   does not change. During a recording, only the whole video and the pictures that are already being made can be chosen.

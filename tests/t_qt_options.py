@@ -186,14 +186,33 @@ pv, e = w.preview, w.engine
 shown = lambda: [n for n in range(1, 5) if pv.get(f"btn_pause{n}").isVisible() and pv.get(f"label_feed{n}").isVisible() and pv.get(f"lbl_feed{n}").isVisible()]
 says = lambda n: (pv.get(f"lbl_feed{n}").text(), pv.get(f"btn_pause{n}").text(), pv.get(f"btn_pause{n}").isEnabled())
 check("3a a line for the network camera and for the file, not for the other camera", pv.get("grp_playback").isVisible() and shown() == [1, 3], str(shown()))
-check("3b nothing runs", says(1) == says(3) == ("Not playing", "⏸ Pause", False), str((says(1), says(3))))
-feeds = {0: SimpleNamespace(paused=False), 2: SimpleNamespace(paused=True)}
+check("3b nothing runs", says(1) == ("Not playing", "⏸ Pause", True) and pv.get("btn_pause1").property("half") and says(3) == ("Not playing", "⏸ Pause", False), str((says(1), says(3))))
+feeds = {0: SimpleNamespace(paused=False, behind=0), 2: SimpleNamespace(paused=True, behind=0)}
 e.feed_of = feeds.get
 width = pv.get("btn_pause1").width()
 pv.refresh_pause(e)
 pump(0.1)
 check("3c one plays, the other is paused", (says(1), says(3)) == (("Playing", "⏸ Pause", True), ("Paused", "▶ Resume", True)), str((says(1), says(3))))
 check("3d the buttons are equally wide, also with the other text", pv.get("btn_pause1").width() == pv.get("btn_pause3").width() == width)
+live, wide = pv.get("btn_live1"), w.minimumSizeHint().width()
+check("3e only the network camera has the arrow, and no button for live by default", pv.get("btn_pause1").menu() is not None and pv.get("btn_pause3").menu() is None and not live.isVisible())
+feeds[0].set_keep = lambda on: feeds[0].__dict__.update(keep=on)
+pv.get("btn_pause1").menu().actions()[0].trigger()
+check("3f ticked in its menu: the camera is told, and the button for live is there, off while it is live", w.cfg["keep1"] is True and feeds[0].keep is True and live.isVisible() and not live.isEnabled())
+feeds[0].behind, feeds[0].paused = 3725.4, True
+pv.refresh_pause(e)
+pump(0.1)
+check("3g how far behind it is", says(1) == ("Paused, 1:02:05 behind live", "▶ Resume", True) and live.isEnabled(), str(says(1)))
+check("3h the window does not get wider", w.minimumSizeHint().width() == wide, f"{wide} {w.minimumSizeHint().width()}")
+gone = []
+e.source_live = gone.append
+live.click()
+check("3i Back to live", gone == [0])
+e.proc = SimpleNamespace(poll=lambda: None)
+pv.refresh_pause(e)
+pv.get("btn_pause1").menu().aboutToShow.emit()
+check("3j not to be changed during a recording", not pv.get("btn_pause1").menu().actions()[0].isEnabled() and pv.get("btn_pause1").isEnabled())
+e.proc = None
 w.close()
 
 print("\n" + ("ALL QT OPTIONS PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))

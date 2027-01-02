@@ -19,7 +19,7 @@ from languages import tr
 from . import DEFAULT_MIC
 
 __all__ = [
-    "audio_play", "audio_stream", "CAM_FORMAT", "config_dir", "current_modes", "DEFAULT_CAMERA", "default_monitor",
+    "audio_play", "audio_stream", "big_temp_dir", "CAM_FORMAT", "config_dir", "current_modes", "DEFAULT_CAMERA", "default_monitor",
     "default_videos_dir", "desktop_modes", "detect_caps", "detect_modes", "feeder_cmd", "feeder_started", "find_font", "find_fonts", "fullscreen_freezes", "gpu_present",
     "grab_zoom_frame", "HIDDEN_CAMS", "host_env", "HW_APIS", "HW_FLIP_CTRL_ALL", "HW_PAN_CTRL_ALL", "HW_TESTED", "INSTALL_FFMPEG",
     "kernel_modes", "KNOWN_ERRORS", "LACKS", "Link", "links_for", "list_ctrls", "list_loopbacks",
@@ -40,6 +40,11 @@ MENU_ENTRY = True                                # does ffrec add itself to the 
 STDIN = subprocess.DEVNULL                       # what an ffmpeg that ffrec stops itself reads: see stop_ffmpeg
 PROGRAM = {}                                     # how a program is started (options of subprocess)
 TEXT = {"text": True, "encoding": "utf-8", "errors": "replace"}      # the same, when it is read as text
+
+
+def big_temp_dir():
+    """Where large temporary files go: /tmp is often in the memory."""
+    return "/var/tmp" if os.access("/var/tmp", os.W_OK) else tempfile.gettempdir()
 
 
 def config_dir():
@@ -861,7 +866,7 @@ def feeder_started(line):
 # The tray icon lives in its own small process (GTK + AppIndicator), because GTK and Qt do not
 # share one process well. It talks to ffrec through plain text lines:
 #   helper -> ffrec:  READY | FAIL <why> | stop | show
-#   ffrec -> helper:  label <text>   (shown in the menu);  closing stdin makes it quit
+#   ffrec -> helper:  label <text>   (shown in the menu);  flash 1 or 0   (an orange icon, or the red one again);  closing stdin makes it quit
 TRAY_CODE = r"""
 import sys
 try:
@@ -916,6 +921,8 @@ def on_stdin(fd, cond):
         line, buf[0] = buf[0].split("\n", 1)
         if line.startswith("label "):
             info.set_label(line[6:])
+        elif line.startswith("flash "):
+            ind.set_icon_full(sys.argv[3] if line[6:] == "1" else icon_name, "ffrec")
     return True
 GLib.io_add_watch(sys.stdin.fileno(), GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP, on_stdin)
 print("READY", flush=True)
@@ -923,8 +930,8 @@ Gtk.main()
 """
 
 
-def write_tray_icon(directory, name="ffrec-rec"):
-    """A red recording dot as a PNG (written with plain zlib, no imaging library needed)."""
+def write_tray_icon(directory, name="ffrec-rec", color=(220, 38, 38)):
+    """A recording dot, red or in another color, as a PNG (written with plain zlib, no imaging library needed)."""
     import struct
     import zlib
     size = 48
@@ -935,7 +942,7 @@ def write_tray_icon(directory, name="ffrec-rec"):
         for x in range(size):
             d = ((x - c) ** 2 + (y - c) ** 2) ** 0.5
             a = 255 if d <= 20 else (int(255 * (21.5 - d) / 1.5) if d < 21.5 else 0)
-            row += bytes((220, 38, 38, max(0, min(255, a))))
+            row += bytes((*color, max(0, min(255, a))))
         rows.append(bytes(row))
     raw = b"".join(rows)
 
@@ -953,9 +960,10 @@ def start_tray(code):
     """Start the tray icon: a program that says and hears what is written above TRAY_CODE. OSError: it cannot be started."""
     icon_dir = user_temp_dir("tray")
     write_tray_icon(icon_dir)
+    write_tray_icon(icon_dir, "ffrec-soon", (255, 192, 77))
     for text in ("Recording", "■  Stop recording", "Show ffrec window"):
         code = code.replace(f'label="{text}"', f"label={tr(text)!r}")
-    return subprocess.Popen([sys.executable, "-c", code, icon_dir, "ffrec-rec"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    return subprocess.Popen([sys.executable, "-c", code, icon_dir, "ffrec-rec", "ffrec-soon"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
 
 def detect_caps(dev, screen=False):

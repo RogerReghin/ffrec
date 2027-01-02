@@ -894,7 +894,8 @@ class PreviewPage(EnginePage):
     PAUSE, RESUME = "⏸ Pause", "▶ Resume"
 
     def refresh_pause(self, eng):
-        """A line for each camera that is a file or a network camera; its button works while there is a preview or recording of it."""
+        """A line for each camera that is a file or a network camera; its button works while there is a preview or recording of it. That of a
+        network camera has a menu: what it does after the pause."""
         used, shown = self.camera_ids() if eng is not None else [], False
         for i in range(4):
             wd = self.get(f"btn_pause{i + 1}")
@@ -903,14 +904,29 @@ class PreviewPage(EnginePage):
             path = str(eng._path_of(i)) if i in used else ""
             feed = eng.feed_of(i) if self.core.is_source(path) else None
             paused = feed is not None and feed.paused
-            self.say(f"lbl_feed{i + 1}", "Not playing" if feed is None else "Paused" if paused else "Playing")
+            net = self.core.is_source(path) and self.core.is_network(path[4:])
+            keep = net and bool(self.cfg.get(f"keep{i + 1}"))
+            behind = getattr(feed, "behind", 0)
+            late = self.core.clock(int(behind)) if behind >= 1 else ""
+            self.say(f"lbl_feed{i + 1}", "Not playing" if feed is None else (f"Paused, {late} behind live" if paused else f"Playing, {late} behind live") if late else
+                     "Paused" if paused else "Playing")
+            if self.get(f"btn_live{i + 1}") is not None:
+                self.get(f"btn_live{i + 1}").setVisible(keep)
+                self.get(f"btn_live{i + 1}").setEnabled(keep and feed is not None and (paused or behind > 0))
+            self.enable(f"cfg_keep{i + 1}", eng is None or eng.proc is None)
+            menu = self.pause_menus.get(i)
+            if menu is not None:
+                menu.sync()
+                wd.setPopupMode(QToolButton.MenuButtonPopup if net else QToolButton.DelayedPopup)      # (no arrow for a file)
+                set_arrow(wd, menu if net else None, half=net and feed is None)
             for name in (f"label_feed{i + 1}", f"lbl_feed{i + 1}", f"btn_pause{i + 1}"):
                 if self.get(name) is not None:
                     self.get(name).setVisible(self.core.is_source(path))
             shown = shown or self.core.is_source(path)
-            wd.setEnabled(feed is not None)
+            wd.setEnabled(feed is not None or net and menu is not None)
             wd.setText(tr(self.RESUME if paused else self.PAUSE))
-            wd.setToolTip(tr("Its picture stands still, without sound. " + ("When it goes on, it is live again." if self.core.is_network(path[4:])
+            wd.setToolTip(tr("Its picture stands still, without sound. " + ("When it goes on, it is live again." if net and not keep
+                                                                         else "It goes on from the same point, and is behind live then." if net
                                                                          else "The video goes on from the same point.")))
         if self.get("grp_playback") is not None:
             self.get("grp_playback").setVisible(shown)
@@ -921,6 +937,24 @@ class PreviewPage(EnginePage):
         if feed is not None:
             eng.pause_source(i, not feed.paused)
         self.refresh_pause(eng)
+
+    def go_live(self, i):
+        eng = self.engine()
+        if eng is not None:
+            eng.source_live(i)
+        self.refresh_pause(eng)
+
+    def on_live1(self):
+        self.go_live(0)
+
+    def on_live2(self):
+        self.go_live(1)
+
+    def on_live3(self):
+        self.go_live(2)
+
+    def on_live4(self):
+        self.go_live(3)
 
     def on_pause1(self):
         self.toggle_pause(0)
@@ -935,13 +969,21 @@ class PreviewPage(EnginePage):
         self.toggle_pause(3)
 
     speaker = options = None
+    pause_menus = {}
 
     def add_preview_options(self):
-        """"Preview options" and the speaker, see volume.py. The widgets in box_preview_opt are shown as a menu."""
+        """"Preview options" and the speaker, see volume.py. The widgets in box_preview_opt are shown as menus."""
+        self.pause_menus = {}
         for n in range(1, 5):
-            if self.get(f"btn_pause{n}") is not None:
-                self.get(f"btn_pause{n}").setProperty("texts", [tr(self.PAUSE), tr(self.RESUME)])
-                self.get(f"btn_pause{n}").setMinimumWidth(button_width(self.get(f"btn_pause{n}")))
+            btn, box = self.get(f"btn_pause{n}"), self.get(f"cfg_keep{n}")
+            if btn is None:
+                continue
+            btn.setProperty("texts", [tr(self.PAUSE), tr(self.RESUME)])
+            btn.setProperty("own_width", True)
+            btn.setMinimumWidth(button_width(btn))
+            if isinstance(btn, QToolButton) and box is not None:
+                self.pause_menus[n - 1] = volume.BoxMenu(btn, [box])
+                QShortcut(QKeySequence("Alt+Down"), btn, activated=btn.showMenu, context=Qt.WidgetShortcut)
         btn, name = self.get("btn_preview_opt"), self.get("label_listen_dev")
         boxes = [self.get(n) for n in ("cfg_rec_preview", "cfg_listen", "cfg_listen_rec")]
         if None not in boxes + [btn, name, self.get("cfg_listen_dev"), self.get("box_preview_opt")]:
@@ -1360,6 +1402,11 @@ class PreviewPage(EnginePage):
             eng._focus_after = eng.after(80, eng._apply_focus)
         elif key in ("flip_h", "flip_v"):
             eng._on_flip()
+        elif key.startswith("keep"):
+            feed = eng.feed_of(int(key[4:]) - 1)
+            if feed is not None and not eng.proc:     # (the last picture stays until the camera has answered again)
+                feed.set_keep(self.cfg[key])
+            self.refresh_pause(eng)
         elif key in ("listen", "listen_vol", "listen_dev"):
             for p in eng._players:                    # at once; the preview starts again when "listen" is ticked
                 p.volume = self.cfg["listen_vol"]

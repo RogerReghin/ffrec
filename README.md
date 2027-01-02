@@ -50,7 +50,7 @@ don't need to know ffmpeg. It is free, open source, and needs no account.
 Network cameras, video files and audio files are kept in one list, on the *Other Sources* tab, for all presets.
 
 - Up to **four at once**. Each has its own resolution, FPS, delay and sound.
-- Network cameras and video files can be paused during a recording, while everything else goes on.
+- Network cameras and video files can be paused during a recording, while everything else goes on. A network camera is live again afterwards, or goes on from where it stopped.
 
 ### Layouts
 

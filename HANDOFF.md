@@ -1,6 +1,6 @@
 # Where things stand
 
-Last updated 2026-12-31. Update this file when something here changes.
+Last updated 2027-01-02. Update this file when something here changes.
 
 ## Versions
 
@@ -10,6 +10,12 @@ Last updated 2026-12-31. Update this file when something here changes.
   user; it opens and closes without an animation). The closed ones are the setting `folded` of each preset (the user, 2027-01-01); None: those with the property `collapsed` in
   the `.ui` file are closed, when they are not in use (`remember_folds`). Named by the user so far: `grp_focus`, `grp_zoom`, `grp_audio`, `grp_sys`, `grp_stream` and `grp_more` start closed, `grp_when` cannot be closed (2027-01-01). `panel_left` in `preview_tab.ui` has a smallest height of its own, because the open controls gave the picture its room before. `heads` of a page has all titles, `folds` those that can be closed. Change a title with `heads[name].rename()`, not `setTitle`. `keep_room` in `qt/pages_video.py` keeps the window wide enough for the camera
   controls while they are hidden or closed (chosen by the user: showing them must not change the width of the window).
+- **v1.67.0, the real pause of a network camera** (asked for by the user, 2027-01-01): `keep1` to `keep4`, off by default. With it a `SourceFeed` has two programs: one gets the stream and copies it (`-c copy -f nut`), the
+  other decodes it, and a `Tape` is between them: a queue of bytes, in the memory up to 4 MB, then in files without a name (`big_temp_dir`: `/var/tmp` on Linux, because `/tmp` is often in the memory). While the camera is paused
+  nobody takes the decoded pictures, so the second program waits by itself, and goes on from the exact picture and sound. `behind` counts the pictures that were repeated; while it is not 0, no picture is left out to get back to live.
+  "Back to live" opens the camera again, because that is faster than decoding what is stored. When the camera goes away during the pause, it is only opened again after all that is stored was shown, so what it sends in between is missed.
+  The setting is not in the command of ffmpeg (`_keeps` reads it), so the preview does not restart. Tests: `t_qt_files.py keep`, with a made-up camera (mpegts over HTTP). To check: a real RTSP camera, with sound in another format; on Windows.
+- **v1.67.0, the tray icon** flashes together with the Stop button (the user, 2027-01-02): `show_time` calls `tray_flash`, which tells the tray program `flash 1` or `flash 0`. The real icon has not been seen flashing yet, on Linux or Windows.
 - **v1.67.0, the recording time** (designed with the user, 2027-01-02): `rec_limit_on`, `rec_limit` (seconds), `rec_sound`. It counts from `rec_begun`, when every source has started (`_watch_begin`), and then
   calls `stop()`, so the extra time and the wait for the encoder are the same as with the button (`_watch_limit`, `time_left`). `ControlsPage.show_time` draws it twice a second: `Fill` lies over the button, the property
   `flash` is the orange (the user: in the last minute; 10 seconds for a time of one minute or less, so that it does not flash from the start). `btn_start` is a `QToolButton` now; its menu shows the boxes of
@@ -19,7 +25,7 @@ Last updated 2026-12-31. Update this file when something here changes.
 - **v1.67.0, Preview options and the speaker** (designed with the user, 2027-01-02; the user wants them right of "Detach preview"): `qt/volume.py`. The settings of "Preview options" are still widgets in `preview_tab.ui`, in `box_preview_opt`, which is never
   shown: `OptionsMenu` makes a menu of them (`StayMenu` stays open after a tick). `Speaker` is the speaker and its slider `cfg_listen_vol`, which takes the place of `lbl_view` in `box_view` while it is shown, so the window gets no wider. A slider
   with the property `any_wheel` is not held back by `WheelGuard`. `_feeds_seen` in `qt/host.py` also follows whether sound is played, for the gray speaker during a recording.
-  The group "Playback" (`line_feed1` to `line_feed4`) is meant to get "2:00 behind live" and "Back to live" with the real pause of network cameras. Tests: `t_qt_options.py`.
+  Tests: `t_qt_options.py`.
 - **v1.67.0, Select preview** (asked for by the user, 2027-01-01; the same day it became the arrow of "Start preview", see `PreviewWrap` and `set_arrow`). The setting `preview_cam` of each preset (0: the whole video, 1 to 4: that camera, 5: the background), `view_cam` in `ffrec.py`. The
   picture of one camera is the same tap as that of a camera window (`_prepare_cam_taps`), of the larger size when both show it; ffmpeg goes on making the whole video, so going back to
   it needs no new start. Another camera needs one, so during a recording only those with a tap can be chosen (`can_view`); a tap for every camera would cost processor time in every recording.
@@ -372,8 +378,6 @@ Still open: the .zip contains an ffmpeg under the GPL (its license and the addre
 
 ## Open
 
-- To do next (the user, 2027-01-01): a real pause of a network camera. Its stream goes on into a temporary file, and after the pause it is shown from where it stopped. A choice for
-  each camera (live again, or from where it stopped), a button "Back to live", and how far it is behind.
 - v1.65.14 on `main` leaves out a text with a `%`. Corrected on `windows-port` only; it is in v1.66.0.
 - To do: a YouTube link as a network camera. ffrec would ask `yt-dlp`, when it is installed, for the address of the stream (`yt-dlp -g`). The address expires
   after some hours, YouTube changes often, and videos of others need permission. Not tried yet.

@@ -46,7 +46,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:                        # qt/ and the tests load this file from other folders
     sys.path.append(_HERE)
 from systems import (  # noqa: E402,F401         (the tests replace some of these with made-up devices)
-    DEFAULT_MIC, audio_play, audio_stream, CAM_FORMAT, config_dir, current_modes, DEFAULT_CAMERA, default_monitor, default_videos_dir,
+    DEFAULT_MIC, audio_play, audio_stream, big_temp_dir, CAM_FORMAT, config_dir, current_modes, DEFAULT_CAMERA, default_monitor, default_videos_dir,
     desktop_modes, detect_caps, detect_modes, feeder_cmd, feeder_started, find_font, find_fonts, fullscreen_freezes, gpu_present, grab_zoom_frame, HIDDEN_CAMS, host_env,
     HW_APIS, HW_FLIP_CTRL_ALL, HW_PAN_CTRL_ALL, HW_TESTED, INSTALL_FFMPEG, kernel_modes, KNOWN_ERRORS, LACKS, Link, links_for, list_ctrls, list_loopbacks, list_microphones, list_screens, list_speakers,
     _list_v4l2_cameras, MENU_ENTRY, mic_stream, native, notify, open_path, probe_stream, PROGRAM, read_camera_control, real_size, SCREEN_APART, CAMERAS_UNEVEN, ScreenPortal, session_type,
@@ -204,6 +204,7 @@ DEFAULTS = {
     "rec_limit_on": False,     # stop by itself after rec_limit seconds, counted from when every source has started; stop_delay is added
     "rec_limit": 60,
     "rec_sound": False,        # a short sound when a recording has ended
+    "keep1": False, "keep2": False, "keep3": False, "keep4": False,  # a network camera: after a pause it goes on from where it stopped, not live
     "rec_preview": True,       # (not used while tray_hide hides the windows)
     "preview_cam": 0,          # what the Preview tab shows: 0 the whole video, 1 to 4 that camera alone, 5 the background
     "listen": False,           # play the own sound of video files and network cameras, and the microphones with mic_hear, with the preview
@@ -2185,19 +2186,82 @@ def feed_name(url, size, rate=None):
     return f"{FEED}{size}:{rate or ''}:{url}"
 
 
+class Tape:
+    """What a network camera sends while it is not shown: bytes that are added at the end and taken from the start. A little of it waits
+    in the memory, more in files without a name, which disappear with the program."""
+    PART, MEMORY = 64 * 2 ** 20, 4 * 2 ** 20     # a file that has been read is deleted; what is less than MEMORY is not written
+    MOST, SPARE = 4 * 2 ** 30, 2 ** 30           # the most that is kept, and what stays free on the disk
+
+    def __init__(self):
+        self.parts, self.size = collections.deque(), 0              # [file, place of reading, its end]
+        self.ready, self.ended = threading.Condition(), False
+
+    def add(self, data):
+        """Returns False when there is no room for it."""
+        with self.ready:
+            if self.ended:
+                return True
+            try:
+                if self.size + len(data) > self.MOST or self.size > self.MEMORY and shutil.disk_usage(big_temp_dir()).free < self.SPARE:
+                    return False
+                if not self.parts or self.parts[-1][2] >= self.PART:
+                    self.parts.append([tempfile.SpooledTemporaryFile(self.MEMORY, dir=big_temp_dir()), 0, 0])
+                part = self.parts[-1]
+                part[0].seek(part[2])
+                part[0].write(data)
+            except OSError:
+                return False
+            part[2] += len(data)
+            self.size += len(data)
+            self.ready.notify_all()
+        return True
+
+    def take(self, most=65536):
+        """The next bytes. It waits for them; b"" is the end."""
+        with self.ready:
+            while not self.size and not self.ended:
+                self.ready.wait(0.5)
+            if not self.size:
+                return b""
+            part = self.parts[0]
+            part[0].seek(part[1])
+            data = part[0].read(most)
+            part[1] += len(data)
+            self.size -= len(data)
+            if part[1] >= part[2]:
+                self.parts.popleft()[0].close()
+            return data
+
+    def end(self):
+        """Nothing more comes; what is there can still be taken."""
+        with self.ready:
+            self.ended = True
+            self.ready.notify_all()
+
+    def close(self):
+        with self.ready:
+            self.ended, self.size = True, 0
+            while self.parts:
+                self.parts.popleft()[0].close()
+            self.ready.notify_all()
+
+
 class SourceFeed:
     """A video file or network camera on its way to ffmpeg, which cannot pause one of its inputs. An ffmpeg of its own decodes
     the source; its pictures and sound are passed on here, at an even pace, as a Matroska stream in a pipe. While it is
     paused the last picture is repeated, without sound. A file waits meanwhile; a camera goes on, unseen, so that it is
-    live when it comes back. A camera that stops answering keeps its last picture until it can be opened again."""
+    live when it comes back. With `keep` another ffmpeg gets what the camera sends, as it is, and a Tape is between the two:
+    the camera waits too, and is `behind` (seconds) from then on, until go_live. A camera that stops answering keeps its last picture until it can be opened again."""
     SOUND = 48000
     WAIT = 10                                    # seconds to wait for the first picture; then it is black until there is one
     AGAIN = 3                                    # seconds before a source that ended is opened again
 
-    def __init__(self, name, log=None):
+    def __init__(self, name, log=None, keep=False):
         size, rate, self.url = name[len(FEED):].split(":", 2)
         self.w, self.h = res_wh(size)
         self.log, self.live = log or (lambda text: None), is_network(self.url)
+        self.keep, self.behind, self.again = keep and self.live, 0.0, False       # (again: open it again, as soon as possible)
+        self.cam = self.tape = None
         info = media_info("url:" + self.url, wait=False) or {"fps": 30.0, "audio": False}
         self.chain = source_fit("url:" + self.url, size, None)
         own = Fraction(info["fps"]).limit_denominator(1001)
@@ -2218,7 +2282,7 @@ class SourceFeed:
         """Start the ffmpeg that decodes the source, from its beginning (or live)."""
         self.pics, self.pcm, self.took = collections.deque(), bytearray(), 0
         self.late_pics = self.late_pcm = 0       # what was replaced because it was missing, and is left out when it comes
-        self.opened, self.no_more = time.monotonic(), False
+        self.opened, self.no_more, self.behind, self.again = time.monotonic(), False, 0.0, False
         url = self.url
         how = ["-rtsp_transport", "tcp"] if url.lower().startswith("rtsp") else []
         if not self.live:
@@ -2227,23 +2291,58 @@ class SourceFeed:
             how += ["-use_wallclock_as_timestamps", "1"]
         links = [Link(large=True)] + ([Link()] if self.sound else [])
         chain = ",".join(x for x in (self.chain, f"fps={self.rate.numerator}/{self.rate.denominator}:start_time=0", "format=yuv420p") if x)
-        cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", *how, "-i", url, "-map", "0:V:0", "-vf", chain, "-f", "rawvideo", links[0].address]
+        quiet = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error"]
+        get = [*quiet, *how, "-i", url, "-map", "0:V:0", *(["-map", "0:a:0"] if self.sound else []), "-c", "copy", "-max_interleave_delta", "500000",
+               "-flush_packets", "1", "-f", "nut", "pipe:1"]
+        cmd = [*(["ffmpeg", *quiet[2:], "-f", "nut", "-i", "pipe:0"] if self.keep else [*quiet, *how, "-i", url]),
+               "-map", "0:V:0", "-vf", chain, "-f", "rawvideo", links[0].address]
         if self.sound:                           # (a file has a few ms without sound where it starts again: see _sound_graph)
             fill = "aresample=async=1:first_pts=0" + ("" if self.live else ":min_hard_comp=0.005")
             cmd += ["-map", "0:a:0", "-af", fill, "-ac", str(self.channels), "-ar", str(self.SOUND), "-f", "s16le", links[1].address]
         try:
-            self.dec = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **PROGRAM, **links_for(links))
+            self.cam = subprocess.Popen(get, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **PROGRAM) if self.keep else None
+            self.dec = subprocess.Popen(cmd, stdin=subprocess.PIPE if self.keep else subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                        **PROGRAM, **links_for(links))
         except OSError as e:
             self.dec, self.why = None, str(e)
         started(self.dec, links)
         for work, link in zip((self._read_pics, self._read_sound), links):
             threading.Thread(target=work, args=(link.open(0), self.dec), daemon=True).start()
         if self.dec:
-            threading.Thread(target=self._read_errors, args=(self.dec,), daemon=True).start()
+            threading.Thread(target=self._read_errors, args=(self.dec, not self.keep), daemon=True).start()
+        if self.cam:
+            self.tape = Tape()
+            threading.Thread(target=self._read_errors, args=(self.cam, True), daemon=True).start()
+            threading.Thread(target=self._store, args=(self.cam, self.tape), daemon=True).start()
+        if self.cam and self.dec:
+            threading.Thread(target=self._give, args=(self.tape, self.dec), daemon=True).start()
 
-    def _read_errors(self, dec):
-        for line in dec.stderr:
-            self.why = source_error(line.decode("utf-8", "replace"), self.url)
+    def _read_errors(self, proc, tell):
+        for line in proc.stderr:
+            if tell:
+                self.why = source_error(line.decode("utf-8", "replace"), self.url)
+
+    def _store(self, cam, tape):
+        """From the camera to the tape."""
+        while data := cam.stdout.read1(65536):
+            if not tape.add(data):
+                self.log(f"⚠ There is no more room for what {self.label()} sends during its pause. What is there will be shown; then it is live again.")
+                cam.kill()
+                break
+        tape.end()
+
+    def _give(self, tape, dec):
+        """From the tape to the ffmpeg that decodes it, as fast as it can take it: it waits while nobody takes its pictures."""
+        try:
+            while data := tape.take():
+                dec.stdin.write(data)
+                dec.stdin.flush()
+        except (OSError, ValueError):            # it has ended
+            pass
+        try:
+            dec.stdin.close()
+        except OSError:
+            pass
 
     def _read_pics(self, f, dec):
         with f:
@@ -2361,10 +2460,15 @@ class SourceFeed:
             sound = bytes(self._bytes(n))
             with self.ready:
                 paused, got = self.paused, None
-                if not paused or not held or self.live:
+                if self.again:
+                    self._end()
+                    self._open()
+                if not paused or not held or (self.live and not self.keep):
                     got = self._next()
-                    while self.live and got and not in_blocks(self.url) and len(self.pics) > max(2, float(self.rate) / 2):
+                    while self.live and not self.behind and got and not in_blocks(self.url) and len(self.pics) > max(2, float(self.rate) / 2):
                         got = self._next() or got          # it was slow for a moment: back to live
+            if self.keep and not got and (paused or self.behind):
+                self.behind += float(1 / self.rate)
             if got:
                 if lost:
                     lost = False
@@ -2381,6 +2485,7 @@ class SourceFeed:
             if lost and time.monotonic() - self.opened > self.AGAIN and (self.dec is None or self.dec.poll() is not None):
                 with self.ready:
                     if not self.stopped:
+                        self._end()
                         self._open()
 
     def label(self):
@@ -2399,15 +2504,31 @@ class SourceFeed:
     def pause(self, on):
         self.paused = bool(on)
 
+    def go_live(self):
+        """Leave out what is still to be shown. (The last picture stays until the camera has answered.)"""
+        self.paused, self.behind, self.again = False, 0.0, self.keep
+
+    def set_keep(self, on):
+        if self.live and self.keep != bool(on):
+            self.keep, self.again = bool(on), True
+
+    def _end(self):
+        """End the programs that get and decode the source."""
+        procs, self.dec, self.cam = [p for p in (self.cam, self.dec) if p], None, None
+        self.ready.notify_all()
+        for p in procs:
+            if p.poll() is None:
+                p.kill()
+        if self.tape:
+            self.tape.close()
+            self.tape = None
+        for p in procs:
+            p.wait()
+
     def stop(self):
         with self.ready:
             self.stopped = True
-            dec, self.dec = self.dec, None
-            self.ready.notify_all()
-        if dec and dec.poll() is None:
-            dec.kill()
-        if dec:
-            dec.wait()
+            self._end()
 
     def close(self):
         """ffmpeg could not be started."""
@@ -2670,7 +2791,7 @@ class ScreenFeed:
         w, h = (int(m.group(1)), int(m.group(2))) if m else (w, h)
         self.most = max(4, int(value("-framerate")) * self.SECONDS) * w * h * 3 // 2
         self.ready, self.waiting, self.size, self.ended = threading.Condition(), collections.deque(), 0, False
-        self.paused = self.stopped = False       # (a screen is not paused)
+        self.paused, self.stopped, self.behind = False, False, 0     # (a screen is not paused)
         self.dec = None
         self.link = Link(to_program=True, large=True)              # to the ffmpeg that uses it
 
@@ -5273,7 +5394,7 @@ class Recorder:
                 cmd[k] = feeds[k].link.address
             for k, a in enumerate(cmd):
                 if str(a).startswith(FEED):
-                    feeds[k] = SourceFeed(a, self.lines.put)
+                    feeds[k] = SourceFeed(a, self.lines.put, self._keeps(a))
                     cmd[k] = feeds[k].link.address
             now = time.time()
             clocked = any(str(a).startswith(CLOCK) for a in cmd)
@@ -5303,14 +5424,30 @@ class Recorder:
         url = self._path_of(i)[4:] if self._path_of(i).startswith("url:") else None
         return next((f for f in getattr(p, "feeds", ()) if url and f.url == url and not f.stopped), None)
 
+    def _keeps(self, name):
+        """Does the network camera of this feed_name go on from where it was paused?"""
+        return any(self.v[f"keep{i + 1}"].get() and self._path_of(i) == "url:" + name[len(FEED):].split(":", 2)[2] for i in self._ctl_ids())
+
     def pause_source(self, i, on):
         f = self.feed_of(i)
         if f is None or f.paused == bool(on):
             return
         f.pause(on)
         if self.proc:
-            past = int(time.time() - self.start_time)
-            self._log(f"Camera {i + 1} {'paused' if on else 'goes on'} at {past // 60}:{past % 60:02d}.")
+            self._log(f"Camera {i + 1} {'paused' if on else 'goes on'} at {self._at()}{', ' + clock(f.behind) + ' behind live' if f.behind and not on else ''}.")
+
+    def source_live(self, i):
+        """A network camera that is behind since its pause is shown live again."""
+        f = self.feed_of(i)
+        if f is None or not f.keep or not (f.paused or f.behind):
+            return
+        if self.proc:
+            self._log(f"Camera {i + 1} goes back to live at {self._at()}; {clock(f.behind)} of it is left out.")
+        f.go_live()
+
+    def _at(self):
+        past = int(time.time() - self.start_time)
+        return f"{past // 60}:{past % 60:02d}"
 
     def _spawn_ffmpeg(self, cmd, **kw):
         """Start ffmpeg. For a Wayland screen, also start the GStreamer process that feeds it."""
@@ -6840,11 +6977,19 @@ class Recorder:
             self._no_tray("System tray did not start in time.")
         elif self.tray_ready and time.time() - self._tray_label_t >= 1.0:
             self._tray_label_t = time.time()
-            try:
-                p.stdin.write(("label " + self.lbl_status.cget("text").replace("\n", " ") + "\n").encode())
-                p.stdin.flush()
-            except (OSError, ValueError):
-                pass
+            self._tray_tell("label " + self.lbl_status.cget("text").replace("\n", " "))
+
+    def _tray_tell(self, text):
+        try:
+            self.tray.stdin.write((text + "\n").encode())
+            self.tray.stdin.flush()
+        except (OSError, ValueError):
+            pass
+
+    def tray_flash(self, on):
+        """The Stop button is orange now, or red again: the tray icon too."""
+        if self.tray and self.tray_ready:
+            self._tray_tell(f"flash {int(on)}")
 
     def _tray_show_window(self):
         self.deiconify()
@@ -7139,6 +7284,10 @@ class Recorder:
             self.after(1000, lambda: self._countdown(0))
             return
         self.lbl_status.config(text="Finalizing file…")
+        for i in range(4):
+            f = self.feed_of(i)
+            if f is not None and f.behind >= 1:
+                self._log(f"Camera {i + 1} was {clock(f.behind)} behind live at the end: what it sent in that time is not in the video.")
         for p in self._players:
             if p.steady:                         # (the others end with ffmpeg)
                 p.end()

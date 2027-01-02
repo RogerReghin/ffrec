@@ -38,11 +38,18 @@ core.list_screens = lambda *a, **k: [("Screen X", "screen:x11::0")]
 core.detect_modes = lambda d: {"640x360": [30]}
 core.list_microphones = lambda: [(core.DEFAULT_MIC, "default")]
 core.detect_caps = lambda dev, screen=False: {"hw_zoom": None, "hw_pan": {"pan_x": None, "pan_y": None}, "hw_flip": {"flip_h": False, "flip_v": False}, "hw_af": None, "hw_focus": None}
+heard = tmp / "heard"                              # what the tray was told, except its label
 say = tmp / "say"                                  # what is written here is said by the tray, like a click in its menu
 TRAY = f"""
 import os, sys, threading, time
 print({{first!r}}, flush=True)
-threading.Thread(target=lambda: (sys.stdin.buffer.read(), os._exit(0)), daemon=True).start()
+def hear():
+    for line in sys.stdin.buffer:
+        if not line.startswith(b"label"):
+            with open({str(heard)!r}, "ab") as f:
+                f.write(line)
+    os._exit(0)
+threading.Thread(target=hear, daemon=True).start()
 while True:
     time.sleep(.02)
     if os.path.exists({str(say)!r}):
@@ -208,6 +215,24 @@ for name, tray, words in (("no tray on this desktop", "FAIL this desktop shows n
     check(f"4b3 {name}: at the end all are open again, and the one that was open stayed", ended(w) and pump(2, lambda: shown() == before) and not seen, f"{shown()} {seen}")
     w.engine._close_image_dialog()
     w.close()
+w = make(rec_limit_on=True, rec_limit=120)        # the tray icon flashes together with the button, which nobody sees
+e, b = w.engine, w.controls.get("btn_start")
+b.click()
+recording(w, 0.5)
+check("4b4 the tray icon is red while there is time", not heard.exists() and shown() == [])
+e._begun_at -= 65
+pump(2.2)
+told = heard.read_text().split("\n")[:-1] if heard.exists() else []
+check("4b5 in the last minute it flashes, once in a second", 3 <= len(told) <= 5 and told[:3] == ["flash 1", "flash 0", "flash 1"] and told[-1] == f"flash {int(bool(b.property('flash')))}", str(told))
+e._tray_show_window()
+pump(1.1)
+check("4b6 also with the window open again, where the button flashes too", len(heard.read_text().split("\n")) - 1 > len(told) and w.isVisible())
+w.controls.get("cfg_rec_limit_on").setChecked(False)
+pump(1)
+check("4b7 red again when the time is switched off", heard.read_text().endswith("flash 0\n") and not b.property("flash"))
+e.stop()
+ended(w)
+w.close()
 w = make()
 w.controls.get("btn_start").click()
 recording(w)

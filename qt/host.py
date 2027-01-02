@@ -923,7 +923,7 @@ class Host(QObject):
             self._mics_seen = time.time()
             self._follow_mics()
         running = getattr(self.proc or self.preview_proc, "feeds", None) or ()
-        now = [(id(f), f.paused, f.stopped) for f in running] + [bool(self.test_proc), bool(self._players)]
+        now = [(id(f), f.paused, f.stopped, f.behind > 0, int(f.behind)) for f in running] + [bool(self.test_proc), bool(self._players)]
         if now != self._feeds_seen:              # the buttons that pause them, and the choice of the picture
             self._feeds_seen = now
             pv = self.page("preview")

@@ -3,6 +3,7 @@ FPS. The files are made up; every other source is a simulated camera that runs i
 (t_qt_files.py rec)."""
 import array
 import http.server
+import io
 import json
 import os
 import signal
@@ -12,6 +13,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parent.parent
@@ -860,6 +862,47 @@ def alive():
     return out
 
 
+def record_paused(w, before, paused, then, n=2):
+    """Start, wait, pause Camera n with its button, resume, wait, stop. Returns the file."""
+    e, b = w.engine, w.preview.get(f"btn_pause{n}")
+    w.controls.get("btn_start").click()
+    pump(10, lambda: e.proc is not None and b.isEnabled())
+    t0 = time.time()
+    pump(before)
+    b.click()
+    pump(paused)
+    b.click()
+    pump(then)
+    e.stop()
+    pump(20, lambda: e.proc is None and not e.fixing)
+    w.took = time.time() - t0
+    return Path(e.out_path)
+
+
+def quiet(path, track=0):
+    """The silences of more than 0.3 s in a sound track: (start, length)."""
+    a, out, begin = audio(path, track), [], None
+    for i in range(0, len(a) + 80, 80):
+        if i < len(a) and max(map(abs, a[i:i + 80]), default=0) < 200:
+            begin = i if begin is None else begin
+        elif begin is not None:
+            if i - begin > 2400:
+                out.append((begin / 8000, (i - begin) / 8000))
+            begin = None
+    return out
+
+
+def stills(ys):
+    """The parts of more than 0.5 s without a change: (start, length, brightness after minus before)."""
+    out, k = [], 0
+    for i in range(1, len(ys) + 1):
+        if i == len(ys) or abs(ys[i] - ys[k]) > 1:
+            if i - k > 12:
+                out.append((k / 25, (i - k) / 25, ys[min(i + 2, len(ys) - 1)] - ys[k]))
+            k = i
+    return out
+
+
 def pausing():
     """A video file waits while it is paused, a network camera is live again afterwards."""
     half, OWN = "crop=iw/4:ih/4:iw*5/8:ih*3/8", {"aud2": core.AUD_OWN, "box_s1": "None", "box_s2": "None"}
@@ -895,43 +938,6 @@ def pausing():
     check("10g nothing is left running", pump(3, lambda: not alive()), str(alive()))
 
     # ---- a file in a recording
-    def record_paused(w, before, paused, then, n=2):
-        """Start, wait, pause Camera n with its button, resume, wait, stop. Returns the file."""
-        e, b = w.engine, w.preview.get(f"btn_pause{n}")
-        w.controls.get("btn_start").click()
-        pump(10, lambda: e.proc is not None and b.isEnabled())
-        t0 = time.time()
-        pump(before)
-        b.click()
-        pump(paused)
-        b.click()
-        pump(then)
-        e.stop()
-        pump(20, lambda: e.proc is None and not e.fixing)
-        w.took = time.time() - t0
-        return Path(e.out_path)
-
-    def quiet(path, track=0):
-        """The silences of more than 0.3 s in a sound track: (start, length)."""
-        a, out, begin = audio(path, track), [], None
-        for i in range(0, len(a) + 80, 80):
-            if i < len(a) and max(map(abs, a[i:i + 80]), default=0) < 200:
-                begin = i if begin is None else begin
-            elif begin is not None:
-                if i - begin > 2400:
-                    out.append((begin / 8000, (i - begin) / 8000))
-                begin = None
-        return out
-
-    def stills(ys):
-        """The parts of more than 0.5 s without a change: (start, length, brightness after minus before)."""
-        out, k = [], 0
-        for i in range(1, len(ys) + 1):
-            if i == len(ys) or abs(ys[i] - ys[k]) > 1:
-                if i - k > 12:
-                    out.append((k / 25, (i - k) / 25, ys[min(i + 2, len(ys) - 1)] - ys[k]))
-                k = i
-        return out
     out = None
     close(w)
     w = make({"layout": core.LAYOUT_SIDE, "template": "paused", "sound_tracks": True, **MIC, **OWN}, **second(slow))
@@ -1024,6 +1030,149 @@ def pausing():
           f"{len(left)} {w.log_lines[-6:]}")
     check("10u nothing is left running", pump(3, lambda: not [x for x in alive() if "-re" not in x.split()]), str(alive()))
     close(w)
+    web.shutdown()
+
+
+def keeping():
+    """A network camera that goes on from where it was paused, and is behind from then on."""
+    # ---- what is kept
+    T = core.Tape
+    big = T.PART, T.MEMORY, T.MOST
+    T.PART, T.MEMORY, T.MOST = 50000, 20000, 400000
+    t, data, got = T(), os.urandom(300000), b""
+    ok = all([t.add(data[k:k + 7001]) for k in range(0, 200000, 7001)])
+    while len(got) < 120000:
+        got += t.take(9000)
+    ok = ok and all([t.add(data[k:k + 7001]) for k in range(203029, 300000, 7001)])
+    files = len(t.parts)
+    t.end()
+    while part := t.take():
+        got += part
+    check("11a what comes out of a tape is what went in, from several files that are gone afterwards", ok and got == data and 2 <= files <= 5 and not t.parts, f"{ok} {len(got)} {files}")
+    t = T()
+    check("11b it says when it is full", [t.add(bytes(150000)) for _ in range(3)] == [True, True, False])
+    t.close()
+    check("11c closed: nothing more, and nobody waits", t.take() == b"" and not t.parts)
+    T.PART, T.MEMORY, T.MOST = big
+
+    # ---- a camera that gets brighter by 6 per second from the moment when it is opened, with a tone
+    half, up, feeders = "crop=iw/4:ih/4:iw*5/8:ih*3/8", [True], []
+    ramp = tmp / "ramp.mp4"
+    ff("-f", "lavfi", "-i", "color=black:s=320x180:r=25:d=34,format=yuv420p,geq=lum='20+N/4':cb=128:cr=128", "-f", "lavfi", "-i", "sine=f=880:d=34", *V, "-g", 25, "-c:a", "aac", ramp)
+    core.save_custom_inputs(core.load_custom_inputs() + [{"label": "File: ramp.mp4", "url": str(ramp)}])
+
+    class Cam(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if not up[0]:
+                return self.send_error(503)
+            self.send_response(200)
+            self.end_headers()
+            p = subprocess.Popen(["ffmpeg", "-v", "error", "-nostdin", "-re", "-i", str(ramp), "-c", "copy", "-f", "mpegts", "-"], stdout=subprocess.PIPE)
+            feeders.append(p)
+            try:
+                while data := p.stdout.read1(4096):
+                    self.wfile.write(data)
+            except OSError:
+                pass
+            p.kill()
+
+        def log_message(self, *a):
+            pass
+
+    web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Cam)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{web.server_port}/cam.ts"
+    core.save_custom_inputs(core.load_custom_inputs() + [{"label": "Cam", "url": url}])
+    core.media_info("url:" + url)
+    one = {"layout": core.LAYOUT_SIDE, "aud2": core.AUD_OWN, "aud3": "None", "box_s1": "None", "box_s2": "None"}
+    cams = lambda *names: json.dumps([{"on": True, "dev": x, "res": "Original", "fps": "Original"} for x in names])
+    left = lambda: [x for x in alive() if "-re" not in x.split()]
+
+    # ---- the preview
+    w = make({**one, "box_s3": "None", "xcams": cams("Cam", "File: ramp.mp4")})
+    w.show_tab("preview")
+    pv, e, seen = w.preview, w.engine, []
+    pause, live, says = pv.get("btn_pause2"), pv.get("btn_live2"), lambda: pv.get("lbl_feed2").text()
+    check("11d off by default: no button for live", not w.cfg["keep2"] and not live.isVisible() and pause.isVisible())
+    check("11e the menu is there before the preview runs, only for the network camera", pause.isEnabled() and pause.property("half") and pause.menu() is not None
+          and pv.get("btn_pause3").menu() is None and not pv.get("btn_pause3").isEnabled() and pv.get("btn_pause3").width() == pause.width())
+    pause.click()
+    check("11f the button itself does nothing then", pause.text() == "⏸ Pause" and says() == "Not playing")
+    show = pv.show_frame
+    pv.show_frame = lambda img: (seen.append(img.pixelColor(img.width() // 2, img.height() // 2).lightness()), show(img))[1]
+    pv.get("btn_preview").click()
+    pump(12, lambda: e.feed_of(1) is not None and len(seen) > 5 and seen[-1] > seen[0] + 2)
+    act, before = pause.menu().actions()[0], e.preview_proc
+    act.trigger()
+    check("11g the choice: the camera is opened again, the preview goes on", w.cfg["keep2"] is True and act.isChecked() and live.isVisible() and not live.isEnabled()
+          and pump(3, lambda: e.feed_of(1).cam is not None) and e.preview_proc is before)
+    top = seen[-1]
+    check("11h its picture comes, from its start", pump(12, lambda: seen[-1] < top - 1) and pump(3, lambda: seen[-1] > 24), f"{top} {seen[-3:]}")
+    pause.click()
+    pump(0.5)
+    still = seen[-1]
+    check("11i it says how far behind it is", pump(4, lambda: says() == "Paused, 0:02 behind live") and live.isEnabled() and pause.text() == "▶ Resume", says())
+    check("11j the picture stands still", abs(seen[-1] - still) <= 1)
+    pause.click()
+    pump(0.25)
+    check("11k it goes on from the same point", abs(seen[-1] - still) <= 4, f"{still} {seen[-1]}")
+    pump(1.5)
+    check("11l and stays behind", says() == "Playing, 0:02 behind live" and seen[-1] >= still + 5 and live.isEnabled(), f"{says()} {still} {seen[-1]}")
+    top = seen[-1]
+    live.click()
+    check("11m back to live: it is opened again", pump(12, lambda: seen[-1] < top - 3) and says() == "Playing" and not live.isEnabled(), f"{says()} {top} {seen[-1]}")
+    pause.click()
+    pump(1.3)
+    live.click()
+    check("11n also while it is paused: it plays", says() == "Playing" and pause.text() == "⏸ Pause" and pump(2, lambda: e.feed_of(1).behind == 0), says())
+    pv.get("btn_preview").click()
+    check("11o nothing is left running", pump(4, lambda: not left()), str(alive()))
+    w.save_current()
+    check("11p saved in the preset", json.loads(PRES.read_text())["presets"]["P"]["keep2"] is True)
+    close(w)
+
+    # ---- a recording
+    w = make({**one, "keep2": True, "template": "keeps", "xcams": cams("Cam")})
+    out = record_paused(w, 8, 3, 4)          # (the camera needs about 5 seconds to answer)
+    ys = video(out, half)
+    long = [x for x in stills(ys) if x[1] > 2.4 and x[0] > 5.5]
+    check("11q a recording: the picture stands still for the pause, and goes on from there", len(long) == 1 and 2.4 < long[0][1] < 3.8 and long[0][2] <= 3, str(stills(ys)))
+    hush = [x for x in quiet(out) if x[1] > 2 and x[0] > 5.5]
+    check("11r so does its sound", long and len(hush) == 1 and abs(hush[0][1] - 3) < 0.5 and abs(hush[0][0] - long[0][0]) < 0.5, f"{quiet(out)} {long}")
+    check("11s the log says when, and how far behind it was at the end", any("goes on at" in x and "0:03 behind live" in x for x in w.log_lines) and any("was 0:03 behind live at the end" in x for x in w.log_lines), str(w.log_lines[-8:]))
+    close(w)
+
+    # ---- the camera goes away during the pause; and there is no more room
+    lines = []
+    f = core.SourceFeed(core.feed_name(url, "320x180", "25"), lines.append, True)
+    f.link.close()
+    sent, f.link = [], SimpleNamespace(open=lambda *a: io.BytesIO(), close=lambda: None)
+    f._send = lambda d: sent.append(d[len(d) // 3]) if len(d) == f.size else None
+    f.start(time.time())
+    pump(12, lambda: len(sent) > 25)
+    f.pause(True)
+    pump(3)
+    up[0] = False
+    for p in feeders:
+        p.kill()
+    a = sent[-1]
+    pump(1.2)
+    f.pause(False)
+    pump(2.2)
+    check("11t the camera goes away during the pause: what it sent is shown", a + 8 < sent[-1] < a + 30 and not lines, f"{a} {sent[-1]} {lines}")
+    check("11u then its last picture stays", pump(5, lambda: any("its last picture stays" in x for x in lines)), str(lines))
+    up[0] = True
+    check("11v and it is live again when it answers", pump(15, lambda: any("is back" in x for x in lines)) and f.behind == 0 and sent[-1] < a, f"{lines} {f.behind} {sent[-1]}")
+    T.MOST = 60000
+    f.pause(True)
+    check("11w no more room: it says so, and does not end", pump(25, lambda: any("no more room" in x for x in lines)) and not f.stopped, str(lines))
+    T.MOST = big[2]
+    f.pause(False)
+    k = len(sent)
+    pump(0.7)
+    check("11x what is there is shown", len(sent) > k + 8 and sent[-1] > sent[k - 1], str(sent[k - 1:]))
+    f.stop()
+    check("11y nothing is left running", pump(4, lambda: not left()), str(alive()))
     web.shutdown()
 
 
@@ -1141,6 +1290,6 @@ while data := sys.stdin.buffer.read(1920):         # 10 ms
     close(w)
 
 
-(pausing if "pause" in sys.argv else listening if "listen" in sys.argv else network if "net" in sys.argv else background_listening if "bglisten" in sys.argv else background_part if "bgpart" in sys.argv else background_sound if "bgsound" in sys.argv else background if "bg" in sys.argv else recordings if "rec" in sys.argv else lists_and_preview)()
+(keeping if "keep" in sys.argv else pausing if "pause" in sys.argv else listening if "listen" in sys.argv else network if "net" in sys.argv else background_listening if "bglisten" in sys.argv else background_part if "bgpart" in sys.argv else background_sound if "bgsound" in sys.argv else background if "bg" in sys.argv else recordings if "rec" in sys.argv else lists_and_preview)()
 print("\n" + ("ALL QT FILES PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
 sys.exit(1 if fails else 0)

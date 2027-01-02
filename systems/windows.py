@@ -25,7 +25,7 @@ from languages import tr
 from . import DEFAULT_MIC
 
 __all__ = [
-    "audio_play", "audio_stream", "CAM_FORMAT", "config_dir", "current_modes", "DEFAULT_CAMERA", "default_monitor",
+    "audio_play", "audio_stream", "big_temp_dir", "CAM_FORMAT", "config_dir", "current_modes", "DEFAULT_CAMERA", "default_monitor",
     "default_videos_dir", "desktop_modes", "detect_caps", "detect_modes", "feeder_cmd", "feeder_started", "find_font", "find_fonts", "fullscreen_freezes", "gpu_present",
     "grab_zoom_frame", "HIDDEN_CAMS", "host_env", "HW_APIS", "HW_FLIP_CTRL_ALL", "HW_PAN_CTRL_ALL", "HW_TESTED", "INSTALL_FFMPEG",
     "kernel_modes", "KNOWN_ERRORS", "LACKS", "Link", "links_for", "list_ctrls", "list_loopbacks",
@@ -62,6 +62,11 @@ if os.name == "nt":
             break
     # an ffmpeg that crashes in the driver of a graphics card (see test_encoders in ffrec.py) must not show a message
     ctypes.windll.kernel32.SetErrorMode(0x0001 | 0x0002)                         # SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX
+
+
+def big_temp_dir():
+    """Where large temporary files go."""
+    return tempfile.gettempdir()
 
 
 def config_dir():
@@ -1155,7 +1160,7 @@ def default_videos_dir():
 
 class _Tray:
     """The icon near the clock while ffrec is hidden, made with Qt. It behaves like the program that does this on Linux (see TRAY_CODE in
-    linux.py): it says READY, FAIL, stop or show, hears "label ...", and goes away when its stdin is closed."""
+    linux.py): it says READY, FAIL, stop or show, hears "label ..." and "flash ...", and goes away when its stdin is closed."""
 
     def __init__(self):
         from PySide6.QtCore import Qt
@@ -1163,19 +1168,22 @@ class _Tray:
         from PySide6.QtWidgets import QMenu, QSystemTrayIcon
         self.said, self.ended, self.stdin, self.stderr = queue.Queue(), False, self, io.BytesIO()
         self.stdout = iter(self.said.get, None)
-        dot = QPixmap(64, 64)
-        dot.fill(Qt.transparent)
-        with QPainter(dot) as paint:
-            paint.setRenderHint(QPainter.Antialiasing)
-            paint.setPen(Qt.NoPen)
-            paint.setBrush(QColor("#dc2626"))
-            paint.drawEllipse(4, 4, 56, 56)
+        self.dots = []                           # red, and orange: see "flash"
+        for color in ("#dc2626", "#ffc04d"):
+            dot = QPixmap(64, 64)
+            dot.fill(Qt.transparent)
+            with QPainter(dot) as paint:
+                paint.setRenderHint(QPainter.Antialiasing)
+                paint.setPen(Qt.NoPen)
+                paint.setBrush(QColor(color))
+                paint.drawEllipse(4, 4, 56, 56)
+            self.dots.append(QIcon(dot))
         self.menu = QMenu()
         self.info = self.menu.addAction(tr("Recording"))
         self.info.setEnabled(False)
         self.menu.addAction(tr("■  Stop recording")).triggered.connect(lambda: self.said.put(b"stop"))
         self.menu.addAction(tr("Show ffrec window")).triggered.connect(lambda: self.said.put(b"show"))
-        self.icon = QSystemTrayIcon(QIcon(dot))
+        self.icon = QSystemTrayIcon(self.dots[0])
         self.icon.setToolTip(tr("ffrec is recording"))
         self.icon.setContextMenu(self.menu)
         self.icon.activated.connect(lambda why: why == QSystemTrayIcon.DoubleClick and self.said.put(b"show"))
@@ -1187,6 +1195,8 @@ class _Tray:
         if text.startswith("label ") and not self.ended:
             self.info.setText(text[6:])
             self.icon.setToolTip("ffrec: " + text[6:][:100])                     # (Windows takes 127 letters)
+        elif text.startswith("flash ") and not self.ended:
+            self.icon.setIcon(self.dots[text[6:] == "1"])
 
     def flush(self):
         pass

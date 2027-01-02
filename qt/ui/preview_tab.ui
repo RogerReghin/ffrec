@@ -100,7 +100,7 @@
        <property name="title"><string>Playback</string></property>
        <layout class="QVBoxLayout" name="col_playback">
         <item>
-         <layout class="QHBoxLayout" name="line_feed1" stretch="0,1,0">
+         <layout class="QHBoxLayout" name="line_feed1" stretch="0,1,0,0">
           <item>
            <widget class="QLabel" name="label_feed1">
             <property name="text"><string>Camera 1</string></property>
@@ -108,19 +108,27 @@
           </item>
           <item>
            <widget class="QLabel" name="lbl_feed1">
+            <property name="sizePolicy"><sizepolicy hsizetype="Ignored" vsizetype="Preferred"><horstretch>1</horstretch><verstretch>0</verstretch></sizepolicy></property>
             <property name="text"><string></string></property>
-            <property name="indent"><number>12</number></property>
+            <property name="indent"><number>8</number></property>
            </widget>
           </item>
           <item>
-           <widget class="QPushButton" name="btn_pause1">
+           <widget class="QPushButton" name="btn_live1">
+            <property name="text"><string>Back to live</string></property>
+            <property name="toolTip"><string>Leaves out what the camera sent meanwhile</string></property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QToolButton" name="btn_pause1">
             <property name="text"><string>⏸ Pause</string></property>
+            <property name="popupMode"><enum>QToolButton::MenuButtonPopup</enum></property>
            </widget>
           </item>
          </layout>
         </item>
         <item>
-         <layout class="QHBoxLayout" name="line_feed2" stretch="0,1,0">
+         <layout class="QHBoxLayout" name="line_feed2" stretch="0,1,0,0">
           <item>
            <widget class="QLabel" name="label_feed2">
             <property name="text"><string>Camera 2</string></property>
@@ -128,19 +136,27 @@
           </item>
           <item>
            <widget class="QLabel" name="lbl_feed2">
+            <property name="sizePolicy"><sizepolicy hsizetype="Ignored" vsizetype="Preferred"><horstretch>1</horstretch><verstretch>0</verstretch></sizepolicy></property>
             <property name="text"><string></string></property>
-            <property name="indent"><number>12</number></property>
+            <property name="indent"><number>8</number></property>
            </widget>
           </item>
           <item>
-           <widget class="QPushButton" name="btn_pause2">
+           <widget class="QPushButton" name="btn_live2">
+            <property name="text"><string>Back to live</string></property>
+            <property name="toolTip"><string>Leaves out what the camera sent meanwhile</string></property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QToolButton" name="btn_pause2">
             <property name="text"><string>⏸ Pause</string></property>
+            <property name="popupMode"><enum>QToolButton::MenuButtonPopup</enum></property>
            </widget>
           </item>
          </layout>
         </item>
         <item>
-         <layout class="QHBoxLayout" name="line_feed3" stretch="0,1,0">
+         <layout class="QHBoxLayout" name="line_feed3" stretch="0,1,0,0">
           <item>
            <widget class="QLabel" name="label_feed3">
             <property name="text"><string>Camera 3</string></property>
@@ -148,19 +164,27 @@
           </item>
           <item>
            <widget class="QLabel" name="lbl_feed3">
+            <property name="sizePolicy"><sizepolicy hsizetype="Ignored" vsizetype="Preferred"><horstretch>1</horstretch><verstretch>0</verstretch></sizepolicy></property>
             <property name="text"><string></string></property>
-            <property name="indent"><number>12</number></property>
+            <property name="indent"><number>8</number></property>
            </widget>
           </item>
           <item>
-           <widget class="QPushButton" name="btn_pause3">
+           <widget class="QPushButton" name="btn_live3">
+            <property name="text"><string>Back to live</string></property>
+            <property name="toolTip"><string>Leaves out what the camera sent meanwhile</string></property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QToolButton" name="btn_pause3">
             <property name="text"><string>⏸ Pause</string></property>
+            <property name="popupMode"><enum>QToolButton::MenuButtonPopup</enum></property>
            </widget>
           </item>
          </layout>
         </item>
         <item>
-         <layout class="QHBoxLayout" name="line_feed4" stretch="0,1,0">
+         <layout class="QHBoxLayout" name="line_feed4" stretch="0,1,0,0">
           <item>
            <widget class="QLabel" name="label_feed4">
             <property name="text"><string>Camera 4</string></property>
@@ -168,13 +192,21 @@
           </item>
           <item>
            <widget class="QLabel" name="lbl_feed4">
+            <property name="sizePolicy"><sizepolicy hsizetype="Ignored" vsizetype="Preferred"><horstretch>1</horstretch><verstretch>0</verstretch></sizepolicy></property>
             <property name="text"><string></string></property>
-            <property name="indent"><number>12</number></property>
+            <property name="indent"><number>8</number></property>
            </widget>
           </item>
           <item>
-           <widget class="QPushButton" name="btn_pause4">
+           <widget class="QPushButton" name="btn_live4">
+            <property name="text"><string>Back to live</string></property>
+            <property name="toolTip"><string>Leaves out what the camera sent meanwhile</string></property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QToolButton" name="btn_pause4">
             <property name="text"><string>⏸ Pause</string></property>
+            <property name="popupMode"><enum>QToolButton::MenuButtonPopup</enum></property>
            </widget>
           </item>
          </layout>
@@ -200,6 +232,30 @@
          <widget class="QCheckBox" name="cfg_listen_rec">
           <property name="text"><string>Also preview audio while recording</string></property>
           <property name="toolTip"><string>Use headphones when you record a microphone: it also hears the speakers</string></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QCheckBox" name="cfg_keep1">
+          <property name="text"><string>After a pause, continue from where it stopped</string></property>
+          <property name="toolTip"><string>What the camera sends during the pause is kept on the disk, and then shown: the camera is behind until &quot;Back to live&quot;. Without this it is live again after a pause.</string></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QCheckBox" name="cfg_keep2">
+          <property name="text"><string>After a pause, continue from where it stopped</string></property>
+          <property name="toolTip"><string>What the camera sends during the pause is kept on the disk, and then shown: the camera is behind until &quot;Back to live&quot;. Without this it is live again after a pause.</string></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QCheckBox" name="cfg_keep3">
+          <property name="text"><string>After a pause, continue from where it stopped</string></property>
+          <property name="toolTip"><string>What the camera sends during the pause is kept on the disk, and then shown: the camera is behind until &quot;Back to live&quot;. Without this it is live again after a pause.</string></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QCheckBox" name="cfg_keep4">
+          <property name="text"><string>After a pause, continue from where it stopped</string></property>
+          <property name="toolTip"><string>What the camera sends during the pause is kept on the disk, and then shown: the camera is behind until &quot;Back to live&quot;. Without this it is live again after a pause.</string></property>
          </widget>
         </item>
         <item>

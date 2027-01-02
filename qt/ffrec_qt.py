@@ -768,6 +768,7 @@ class ControlsPage(SettingsPage):
         flash = eng.ends_soon() and not btn.property("flash")
         if bool(btn.property("flash")) != flash:
             btn.setProperty("flash", flash)
+            eng.tray_flash(flash)
             btn.style().unpolish(btn)
             btn.style().polish(btn)
 

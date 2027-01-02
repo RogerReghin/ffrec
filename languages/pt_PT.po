@@ -2543,3 +2543,27 @@ msgstr "O ficheiro não tem som."
 
 msgid "Background audio –"
 msgstr "Áudio de fundo –"
+
+msgid "Back to live"
+msgstr "Voltar ao direto"
+
+msgid "Leaves out what the camera sent meanwhile"
+msgstr "Descarta o que a câmara enviou entretanto"
+
+msgid "After a pause, continue from where it stopped"
+msgstr "Após uma pausa, continuar de onde parou"
+
+msgid "What the camera sends during the pause is kept on the disk, and then shown: the camera is behind until \"Back to live\"."
+msgstr "O que a câmara envia durante a pausa é guardado no disco e depois mostrado: a câmara fica atrasada até \"Voltar ao direto\"."
+
+msgid "Without this it is live again after a pause."
+msgstr "Sem isto, volta ao direto após uma pausa."
+
+msgid "It goes on from the same point, and is behind live then."
+msgstr "Continua do mesmo ponto e fica atrasada em relação ao direto."
+
+msgid "Paused, {} behind live"
+msgstr "Em pausa, atraso {}"
+
+msgid "Playing, {} behind live"
+msgstr "A reproduzir, atraso {}"

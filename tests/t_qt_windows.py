@@ -450,7 +450,7 @@ if PART == "record":
     w.close()
     # the tray icon: all windows are hidden, and its menu shows them and stops the recording
     from PySide6.QtWidgets import QSystemTrayIcon
-    there, seen = QSystemTrayIcon.isSystemTrayAvailable, []
+    there, seen, colors = QSystemTrayIcon.isSystemTrayAvailable, [], []
     QSystemTrayIcon.isSystemTrayAvailable = staticmethod(lambda: True)
     w = window(tray_hide=True, vcam_on=True, vcam_dev="/dev/video10")
     e = w.engine
@@ -458,6 +458,11 @@ if PART == "record":
     def menu():
         icon, act = e.tray, {a.text().strip("■ "): a for a in e.tray.menu.actions()}
         seen.extend([w.isVisible(), icon.icon.isVisible() or not REAL, icon.info.text()])
+        shade = lambda: icon.icon.icon().pixmap(64, 64).toImage().pixelColor(32, 32).name()
+        colors.append(shade())
+        for on in (1, 0):
+            e.tray_flash(on)
+            colors.append(shade())
         act["Show ffrec window"].trigger()
         seen.append(pump(3, w.isVisible))
         act["Stop recording"].trigger()
@@ -466,6 +471,7 @@ if PART == "record":
     got, log = record(w, 2.5, menu)
     check("4i2 a preset of Linux that hides the windows and has a virtual webcam: it records, with an icon in the tray", len(got) == 2 and seen[:2] == [False, True]
           and "REC" in seen[2] and seen[3:] == [True] * 3 and w.isVisible() and "tray icon" in log and "v4l2" not in log, f"{seen} {got} " + str([x for x in log.splitlines() if "v4l2" in x or "tray" in x]))
+    check("4i2b the icon is red, orange when the Stop button flashes, and red again", colors == ["#dc2626", "#ffc04d", "#dc2626"], str(colors))
     QSystemTrayIcon.isSystemTrayAvailable = staticmethod(lambda: False)
     got, log = record(w, 1)
     check("4i3 Windows shows no tray icons: the windows are minimized, and come back", len(got) == 2 and "no tray icons" in log and w.isVisible() and not w.isMinimized(), log[-600:])
