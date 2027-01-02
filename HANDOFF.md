@@ -10,6 +10,8 @@ Last updated 2026-12-31. Update this file when something here changes.
   user; it opens and closes without an animation). The closed ones are the setting `folded` of each preset (the user, 2027-01-01); None: those with the property `collapsed` in
   the `.ui` file are closed, when they are not in use (`remember_folds`). Named by the user so far: `grp_focus`, `grp_zoom`, `grp_audio`, `grp_sys`, `grp_stream` and `grp_more` start closed, `grp_when` cannot be closed (2027-01-01). `panel_left` in `preview_tab.ui` has a smallest height of its own, because the open controls gave the picture its room before. `heads` of a page has all titles, `folds` those that can be closed. Change a title with `heads[name].rename()`, not `setTitle`. `keep_room` in `qt/pages_video.py` keeps the window wide enough for the camera
   controls while they are hidden or closed (chosen by the user: showing them must not change the width of the window).
+- **v1.67.0, the table of presets** (asked for by the user, 2027-01-02): `lst_presets` is a `QTreeWidget`. What a row says comes from `preset_facts` in `ffrec.py`, from the saved settings, with old presets
+  converted; the preset in use is shown as it is on the tabs. A layout is "–" when there is only one picture. The resolution is `bg_size` with the background layout, and "Remote" is also for a video file as a camera (the user). `Columns` in `qt/qtbase.py` has the widths of the columns, for this table and for Other Sources.
 - **v1.67.0, Preview options and the speaker** (designed with the user, 2027-01-02; the user wants them right of "Detach preview"): `qt/volume.py`. The settings of "Preview options" are still widgets in `preview_tab.ui`, in `box_preview_opt`, which is never
   shown: `OptionsMenu` makes a menu of them (`StayMenu` stays open after a tick). `Speaker` is the speaker and its slider `cfg_listen_vol`, which takes the place of `lbl_view` in `box_view` while it is shown, so the window gets no wider. A slider
   with the property `any_wheel` is not held back by `WheelGuard`. `_feeds_seen` in `qt/host.py` also follows whether sound is played, for the gray speaker during a recording.
@@ -366,15 +368,6 @@ Still open: the .zip contains an ffmpeg under the GPL (its license and the addre
 
 ## Open
 
-- To do (the user, 2027-01-02): the list of the Presets tab becomes a table, with these columns after the name:
-  1. the selected layout;
-  2. the main resolution;
-  3. "Screen": a check when the preset records a screen;
-  4. "Cameras": how many cameras are selected, a screen not counted;
-  5. "Microphones": how many are selected;
-  6. "Bk Audio": a check when it has background audio;
-  7. "Sys Sound": a check when the system sound is on.
-  (`lst_presets` is a `QListWidget` today.)
 - To do (the user, 2027-01-02): a recording time in hours, minutes and seconds. It counts from the moment every source has started, then ffrec stops as with Stop, and the "Extra time after Stop"
   comes on top (1:00 can be a file of 1:07). Where it goes in the window is not chosen yet.
 - To do next (the user, 2027-01-01): a real pause of a network camera. Its stream goes on into a temporary file, and after the pause it is shown from where it stopped. A choice for

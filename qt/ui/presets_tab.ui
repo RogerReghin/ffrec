@@ -25,8 +25,20 @@
     </layout>
    </item>
    <item>
-    <widget class="QListWidget" name="lst_presets">
-     <property name="styleSheet"><string notr="true">QListWidget::item { padding: 6px; }</string></property>
+    <widget class="QTreeWidget" name="lst_presets">
+     <property name="rootIsDecorated"><bool>false</bool></property>
+     <property name="alternatingRowColors"><bool>true</bool></property>
+     <property name="uniformRowHeights"><bool>true</bool></property>
+     <property name="allColumnsShowFocus"><bool>true</bool></property>
+     <column><property name="text"><string>Name</string></property></column>
+     <column><property name="text"><string>Layout</string></property></column>
+     <column><property name="text"><string>Resolution</string></property><property name="toolTip"><string>The one that is chosen for the first camera or screen in use. With the &quot;Background image&quot; layout: the one of the layout.</string></property></column>
+     <column><property name="text"><string>Cams</string></property><property name="toolTip"><string>How many cameras, network cameras and video files are in use. A screen is not counted.</string></property></column>
+     <column><property name="text"><string>Mics</string></property><property name="toolTip"><string>How many microphones are in use</string></property></column>
+     <column><property name="text"><string>Screen</string></property></column>
+     <column><property name="text"><string>Remote</string></property><property name="toolTip"><string>Uses a network camera or a video file as a camera</string></property></column>
+     <column><property name="text"><string>Bk Audio</string></property><property name="toolTip"><string>Background audio</string></property></column>
+     <column><property name="text"><string>Sys Sound</string></property><property name="toolTip"><string>System sound</string></property></column>
     </widget>
    </item>
    <item>

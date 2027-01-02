@@ -5,7 +5,7 @@ from http import HTTPStatus
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QTreeWidget, QTreeWidgetItem
 from pages_video import EnginePage
-from qtbase import (NameDelegate, QAbstractItemView, QEvent, QFileDialog, QInputDialog, QKeySequence, QMenu, QMessageBox,
+from qtbase import (Columns, NameDelegate, QAbstractItemView, QEvent, QFileDialog, QInputDialog, QKeySequence, QMenu, QMessageBox,
                     QShortcut, QTimer, Qt, file_kinds, os, tr, widget_set)
 
 VIDEOS = "Videos (*.mp4 *.mkv *.webm *.mov *.avi *.m4v *.ts *.mts *.m2ts *.mpg *.mpeg *.wmv *.flv *.ogv *.gif)"
@@ -58,23 +58,9 @@ class SourcesPage(EnginePage):
         lst.setEditTriggers(QAbstractItemView.NoEditTriggers)      # changing is started by us
         lst.setSelectionMode(QAbstractItemView.SingleSelection)
         lst.setTextElideMode(Qt.ElideMiddle)
-        lst.header().setSectionsMovable(False)
-        lst.header().setStretchLastSection(True)
-        lst.header().setSectionResizeMode(lst.header().ResizeMode.Interactive)
-        lst.header().setMinimumSectionSize(40)
-        self.columns = self.saved_columns()      # their widths, once someone has changed one: until then they follow the window
-        self.arranging = False
-        lst.header().sectionResized.connect(self.column_dragged)
-        self.keep_columns = QTimer(self.widget)
-        self.keep_columns.setSingleShot(True)
-        self.keep_columns.timeout.connect(lambda: self.host.keep_look(source_columns=self.columns) if self.host is not None else None)
-        self.view = lst.viewport()
-        self.look_again, self.fit_columns = QTimer(self.widget), QTimer(self.widget)      # (they end with the page)
-        for timer, fn in ((self.look_again, self.refresh_sources), (self.fit_columns, self.arrange)):
-            timer.setSingleShot(True)
-            timer.timeout.connect(fn)
+        self.columns = Columns(lst, self.host, "source_columns", {NAME: 45, ADDRESS: 55})
+        self.look_again = QTimer(self.widget, singleShot=True, timeout=self.refresh_sources)       # (it ends with the page)
         lst.installEventFilter(self)             # it is shown
-        self.view.installEventFilter(self)  # it gets another size
         lst.setContextMenuPolicy(Qt.CustomContextMenu)
         lst.customContextMenuRequested.connect(self.source_menu)
         lst.itemSelectionChanged.connect(self.source_buttons)
@@ -92,38 +78,7 @@ class SourcesPage(EnginePage):
     def eventFilter(self, obj, ev):
         if ev.type() == QEvent.Show and obj is self.sources():
             self.look_again.start(0)             # (files are looked at when the list is seen)
-        if ev.type() in (QEvent.Show, QEvent.Resize) and obj in (self.sources(), self.view):
-            self.fit_columns.start(0)
         return False
-
-    # ---- the widths of the columns
-    def saved_columns(self):
-        look = self.host._look().get("source_columns") if self.host is not None else None
-        ok = isinstance(look, list) and len(look) == USED and all(isinstance(x, int) and 20 <= x <= 5000 for x in look)
-        return look if ok else None
-
-    def column_dragged(self, column, _old, _new):
-        if not self.arranging and column < USED:
-            head = self.sources().header()
-            self.columns = [head.sectionSize(c) for c in range(USED)]        # (the last one takes what is left)
-            self.keep_columns.start(300)
-
-    def arrange(self):
-        """The widths that were chosen; without any, names and addresses share what the short columns leave."""
-        lst = self.sources()
-        if lst is None:
-            return
-        head, self.arranging = lst.header(), True
-        widths = self.columns
-        if widths is None:
-            need = {c: max(lst.sizeHintForColumn(c), head.sectionSizeHint(c)) + 12 for c in (TYPE, STATUS, USED)}
-            need[USED] = max(need[USED], head.defaultSectionSize())          # (Qt does not make the last one narrower)
-            rest = max(240, lst.viewport().width() - sum(need.values()))
-            widths = [rest * 45 // 100, need[TYPE], rest - rest * 45 // 100, need[STATUS]]
-        for column, width in enumerate(widths):
-            if head.sectionSize(column) != width:
-                head.resizeSection(column, width)
-        self.arranging = False
 
     # ---- windows (replaced by the tests)
     def ask_text(self, title, text):
@@ -199,7 +154,7 @@ class SourcesPage(EnginePage):
                         it.setToolTip(STATUS, tr("The camera or its server answered: {}", f"{code} {HTTPStatus(int(code)).phrase}"))
                 lst.addTopLevelItem(it)
             lst.blockSignals(False)
-            self.arrange()
+            self.columns.arrange()
         for i in range(lst.topLevelItemCount()):
             if select and lst.topLevelItem(i).data(0, Qt.UserRole) == select:
                 lst.setCurrentItem(lst.topLevelItem(i))

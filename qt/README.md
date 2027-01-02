@@ -52,7 +52,7 @@ Move, resize, rename the text of, add or delete widgets freely. Only the **objec
 | `cfg_mic2_on`, `cfg_mic2_src`, `cfg_mic2_gain`, `cfg_mic2_delay` (also 3 and 4) | **Audio tab.** The extra microphones. ffrec keeps them as one JSON list (`xmics`); these names read and write the right entry. |
 | `val_<setting>` | The label that shows a slider's value as a percentage (`val_mic_gain`). A slider moves in steps of its `singleStep` (5). |
 | `txt_log` | **Log tab.** The log (a `QPlainTextEdit`, required). `btn_clear` empties it. Stream keys and WHIP tokens are replaced by `****`. |
-| `lst_presets` | **Presets tab.** The list of presets (a `QListWidget`; the tab cannot work without it). |
+| `lst_presets` | **Presets tab.** The table of presets (a `QTreeWidget` with 9 columns: name, layout, resolution, cameras, microphones, screen, network camera or video file, background audio, system sound; the tab cannot work without it). |
 | `btn_new`, `btn_load`, `btn_rename`, `btn_clone`, `btn_delete` | **Presets tab.** Create, load, rename (in the list, also F2), clone and delete the selected preset. Load and Delete switch off by themselves when they are not allowed. |
 | `cfg_cam2_on`, `cfg_cam2_dev`, `cfg_cam2_res`, `cfg_cam2_fps` (also 3 and 4) | **Video tab.** The extra cameras (kept as the JSON list `xcams`). |
 | `lst_sources`, `btn_addnet`, `btn_addfile`, `btn_src_rename`, `btn_src_edit`, `btn_src_test`, `btn_src_delete` | **Other Sources tab** (`sources_tab.ui`, `sources.py`). The network cameras, video files and audio files (a `QTreeWidget`), and what can be done with them. `btn_addaudio` adds an audio file. `btn_manage_src` on the Video and Audio tabs opens this tab. |

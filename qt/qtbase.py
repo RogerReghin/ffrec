@@ -297,6 +297,53 @@ class NameDelegate(QStyledItemDelegate):
         editor.setGeometry(option.rect)
 
 
+class Columns(QObject):
+    """The widths of the columns of a table. The mouse changes them, and they are kept in the look of the window under `name`. Until someone
+    has changed one they follow the window: every column is as wide as what is in it, and those in `shares` ({column: percent}) get the rest, at least `least` together."""
+
+    def __init__(self, table, host, name, shares, least=240):
+        super().__init__(table)
+        self.table, self.host, self.name, self.shares, self.least = table, host, name, shares, least
+        self.last, self.arranging = table.columnCount() - 1, False           # (the last one takes what is left)
+        head = table.header()
+        head.setSectionsMovable(False)
+        head.setStretchLastSection(True)
+        head.setSectionResizeMode(head.ResizeMode.Interactive)
+        head.setMinimumSectionSize(40)
+        look = host._look().get(name) if hasattr(host, "_look") else None
+        ok = isinstance(look, list) and len(look) == self.last and all(isinstance(x, int) and 20 <= x <= 5000 for x in look)
+        self.widths = look if ok else None
+        self.keep = QTimer(self, singleShot=True, interval=300, timeout=lambda: hasattr(host, "keep_look") and host.keep_look(**{name: self.widths}))
+        self.later = QTimer(self, singleShot=True, interval=0, timeout=self.arrange)
+        head.sectionResized.connect(self.dragged)
+        self.view = table.viewport()
+        table.installEventFilter(self)           # it is shown
+        self.view.installEventFilter(self)       # it gets another size
+
+    def eventFilter(self, _obj, ev):
+        if ev.type() in (QEvent.Show, QEvent.Resize):
+            self.later.start()
+        return False
+
+    def dragged(self, column, _old, _new):
+        if not self.arranging and column < self.last:
+            self.widths = [self.table.header().sectionSize(c) for c in range(self.last)]
+            self.keep.start()
+
+    def arrange(self):
+        table, head, widths = self.table, self.table.header(), self.widths
+        self.arranging = True
+        if widths is None:
+            need = {c: max(table.sizeHintForColumn(c), head.sectionSizeHint(c)) + 12 for c in range(self.last + 1) if c not in self.shares}
+            need[self.last] = max(need[self.last], head.defaultSectionSize())          # (Qt does not make the last one narrower)
+            rest = max(self.least, self.view.width() - sum(need.values()))
+            widths = [rest * self.shares[c] // 100 if c in self.shares else need[c] for c in range(self.last)]
+        for column, width in enumerate(widths):
+            if head.sectionSize(column) != width:
+                head.resizeSection(column, width)
+        self.arranging = False
+
+
 def set_arrow(btn, menu, half=False):
     """The menu behind the arrow of this button; None: the arrow is gray and opens nothing. half: only the arrow can be used."""
     now = (menu is None, bool(half))

@@ -276,13 +276,17 @@ def fresh(presets=None):
 
 
 def labels(pg):
-    return [pg.lst.item(i).text() for i in range(pg.lst.count())]
+    return [it.text(0) for it in pg.rows()]
+
+
+def sizes_of(pg):
+    return [pg.lst.header().sectionSize(c) for c in range(pg.lst.columnCount())]
 
 
 def select(pg, name):
-    for i in range(pg.lst.count()):
-        if pg.lst.item(i).data(Qt.UserRole) == name:
-            pg.lst.setCurrentRow(i)
+    for it in pg.rows():
+        if it.data(0, Qt.UserRole) == name:
+            pg.lst.setCurrentItem(it)
             return
     raise KeyError(name)
 
@@ -319,8 +323,8 @@ check("10f Create new preset adds an empty preset and opens its name for typing"
       "New preset" in store_names() and editor(pg) is not None)
 check("10g the box starts with the plain name", editor(pg).text() == "New preset")
 ed = editor(pg)
-row = pg.lst.visualItemRect(pg.lst.currentItem())
-check("10g2 the box fills its row and its text fits in it", ed.geometry() == row and ed.height() >= ed.fontMetrics().height() + 4,
+row = pg.lst.visualRect(pg.lst.currentIndex().siblingAtColumn(0))
+check("10g2 the box fills its place and its text fits in it", ed.geometry() == row and ed.height() >= ed.fontMetrics().height() + 4,
       f"{ed.geometry()} in {row}")
 type_name(pg, "Podcast")
 check("10h typing a name and Return renames it", "Podcast" in store_names() and "New preset" not in store_names(),
@@ -437,6 +441,55 @@ acts = {a.text(): a.isEnabled() for a in m.actions()}
 check("10aj right-click menu has Load, Rename, Clone, Delete", list(acts) == ["Load", "Rename", "Clone", "Delete"])
 check("10ak menu follows the same rules (in use: no Load, no Delete)",
       acts == {"Load": False, "Rename": True, "Clone": True, "Delete": False}, str(acts))
+
+# the table
+CAM = lambda dev, **k: {"on": True, "dev": dev, "res": "1280x720", "fps": "30", **k}
+core.INPUTS_FILE = str(tmp / "inputs.json")
+core.save_custom_inputs([{"label": "Screen door", "url": "rtsp://127.0.0.1:1/door"}, {"label": "File: a.mp4", "url": str(tmp / "a.mp4")}])
+from PySide6.QtCore import QPoint
+facts = lambda **p: tuple(core.preset_facts(p).values())
+check("10am an empty preset: what a new one has", facts() == ("", core.DEFAULTS["res"], 1, 1, False, False, False, False), str(facts()))
+two = {"device": "Screen: HDMI 1920x1080", "res": "Original", "xcams": json.dumps([CAM("A"), {"on": False, "dev": "B"}, CAM("Screen door")]), "layout": "Grid",
+       "xmics": json.dumps([{"on": True}, {"on": False}, {"on": True}]), "bg_on": True, "bg_src": "x", "aud3": "System sound"}
+check("10an a screen is not a camera, a network camera called Screen is; only what is ticked counts", facts(**two) == ("Grid", "Original", 2, 3, True, True, True, False), str(facts(**two)))
+check("10ao the system sound, when a camera in use has it", core.preset_facts({**two, "aud2": "System sound"})["sys"] or "system sound" in core.LACKS)
+one = {"cam1_on": False, "xcams": json.dumps([CAM("A")]), "layout": "Grid", "audio": False, "bg_on": True, "bg_src": ""}
+check("10ap one camera that is not Camera 1: its resolution, no layout; no background audio without a file", facts(**one) == ("", "1280x720", 1, 0, False, False, False, False), str(facts(**one)))
+check("10aq the background layout also with one camera, and its own resolution", list(core.preset_facts({**one, "layout": core.LAYOUT_BG, "bg_size": "2560x1440"}).values())[:2] == [core.LAYOUT_BG, "2560x1440"])
+check("10ar only sound", facts(cam1_on=False) == ("", "", 0, 1, False, False, False, False) and (core.preset_facts({"cam1_on": False, "audio_sys": True})["sys"] or "system sound" in core.LACKS))
+check("10as presets that are old or damaged", core.preset_facts({"layout": "Separate files", "xcams": json.dumps([CAM("A")])})["layout"] == core.LAYOUT_SIDE and facts(xcams="rubbish", xmics="[1, 2]")[2:4] == (1, 1))
+check("10as2 remote: a network camera or a video file that is in use", core.preset_facts({"device": "File: a.mp4"})["remote"] and not core.preset_facts({"device": "A"})["remote"] and core.preset_facts({"device": "url:rtsp://127.0.0.1:1/x"})["remote"] and not core.preset_facts({"xcams": json.dumps([CAM("Screen door", on=False)])})["remote"])
+win, pg = fresh()
+s = core.load_store()
+s["presets"]["Two"] = two
+core.save_store(s)
+pg.refresh()
+row_of = lambda name: [next(it for it in pg.rows() if it.data(0, Qt.UserRole) == name).text(c) for c in range(1, 9)]
+check("10at the columns", [pg.lst.headerItem().text(c) for c in range(pg.lst.columnCount())] == ["Name", "Layout", "Resolution", "Cams", "Mics", "Screen", "Remote", "Bk Audio", "Sys Sound"])
+check("10au a row", row_of("Two") == ["Grid", "Original", "2", "3", "✔", "✔", "✔", ""], str(row_of("Two")))
+n = int(row_of("Work")[3])
+win.show_tab("audio")
+box = win.audio.get("cfg_mic3_on")
+box.setChecked(not box.isChecked())
+win.show_tab("presets")
+pump(100)
+check("10av the preset in use: as it is on the tabs now", abs(int(row_of("Work")[3]) - n) == 1, f"{n} {row_of('Work')}")
+head, view = pg.lst.header(), pg.lst.viewport()
+sizes = lambda: [head.sectionSize(c) for c in range(9)]
+check("10aw stripes, and the columns fill the width", pg.lst.alternatingRowColors() and abs(sum(sizes()) - view.width()) <= 2, f"{sizes()} {view.width()}")
+was = sizes()
+at = lambda by: QPoint(head.sectionViewportPosition(1) + was[1] - 1 + by, head.height() // 2)
+QTest.mousePress(head.viewport(), Qt.LeftButton, Qt.NoModifier, at(0))
+QTest.mouseMove(head.viewport(), at(20))
+QTest.mouseMove(head.viewport(), at(40))
+QTest.mouseRelease(head.viewport(), Qt.LeftButton, Qt.NoModifier, at(40))
+pump(450)
+now = sizes()
+check("10ax a column is resized with the mouse, and a refresh leaves it", now[1] >= was[1] + 20 and now[0] == was[0] and (pg.refresh(), sizes())[1] == now, f"{was} {now} {sizes()}")
+win.close()
+win, pg = fresh()
+check("10ay it is remembered", sizes_of(pg)[:8] == now[:8], f"{now} {sizes_of(pg)}")
+win.close()
 nolist = tmp / "nolist.ui"
 nolist.write_text((UI.parent / "presets_tab.ui").read_text().replace("lst_presets", "lst_other"))
 class Host:
@@ -732,7 +785,7 @@ check("12o closing the window saves the last changes", win.audio.cfg is win.page
 PRES.write_text(json.dumps({"current": "Work", "presets": {"Work": {"mic_gain": 70}, "B": {"mic_gain": 20, "xmics": XM}}}))
 win = q.Window(core, UI.parent, "Work", watch=False)
 win.audio.get("cfg_mic_gain").setValue(65)
-win.pages["presets"].lst.setCurrentRow(0)
+win.pages["presets"].lst.setCurrentItem(win.pages["presets"].rows()[0])
 win.pages["presets"].refresh(select="B")
 win.pages["presets"].on_load()
 check("12p loading a preset shows its audio settings", win.audio.get("cfg_mic_gain").value() == 20

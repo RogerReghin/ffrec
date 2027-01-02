@@ -1982,6 +1982,33 @@ msgstr "Excluir"
 msgid "Not available for the preset in use or the last preset"
 msgstr "Não disponível para a predefinição em uso nem para a última"
 
+msgid "Cams"
+msgstr "Câm."
+
+msgid "Mics"
+msgstr "Mic."
+
+msgid "How many microphones are in use"
+msgstr "Quantos microfones estão em uso"
+
+msgid "Remote"
+msgstr "Remota"
+
+msgid "Uses a network camera or a video file as a camera"
+msgstr "Usa uma câmera de rede ou um arquivo de vídeo como câmera"
+
+msgid "Bk Audio"
+msgstr "Áudio fundo"
+
+msgid "Sys Sound"
+msgstr "Som sist."
+
+msgid "The one that is chosen for the first camera or screen in use. With the \"Background image\" layout: the one of the layout."
+msgstr "A que foi escolhida para a primeira câmera ou tela em uso. Com o layout \"Imagem de fundo\": a do layout."
+
+msgid "How many cameras, network cameras and video files are in use. A screen is not counted."
+msgstr "Quantas câmeras, câmeras de rede e arquivos de vídeo estão em uso. Uma tela não é contada."
+
 msgid "Double-click a preset to load it. Right-click it for Rename, Clone and Delete."
 msgstr "Clique duas vezes em uma predefinição para carregá-la. Clique com o botão direito para Renomear, Duplicar e Excluir."
 

@@ -1393,6 +1393,34 @@ def old_background(preset):
     return {"bg_on": on, "bg_src": next((x["label"] for x in load_custom_inputs() if x["url"] == path), "url:" + path)}
 
 
+def wants_system_sound(settings, cams):
+    """Is the system sound recorded with these settings? `cams`: the cameras in use, 0 to 3."""
+    if "system sound" in LACKS:
+        return False
+    return any(settings.get(AUD_KEYS[i]) in ("System sound", AUD_MICS_SYS) for i in cams) if cams else bool(settings.get("audio_sys"))
+
+
+def preset_facts(preset, screens=None):
+    """What the list of presets says about one: {"layout", "res", "cameras", "mics", "screen", "remote", "bg", "sys"}. `preset`: its settings, as they
+    are saved. `screens`: the names that are a screen now; another one that starts with "Screen" is one that is not connected."""
+    s = {**DEFAULTS, **preset, **new_look(preset), **old_layout(preset), **old_background(preset)}
+
+    def rows(key):
+        try:
+            data = json.loads(s.get(key) or "[]")
+        except (TypeError, ValueError):
+            data = []
+        return [r if isinstance(r, dict) else {} for r in data][:3] if isinstance(data, list) else []
+    cams = [(0, s["device"], s["res"])] if s["cam1_on"] else []
+    cams += [(i + 1, r.get("dev", ""), r.get("res", AUTO)) for i, r in enumerate(rows("xcams")) if r.get("on")]
+    others = {x["label"] for x in load_custom_inputs()}
+    remote = [name in others or is_source(str(name)) for _i, name, _r in cams]       # (network cameras, and video files too: the user)
+    seen = [name in (screens or ()) or str(name).startswith("Screen") and name not in others for _i, name, _r in cams]
+    return {"layout": str(s["layout"]) if len(cams) > 1 or cams and s["layout"] == LAYOUT_BG else "", "res": "" if not cams else str(s["bg_size"] if s["layout"] == LAYOUT_BG else cams[0][2]),
+            "cameras": seen.count(False), "mics": bool(s["audio"]) + sum(bool(r.get("on")) for r in rows("xmics")), "screen": any(seen), "remote": any(remote),
+            "bg": bool(s["bg_on"] and s["bg_src"]), "sys": wants_system_sound(s, [c[0] for c in cams])}
+
+
 def list_old_backgrounds(presets):
     """The files that old presets have as their background audio go into the list of other sources, where they are chosen now."""
     for preset in presets.values():

@@ -30,6 +30,8 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
 - "Automatically hide all windows before recording starts" is in the bar with that button now.
 - "Extra recording after Stop (s)" is called "Extra time after Stop (s)".
 - "Open folder" is in the menu of "Open video" (its arrow).
+- Presets tab: the list is a table now. For each preset it shows the layout, the resolution (of its first camera or screen, or of the "Background image" layout), how many cameras and microphones it uses,
+  and whether it has a screen, a network camera or video file ("Remote"), background audio and the system sound. The columns can be made wider and narrower with the mouse, and ffrec remembers their widths.
 - Preview tab: what was below the picture takes less room, so the picture can be larger.
   - The button "Preview options", right of "Detach preview", has a menu with "Show preview while recording", "Allow audio preview" (it was "Listen to the sound"), "Also preview audio while recording" and
     "Play audio preview on". The menu stays open while you tick several of them.

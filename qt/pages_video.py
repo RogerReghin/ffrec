@@ -355,7 +355,7 @@ class VideoPage(EnginePage):
         self.resolve_duplicates()
         self.fill_sound()
         ids = self.camera_ids()
-        want_sys = "system sound" not in core.LACKS and any(self.cfg.get(f"aud{i + 1}") in ("System sound", core.AUD_MICS_SYS) for i in ids) if ids else bool(self.cfg.get("audio_sys")) and "system sound" not in core.LACKS
+        want_sys = core.wants_system_sound(self.cfg, ids)
         if bool(self.cfg.get("monitor")) != want_sys:
             eng = self.engine()
             if eng is not None and eng.page("audio") is not None and "monitor" in eng.page("audio").bound:

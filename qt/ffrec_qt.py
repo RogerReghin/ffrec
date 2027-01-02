@@ -11,7 +11,7 @@ Designer without touching this code. A few naming rules connect the file to ffre
   chk_<name>      a QCheckBox that is not a setting calls on_<name>(checked) when it is toggled.
   lbl_<name>      labels that this code fills in: lbl_preview, lbl_one_note, lbl_serve, lbl_whip,
                   lbl_vcam. Any of them (or any other widget) can be deleted in Designer.
-  lst_presets     the list of presets (Presets tab; a QListWidget the code cannot work without).
+  lst_presets     the table of presets (Presets tab; a QTreeWidget the code cannot work without).
   lst_sources     the network cameras, video files and audio files (Other Sources tab; a QTreeWidget, see sources.py).
 
   cfg_mic<N>_on|src|gain|delay|hear   (N = 2..4) fields of the extra microphones (kept by ffrec in "xmics").
@@ -41,6 +41,7 @@ from navbar import MARGIN, MenuButton, NavBar
 from sources import SourcesPage
 from PySide6.QtCore import QLibraryInfo, QTranslator, Signal
 from PySide6.QtGui import QTextCharFormat, QTextCursor
+from PySide6.QtWidgets import QTreeWidgetItem
 import desktop
 import style
 
@@ -422,7 +423,7 @@ class LogPage(UiPage):
 
 # ---------------------------------------------------------------- the Presets tab
 class PresetsPage(UiPage):
-    """The Presets tab: the list of presets with New, Load, Rename, Clone and Delete. Names are
+    """The Presets tab: the table of presets, and what each one records, with New, Load, Rename, Clone and Delete. Names are
     unique without regard to case and have at most PRESET_NAME_MAX characters; the last preset and
     the one in use cannot be deleted. `host` is the window: it knows the preset in use and is asked
     to save what is on screen and to switch presets."""
@@ -432,7 +433,7 @@ class PresetsPage(UiPage):
         self.host = host
         self._pending = None         # (old, new) name typed in the list, applied when the editor closes
         self._editing = None
-        self.lst = self.need("lst_presets", QListWidget)
+        self.lst = self.need("lst_presets", QTreeWidget)
         self.bind_actions()
         if self.lst is not None:
             lst = self.lst
@@ -442,9 +443,15 @@ class PresetsPage(UiPage):
             lst.setContextMenuPolicy(Qt.CustomContextMenu)
             lst.customContextMenuRequested.connect(self._menu)
             lst.itemSelectionChanged.connect(self._buttons)
-            lst.itemDoubleClicked.connect(lambda _i: self.on_load())
+            lst.itemDoubleClicked.connect(lambda _i, _c: self.on_load())
             lst.itemChanged.connect(self._typed)
             lst.itemDelegate().closeEditor.connect(lambda *_a: QTimer.singleShot(0, self._finish_edit))
+            lst.installEventFilter(self)             # it is shown
+            self.look_again = QTimer(self.widget, singleShot=True, interval=0, timeout=self.refresh_shown)
+            lst.setTextElideMode(Qt.ElideMiddle)
+            self.columns = Columns(lst, host, "preset_columns", {0: 100}, 150)
+            for c in range(self.CENTERED, lst.columnCount()):
+                lst.headerItem().setTextAlignment(c, Qt.AlignCenter)
             for keys, fn in ((("Return", "Enter"), self.on_load), (("F2",), self.on_rename),
                              (("Delete",), self.on_delete)):
                 for k in keys:
@@ -452,6 +459,17 @@ class PresetsPage(UiPage):
                     sc.setContext(Qt.WidgetShortcut)
                     sc.activated.connect(fn)
         self.refresh()
+
+    CENTERED = 3                     # from this column on: numbers and checks
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == QEvent.Show and obj is self.lst:
+            self.look_again.start()              # (the preset in use may have been changed on the other tabs)
+        return False
+
+    def refresh_shown(self):
+        if self._editing is None:
+            self.refresh(select=self.selected())
 
     # ---- messages (replaced in the tests)
     def notify(self, title, text):
@@ -461,10 +479,21 @@ class PresetsPage(UiPage):
         return QMessageBox.question(self.widget, tr(title), tr(text), QMessageBox.Yes | QMessageBox.No,
                                     QMessageBox.No) == QMessageBox.Yes
 
-    # ---- the list
+    # ---- the table
+    def facts(self, name, store):
+        """The texts of a row after the name."""
+        now = getattr(self.host, "cfg", None) if name == self.host.preset else None      # (the one in use as it is on the tabs, not as it was saved)
+        cams = getattr(getattr(self.host, "video", None), "cam_map", None) or {}
+        f = self.core.preset_facts(now or store["presets"][name], [n for n, path in cams.items() if str(path).startswith("screen:")])
+        yes = lambda on: "✔" if on else ""
+        return [tr(f["layout"]) or "–", tr(f["res"]) or "–", str(f["cameras"]), str(f["mics"]), yes(f["screen"]), yes(f["remote"]), yes(f["bg"]), yes(f["sys"])]
+
+    def rows(self):
+        return [self.lst.topLevelItem(i) for i in range(self.lst.topLevelItemCount())]
+
     def selected(self):
         it = self.lst.currentItem() if self.lst is not None else None
-        return it.data(Qt.UserRole) if it else None
+        return it.data(0, Qt.UserRole) if it else None
 
     def refresh(self, select=None):
         if self.lst is None:
@@ -474,18 +503,22 @@ class PresetsPage(UiPage):
         self.lst.clear()
         for name in self.core.sorted_presets(store):
             cur = name == self.host.preset
-            it = QListWidgetItem(tr("{}   (in use)", name) if cur else name)
-            it.setData(Qt.UserRole, name)
+            it = QTreeWidgetItem([tr("{}   (in use)", name) if cur else name, *self.facts(name, store)][:self.lst.columnCount()])
+            it.setData(0, Qt.UserRole, name)
+            it.setToolTip(0, name)
+            for c in range(self.CENTERED, self.lst.columnCount()):
+                it.setTextAlignment(c, Qt.AlignCenter)
             if cur:
-                f = it.font()
+                f = it.font(0)
                 f.setBold(True)
-                it.setFont(f)
-            self.lst.addItem(it)
+                it.setFont(0, f)
+            self.lst.addTopLevelItem(it)
         pick = select if select in store["presets"] else self.host.preset
-        for i in range(self.lst.count()):
-            if self.lst.item(i).data(Qt.UserRole) == pick:
-                self.lst.setCurrentRow(i)
+        for it in self.rows():
+            if it.data(0, Qt.UserRole) == pick:
+                self.lst.setCurrentItem(it)
         self.lst.blockSignals(False)
+        self.columns.arrange()
         self._buttons()
 
     def _buttons(self):
@@ -564,21 +597,20 @@ class PresetsPage(UiPage):
             self._rename(name)
 
     def _rename(self, name):
-        for i in range(self.lst.count()):
-            it = self.lst.item(i)
-            if it.data(Qt.UserRole) == name:
+        for it in self.rows():
+            if it.data(0, Qt.UserRole) == name:
                 self.lst.blockSignals(True)
-                it.setText(name)                 # without the "(in use)" note
+                it.setText(0, name)                 # without the "(in use)" note
                 it.setFlags(it.flags() | Qt.ItemIsEditable)
                 self.lst.blockSignals(False)
                 self.lst.setCurrentItem(it)
                 self._editing, self._pending = name, None
-                self.lst.editItem(it)
+                self.lst.editItem(it, 0)
                 return
 
-    def _typed(self, item):
-        if self._editing is not None:
-            self._pending = (self._editing, item.text().strip())
+    def _typed(self, item, column):
+        if self._editing is not None and column == 0:
+            self._pending = (self._editing, item.text(0).strip())
 
     def _finish_edit(self):
         pending, self._pending, self._editing = self._pending, None, None
