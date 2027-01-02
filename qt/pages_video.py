@@ -5,11 +5,11 @@ import json
 import os
 import re
 
-from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
 from PySide6.QtGui import QActionGroup, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import QCheckBox, QLabel, QMenu, QSizePolicy, QSplitter, QToolButton
 import volume
-from qtbase import (QComboBox, QFileDialog, QGridLayout, QPushButton, QSlider, QVBoxLayout, control_height,
+from qtbase import (TabScroll, QComboBox, QFileDialog, QGridLayout, QPushButton, QSlider, QVBoxLayout, control_height,
                     QWidget, SettingsPage, VIDEO_UI, PREVIEW_UI, OpenFilter, button_width, file_kinds, least_width, set_arrow, tr, widget_get, widget_set)
 
 
@@ -712,8 +712,7 @@ class VideoPage(EnginePage):
         self.enable("cfg_save_sources", self.joined())
         self.enable("cfg_save_bg", self.joined())
         self.show("cfg_save_bg", saving != core.SAVE_NO and lay == core.LAYOUT_BG)
-        self.say("lbl_save_note", self.save_note(saving))
-        self.show("lbl_save_note", saving != core.SAVE_NO)
+        self.say("lbl_save_note", self.save_note(saving) if saving != core.SAVE_NO else "")
         self.show("grp_bg", lay == core.LAYOUT_BG)
         pip = lay == core.LAYOUT_PIP
         self.show("grp_pip", lay in (core.LAYOUT_PIP, core.LAYOUT_BG))
@@ -908,8 +907,11 @@ class PreviewPage(EnginePage):
             keep = net and bool(self.cfg.get(f"keep{i + 1}"))
             behind = getattr(feed, "behind", 0)
             late = self.core.clock(int(behind)) if behind >= 1 else ""
-            self.say(f"lbl_feed{i + 1}", "Not playing" if feed is None else (f"Paused, {late} behind live" if paused else f"Playing, {late} behind live") if late else
-                     "Paused" if paused else "Playing")
+            name = self.core.plain_source(self.camera_source(i)) if path else ""
+            self.feeds[i] = (("Paused: {} ({} behind)", name, late) if paused else ("Playing: {} ({} behind)", name, late)) if late else (
+                "Not playing: {}" if feed is None else "Paused: {}" if paused else "Playing: {}", name)
+            self.show_feed(i)
+            self.mark_paused(i, paused)
             if self.get(f"btn_live{i + 1}") is not None:
                 self.get(f"btn_live{i + 1}").setVisible(keep)
                 self.get(f"btn_live{i + 1}").setEnabled(keep and feed is not None and (paused or behind > 0))
@@ -919,7 +921,7 @@ class PreviewPage(EnginePage):
                 menu.sync()
                 wd.setPopupMode(QToolButton.MenuButtonPopup if net else QToolButton.DelayedPopup)      # (no arrow for a file)
                 set_arrow(wd, menu if net else None, half=net and feed is None)
-            for name in (f"label_feed{i + 1}", f"lbl_feed{i + 1}", f"btn_pause{i + 1}"):
+            for name in (f"box_feed{i + 1}", f"label_feed{i + 1}", f"lbl_feed{i + 1}", f"btn_pause{i + 1}"):
                 if self.get(name) is not None:
                     self.get(name).setVisible(self.core.is_source(path))
             shown = shown or self.core.is_source(path)
@@ -930,6 +932,25 @@ class PreviewPage(EnginePage):
                                                                          else "The video goes on from the same point.")))
         if self.get("grp_playback") is not None:
             self.get("grp_playback").setVisible(shown)
+
+    def show_feed(self, i):
+        """What camera i does, with its name, which is cut when there is no room: the time behind it is always shown."""
+        lbl = self.get(f"lbl_feed{i + 1}")
+        if not isinstance(lbl, QLabel):
+            return
+        text, name, *late = self.feeds[i]
+        room = lbl.width() - lbl.indent() - lbl.fontMetrics().horizontalAdvance(tr(text, "", *late)) - 2
+        lbl.setText(tr(text, lbl.fontMetrics().elidedText(name, Qt.ElideRight, max(room, lbl.fontMetrics().horizontalAdvance("…"))), *late))
+        lbl.setToolTip(tr(text, name, *late))
+
+    def mark_paused(self, i, paused):
+        """The line of a paused camera is yellow."""
+        box = self.get(f"box_feed{i + 1}")
+        if box is not None and bool(box.property("paused")) != paused:
+            box.setProperty("paused", paused)
+            for wd in (box, *box.findChildren(QLabel)):
+                wd.style().unpolish(wd)
+                wd.style().polish(wd)
 
     def toggle_pause(self, i):
         eng = self.engine()
@@ -974,7 +995,11 @@ class PreviewPage(EnginePage):
     def add_preview_options(self):
         """"Preview options" and the speaker, see volume.py. The widgets in box_preview_opt are shown as menus."""
         self.pause_menus = {}
+        self.feeds = [("Not playing: {}", "")] * 4
         for n in range(1, 5):
+            if self.get(f"lbl_feed{n}") is not None:
+                self.get(f"lbl_feed{n}").setTextFormat(Qt.PlainText)
+                self.get(f"lbl_feed{n}").installEventFilter(self)
             btn, box = self.get(f"btn_pause{n}"), self.get(f"cfg_keep{n}")
             if btn is None:
                 continue
@@ -1186,12 +1211,40 @@ class PreviewPage(EnginePage):
         if size is None and eng is not None and hasattr(eng, "_box_size") and eng.main_cam() is not None:
             i = eng.panel_cam() if eng.page("video") is not None else None      # (the cameras are read by the Video tab)
             size = eng._preview_dims() if i is None else eng._cam_tap_size(i)
+            if size and abs(size[1] / size[0] - self.shape[1] / self.shape[0]) * lbl.width() < 4:
+                size = None                          # (rounded from the size of this area: following it, the area would change each time)
         if size:
             self.shape = size
         w, h = self.shape
-        high = max(lbl.minimumHeight(), -(-lbl.width() * h // w))
+        high = max(lbl.minimumHeight(), min(-(-lbl.width() * h // w), self.room_above_playback()))
         if lbl.maximumHeight() != high:
             lbl.setMaximumHeight(high)
+
+    def room_above_playback(self):
+        """How high the picture can be so that the group below it (pausing the remote cameras and videos) is never cut off. The window does not
+        get lower than what both need at least."""
+        box, lbl, tab = self.get("grp_playback"), self.picture(), self.tab_scroll()
+        if tab is None:
+            return 10000
+        shown = box is not None and not box.isHidden()
+        other = lbl.mapTo(tab.widget(), QPoint(0, 0)).y() + lbl.parentWidget().layout().spacing() + box.sizeHint().height() + 2 if shown else 0
+        least = other + lbl.minimumHeight() if shown else 0
+        if tab.minimumHeight() != least:
+            tab.setMinimumHeight(least)
+        return tab.viewport().height() - other if shown else 10000
+
+    def tab_scroll(self):
+        """What this tab scrolls in, or None while the window is being built."""
+        wd = self.picture()
+        while wd is not None and not isinstance(wd, TabScroll):
+            wd = wd.parentWidget()
+        if wd is not None and not self.watches_room:
+            self.watches_room = True
+            wd.viewport().installEventFilter(self)
+            if self.get("grp_playback") is not None:
+                self.get("grp_playback").installEventFilter(self)
+        return wd
+    watches_room = False
 
     def show_frame(self, img):
         lbl = self.picture()
@@ -1228,6 +1281,11 @@ class PreviewPage(EnginePage):
                 obj.setMinimumHeight(high)
         if ev.type() == QEvent.LayoutRequest and obj in (self.get("grp_ctl"), self.get("split_preview").widget(0) if self.get("split_preview") else None):
             self.keep_room()
+        if ev.type() == QEvent.Resize and obj.objectName().startswith("lbl_feed"):
+            self.show_feed(int(obj.objectName()[-1]) - 1)
+        if self.watches_room and (ev.type() == QEvent.Resize and obj is self.tab_scroll().viewport()
+                                  or ev.type() in (QEvent.Show, QEvent.Hide, QEvent.LayoutRequest) and obj is self.get("grp_playback")):
+            self.fit_picture(self.shape)
         if obj is self.get("lbl_view") and ev.type() == QEvent.Resize:
             self.tell_view()
         if obj is self.picture() and ev.type() == QEvent.Resize and self.engine() is not None:

@@ -3064,6 +3064,11 @@ def plain_camera(label):
     return str(label or "").removeprefix(CAMERA_PREFIX)
 
 
+def plain_source(label):
+    """The name of a network camera or file where it is already said that it is one."""
+    return re.sub(r"^(Network|File): ", "", str(label or ""))
+
+
 APP_NOISE = re.compile(r"unable to decode APP fields")
 REPEAT_NOISE = re.compile(r"^\s*Last message repeated \d+ times?")
 

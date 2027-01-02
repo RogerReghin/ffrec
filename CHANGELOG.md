@@ -43,9 +43,11 @@ Descriptions are written for v49 onward. For v1 to v48, read the commit diffs.
     "Play audio preview on". The menu stays open while you tick several of them.
   - A speaker beside it shows the volume of the audio preview with one to three waves. It is crossed at volume 0, and gray when the audio preview is off. A click mutes it or brings
     the sound back; when it is gray, a click turns the audio preview on. The volume slider is shown while the mouse is over it. The mouse wheel and the arrow keys work too.
-  - Network cameras and video files have a line each in the group "Playback", which says whether they play or are paused, with the button "Pause" or "Resume".
+  - Network cameras and video files have a line each in the group "Remote cameras and local videos playback control", which says their name and whether they play or are paused (then the line is yellow), with the button "Pause" or "Resume".
+    This group is always shown whole: the picture above it gets smaller when the window is low.
+- The groups do not jump for a moment any more when a setting is changed that has nothing to do with them.
 - New: a real pause for network cameras. The arrow of "Pause" has the choice "After a pause, continue from where it stopped", for each camera. What the camera sends during the pause is kept on the disk, so that nothing is
-  missed: after "Resume" the camera is behind live, in the preview and in the recording. The line in "Playback" says how far ("Playing, 2:00 behind live"), and "Back to live" leaves out the rest.
+  missed: after "Resume" the camera is behind live, in the preview and in the recording. The line of the camera says how far ("Playing: garden (2:00 behind)"), and "Back to live" leaves out the rest.
   - Without the choice (the default) the camera is live again after a pause, as before. Video files always go on from where they stopped.
   - It cannot be changed during a recording. In the preview the camera is opened again when it is changed, which takes some seconds.
   - What is not shown yet when the recording stops is not in the video; the log says how much that is.

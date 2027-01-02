@@ -417,7 +417,7 @@ w.resize(1600, 900)
 settle()
 # the groups of the camera controls: a click on the title closes or opens them
 pv, controls = w.preview, w.preview.get("grp_ctl")
-heads, shown = {n: h for n, h in pv.folds.items() if n != "grp_playback"}, lambda *names: [pv.get(n).isVisible() for n in names]
+heads, shown = pv.folds, lambda *names: [pv.get(n).isVisible() for n in names]
 inside = ("cfg_zoom_mode", "cfg_flip_h", "cfg_autofocus")
 where = [pv.get(n).y() for n in ("grp_flip", "grp_focus", "grp_zoom")]
 check("6l three groups, only Flip open at first, and Zoom and pan is the last one", list(heads) == ["grp_flip", "grp_focus", "grp_zoom"] and shown(*inside) == [False, True, False] and where == sorted(where)

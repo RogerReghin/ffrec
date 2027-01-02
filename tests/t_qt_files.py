@@ -1097,7 +1097,7 @@ def keeping():
     check("11e the menu is there before the preview runs, only for the network camera", pause.isEnabled() and pause.property("half") and pause.menu() is not None
           and pv.get("btn_pause3").menu() is None and not pv.get("btn_pause3").isEnabled() and pv.get("btn_pause3").width() == pause.width())
     pause.click()
-    check("11f the button itself does nothing then", pause.text() == "⏸ Pause" and says() == "Not playing")
+    check("11f the button itself does nothing then", pause.text() == "⏸ Pause" and says() == "Not playing: Cam")
     show = pv.show_frame
     pv.show_frame = lambda img: (seen.append(img.pixelColor(img.width() // 2, img.height() // 2).lightness()), show(img))[1]
     pv.get("btn_preview").click()
@@ -1111,20 +1111,20 @@ def keeping():
     pause.click()
     pump(0.5)
     still = seen[-1]
-    check("11i it says how far behind it is", pump(4, lambda: says() == "Paused, 0:02 behind live") and live.isEnabled() and pause.text() == "▶ Resume", says())
+    check("11i it says how far behind it is", pump(4, lambda: says() == "Paused: Cam (0:02 behind)") and live.isEnabled() and pause.text() == "▶ Resume", says())
     check("11j the picture stands still", abs(seen[-1] - still) <= 1)
     pause.click()
     pump(0.25)
     check("11k it goes on from the same point", abs(seen[-1] - still) <= 4, f"{still} {seen[-1]}")
     pump(1.5)
-    check("11l and stays behind", says() == "Playing, 0:02 behind live" and seen[-1] >= still + 5 and live.isEnabled(), f"{says()} {still} {seen[-1]}")
+    check("11l and stays behind", says() == "Playing: Cam (0:02 behind)" and seen[-1] >= still + 5 and live.isEnabled(), f"{says()} {still} {seen[-1]}")
     top = seen[-1]
     live.click()
-    check("11m back to live: it is opened again", pump(12, lambda: seen[-1] < top - 3) and says() == "Playing" and not live.isEnabled(), f"{says()} {top} {seen[-1]}")
+    check("11m back to live: it is opened again", pump(12, lambda: seen[-1] < top - 3) and says() == "Playing: Cam" and not live.isEnabled(), f"{says()} {top} {seen[-1]}")
     pause.click()
     pump(1.3)
     live.click()
-    check("11n also while it is paused: it plays", says() == "Playing" and pause.text() == "⏸ Pause" and pump(2, lambda: e.feed_of(1).behind == 0), says())
+    check("11n also while it is paused: it plays", says() == "Playing: Cam" and pause.text() == "⏸ Pause" and pump(2, lambda: e.feed_of(1).behind == 0), says())
     pv.get("btn_preview").click()
     check("11o nothing is left running", pump(4, lambda: not left()), str(alive()))
     w.save_current()

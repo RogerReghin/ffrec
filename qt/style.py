@@ -14,6 +14,7 @@ LIGHT = {"bg": "#f4f5f7", "field": "#ffffff", "stripe": "#eaeef4", "border": "#d
          "bar": "#e9ebef", "btn": "#e6e8ec", "hover": "#d9dce2", "pressed": "#cbd0d8",
          "accent": "#2563eb", "accent_hover": "#1d4ed8", "accent_pressed": "#1e40af", "accent_off": "#a9c1f5",
          "danger": "#dc2626", "danger_hover": "#b91c1c", "danger_pressed": "#991b1b", "danger_off": "#f2aaaa", "flash": "#ffc04d", "on_flash": "#1f2328",
+         "camera": "#dfe2e7", "paused_camera": "#f5d34f", "paused": "#ffe680", "on_paused": "#1f2328",
          "off": "#eceef1", "off_text": "#9aa1ab", "thumb": "#c4c9d1", "thumb_hover": "#a9afb9", "link": "#2563eb",
          "on_off": "#ffffff",
          "log_error": "#c81e1e", "log_warning": "#b85c00", "log_command": "#15803d", "log_tool": "#2b5fa8"}
@@ -21,6 +22,7 @@ DARK = {"bg": "#1e2126", "field": "#282c33", "stripe": "#323842", "border": "#3d
         "bar": "#16181c", "btn": "#343a43", "hover": "#404752", "pressed": "#4b5360",
         "accent": "#2563eb", "accent_hover": "#3b76f0", "accent_pressed": "#1e40af", "accent_off": "#28406f",
         "danger": "#dc2626", "danger_hover": "#e54848", "danger_pressed": "#991b1b", "danger_off": "#5c2b2d", "flash": "#ffc04d", "on_flash": "#1f2328",
+         "camera": "#3a414b", "paused_camera": "#c9a52c", "paused": "#e3bf3f", "on_paused": "#1f2328",
         "off": "#24282e", "off_text": "#6d7580", "thumb": "#4b5360", "thumb_hover": "#5f6876", "link": "#7aa7ff",
         "on_off": "#8f98a5",
         "log_error": "#ff7b72", "log_warning": "#f0a54a", "log_command": "#6fcf8a", "log_tool": "#86b5f5"}
@@ -118,6 +120,10 @@ QTabBar::tab:selected { color: @link@; border-bottom: 2px solid @accent@; }
 
 QGroupBox { border: 1px solid @border@; border-radius: 5px; margin-top: 1.4em; padding-top: 2px; }
 QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left; left: 2px; color: @muted@; }
+QFrame[paused="true"] { background: @paused@; border: none; border-radius: 4px; }
+QFrame[paused="true"] QLabel { background: transparent; color: @on_paused@; }
+QLabel#label_feed1, QLabel#label_feed2, QLabel#label_feed3, QLabel#label_feed4 { background: @camera@; border-radius: 4px; padding: 0 5px; }
+QFrame[paused="true"] QLabel#label_feed1, QFrame[paused="true"] QLabel#label_feed2, QFrame[paused="true"] QLabel#label_feed3, QFrame[paused="true"] QLabel#label_feed4 { background: @paused_camera@; }
 QGroupBox[dressed="true"] { margin-top: 0; padding-top: 0; }
 QPushButton[fold="true"] { background: transparent; text-align: left; padding: 5px 7px; icon: url(@icons@/right.png); }
 QPushButton[fold="true"]:checked { icon: url(@icons@/down.png); }

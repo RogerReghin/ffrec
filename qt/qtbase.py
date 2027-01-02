@@ -696,9 +696,12 @@ class SettingsPage(UiPage):
         """The cameras in use: 0 (Camera 1) and the additional cameras (1..3), those that are ticked."""
         return ([0] if self.cfg.get("cam1_on", True) else []) + [i + 1 for i, r in enumerate(self.extras("cam")) if r["on"]]
 
+    def camera_source(self, i):
+        """What camera i is, as the lists call it."""
+        return self.cfg.get("device", "") if i == 0 else self.extras("cam")[i - 1]["dev"]
+
     def camera_label(self, i):
-        name = self.cfg.get("device", "") if i == 0 else self.extras("cam")[i - 1]["dev"]
-        return f"Camera {i + 1} – {self.core.plain_camera(name)}"
+        return f"Camera {i + 1} – {self.core.plain_camera(self.camera_source(i))}"
 
     def mic_ids(self):
         """The microphones in use: 0 (Microphone 1) and the additional ones (1..3), those that are ticked."""
@@ -848,7 +851,11 @@ class SettingsPage(UiPage):
                     txt = (fmt or ("{}%" if d == 1.0 else "{:g}")).format(val)
                 except (ValueError, IndexError, KeyError):
                     txt = str(val)
-                self.say("val_" + key, regional(txt))
+                lab = self.get("val_" + key)
+                if isinstance(lab, QLabel) and wd.isHidden():
+                    lab.setText(tr(regional(txt)))       # (shown and hidden again, it would make everything around it jump)
+                else:
+                    self.say("val_" + key, regional(txt))
 
     def reload_from_cfg(self):
         """Show the values of the shared settings again (after Revert)."""

@@ -40,6 +40,8 @@ core.list_cameras = lambda: [("CamA", "/dev/video0"), ("CamB", "/dev/video2"), (
 core.list_screens = lambda *a, **k: [("Screen X", "screen:x11:1920x1080+0+0")]
 core.detect_modes = lambda d: {"1920x1080": [30], "640x480": [30]}
 core.list_microphones = lambda: [(core.DEFAULT_MIC, "default")]
+# (not the real camera of this computer, which may have a zoom of its own)
+core.detect_caps = lambda dev, screen=False: {"hw_zoom": None, "hw_pan": {"pan_x": None, "pan_y": None}, "hw_flip": {"flip_h": False, "flip_v": False}, "hw_af": None, "hw_focus": None}
 
 
 def make():

@@ -146,17 +146,17 @@ msgstr "Só do que ouve, não da gravação"
 msgid "Preview options"
 msgstr "Opções"
 
-msgid "Playback"
-msgstr "Reprodução"
+msgid "Remote cameras and local videos playback control"
+msgstr "Controlo de reprodução de câmaras remotas e vídeos locais"
 
-msgid "Playing"
-msgstr "A reproduzir"
+msgid "Playing: {}"
+msgstr "A reproduzir: {}"
 
-msgid "Paused"
-msgstr "Em pausa"
+msgid "Paused: {}"
+msgstr "Em pausa: {}"
 
-msgid "Not playing"
-msgstr "Parado"
+msgid "Not playing: {}"
+msgstr "Parado: {}"
 
 msgid "The sound is not played with the preview."
 msgstr "O som não é reproduzido com a antevisão."
@@ -2562,8 +2562,8 @@ msgstr "Sem isto, volta ao direto após uma pausa."
 msgid "It goes on from the same point, and is behind live then."
 msgstr "Continua do mesmo ponto e fica atrasada em relação ao direto."
 
-msgid "Paused, {} behind live"
-msgstr "Em pausa, atraso {}"
+msgid "Paused: {} ({} behind)"
+msgstr "Em pausa: {} (−{})"
 
-msgid "Playing, {} behind live"
-msgstr "A reproduzir, atraso {}"
+msgid "Playing: {} ({} behind)"
+msgstr "A reproduzir: {} (−{})"

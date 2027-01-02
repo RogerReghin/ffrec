@@ -295,7 +295,7 @@ boxes = [b for p in w3.pages.values() for b in p.widget.findChildren(QGroupBox)]
 check("10a2 every group of every tab has the same title and the same frame", len(heads) == len(boxes) > 20 and all(b.property("dressed") and not b.title() for b in boxes), f"{len(heads)} {len(boxes)}")
 fixed = [h for h in heads if h.property("fixed")]
 high = lambda h: max(h.sizeHint().height(), h.minimumHeight())
-check("10a3 all can be closed, but for those with collapsible = false", sorted(h.objectName() for h in fixed) == ["fold_pictures", "fold_when"] and not any(h.isEnabled() for h in fixed) and all(h.isChecked() for h in fixed), str([h.objectName() for h in fixed]))
+check("10a3 all can be closed, but for those with collapsible = false", sorted(h.objectName() for h in fixed) == ["fold_pictures", "fold_playback", "fold_when"] and not any(h.isEnabled() for h in fixed) and all(h.isChecked() for h in fixed), str([h.objectName() for h in fixed]))
 check("10a4 the titles are as high with an arrow as without", max(map(high, heads)) - min(map(high, heads)) <= 2, str({h.objectName(): high(h) for h in heads}))
 w3.pages["output"].folds["grp_output"].click()
 check("10a5 a group of the Output tab closes and opens", w3.pages["output"].get("cfg_folder").isHidden() is False and not w3.pages["output"].folds["grp_output"].isChecked() and sorted(w3.cfg["folded"]) == sorted(["grp_output"] + START), str(w3.cfg["folded"]))

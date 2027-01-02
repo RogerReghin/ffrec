@@ -12,12 +12,12 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "qt"))
 try:
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QWidget
 except ImportError:
     print("SKIP: PySide6 is not installed")
     sys.exit(0)
 import ffrec_qt as q
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, Qt
 from PySide6.QtGui import QEnterEvent, QWheelEvent
 from PySide6.QtTest import QTest
 
@@ -186,13 +186,13 @@ pv, e = w.preview, w.engine
 shown = lambda: [n for n in range(1, 5) if pv.get(f"btn_pause{n}").isVisible() and pv.get(f"label_feed{n}").isVisible() and pv.get(f"lbl_feed{n}").isVisible()]
 says = lambda n: (pv.get(f"lbl_feed{n}").text(), pv.get(f"btn_pause{n}").text(), pv.get(f"btn_pause{n}").isEnabled())
 check("3a a line for the network camera and for the file, not for the other camera", pv.get("grp_playback").isVisible() and shown() == [1, 3], str(shown()))
-check("3b nothing runs", says(1) == ("Not playing", "⏸ Pause", True) and pv.get("btn_pause1").property("half") and says(3) == ("Not playing", "⏸ Pause", False), str((says(1), says(3))))
+check("3b nothing runs", says(1) == ("Not playing: garden", "⏸ Pause", True) and pv.get("btn_pause1").property("half") and says(3) == ("Not playing: clip.mp4", "⏸ Pause", False), str((says(1), says(3))))
 feeds = {0: SimpleNamespace(paused=False, behind=0), 2: SimpleNamespace(paused=True, behind=0)}
 e.feed_of = feeds.get
 width = pv.get("btn_pause1").width()
 pv.refresh_pause(e)
 pump(0.1)
-check("3c one plays, the other is paused", (says(1), says(3)) == (("Playing", "⏸ Pause", True), ("Paused", "▶ Resume", True)), str((says(1), says(3))))
+check("3c one plays, the other is paused", (says(1), says(3)) == (("Playing: garden", "⏸ Pause", True), ("Paused: clip.mp4", "▶ Resume", True)), str((says(1), says(3))))
 check("3d the buttons are equally wide, also with the other text", pv.get("btn_pause1").width() == pv.get("btn_pause3").width() == width)
 live, wide = pv.get("btn_live1"), w.minimumSizeHint().width()
 check("3e only the network camera has the arrow, and no button for live by default", pv.get("btn_pause1").menu() is not None and pv.get("btn_pause3").menu() is None and not live.isVisible())
@@ -202,8 +202,21 @@ check("3f ticked in its menu: the camera is told, and the button for live is the
 feeds[0].behind, feeds[0].paused = 3725.4, True
 pv.refresh_pause(e)
 pump(0.1)
-check("3g how far behind it is", says(1) == ("Paused, 1:02:05 behind live", "▶ Resume", True) and live.isEnabled(), str(says(1)))
+check("3g how far behind it is", says(1) == ("Paused: garden (1:02:05 behind)", "▶ Resume", True) and live.isEnabled(), str(says(1)))
 check("3h the window does not get wider", w.minimumSizeHint().width() == wide, f"{wide} {w.minimumSizeHint().width()}")
+yellow = lambda n: (lambda c: c.red() > 200 and c.green() > 160 and c.blue() < 170)(pv.get(f"box_feed{n}").grab().toImage().pixelColor(pv.get(f"lbl_feed{n}").x() + 2, 4))
+check("3h2 only the line of a paused camera is yellow", yellow(1) and yellow(3))
+feeds[2].paused = False
+pv.refresh_pause(e)
+pump(0.05)
+check("3h3 and not any more when it goes on", yellow(1) and not yellow(3))
+name, pv.camera_source = pv.camera_source, lambda _i: "Network: a camera with a name that is much too long for this line, at the gate"
+pv.refresh_pause(e)
+text, line = says(1)[0], pv.get("lbl_feed1")
+check("3h4 a long name is cut, the time is not; the whole text is in the tooltip", text.startswith("Paused: a") and text.endswith("… (1:02:05 behind)") and "at the gate (1:02:05 behind)" in line.toolTip()
+      and line.fontMetrics().horizontalAdvance(text) + line.indent() <= line.width() and w.minimumSizeHint().width() == wide, f"{text} {line.toolTip()}")
+pv.camera_source = name
+pv.refresh_pause(e)
 gone = []
 e.source_live = gone.append
 live.click()
@@ -213,6 +226,63 @@ pv.refresh_pause(e)
 pv.get("btn_pause1").menu().aboutToShow.emit()
 check("3j not to be changed during a recording", not pv.get("btn_pause1").menu().actions()[0].isEnabled() and pv.get("btn_pause1").isEnabled())
 e.proc = None
+
+
+class Spy(QObject):
+    """What gets another size, or is shown or hidden."""
+    def eventFilter(self, obj, ev):
+        if isinstance(obj, QWidget) and ev.type() in (QEvent.Resize, QEvent.Show, QEvent.Hide):
+            moved.append((type(obj).__name__, obj.objectName(), ev.type().name))
+        return False
+
+
+moved, spy = [], Spy()
+for head in pv.folds.values():
+    head.setChecked(True)
+stop = w.controls.get("cfg_rec_limit_on")
+pump(0.3)
+app.installEventFilter(spy)
+for feeds[0].behind in (61, 62, 63):
+    pv.refresh_pause(e)
+    pump(0.05)
+check("3k nothing moves while the time of a pause counts", not moved, str(moved))
+for tab in ("preview", "video", "audio", "sources", "effects", "output", "presets"):
+    w.show_tab(tab)
+    pump(0.2)
+    moved.clear()
+    for _ in range(3):
+        stop.click()
+        pump(0.05)
+    check(f"3l {tab}: nor when \"Stop after\" is ticked", not moved, str(moved))
+app.removeEventFilter(spy)
+w.show_tab("preview")
+head = pv.heads["grp_playback"]
+check("3m the group cannot be closed", "grp_playback" not in pv.folds and head.text() == "Remote cameras and local videos playback control" and pv.get("btn_pause1").isVisible())
+w.close()
+
+core.save_custom_inputs([{"label": f"Network: {n}", "url": f"rtsp://127.0.0.1:{n}/x"} for n in range(1, 5)])
+for n in range(1, 5):
+    w = make(device="Network: 1", folded=["grp_playback"], xcams=json.dumps([{"on": True, "dev": f"Network: {k}", "res": "Auto", "fps": "Auto"} for k in range(2, n + 1)]))
+    w.show_tab("preview")
+    pv, seen, wide = w.preview, [], w.minimumSizeHint().width()
+    box, room = pv.get("grp_playback"), pv.tab_scroll().viewport()
+    for size in ((wide, 100), (wide, 533), (wide, 640), (1600, 700), (1600, 1000)):
+        w.resize(*size)
+        pump(0.1)
+        seen.append((w.height(), pv.picture().height(), room.height() - box.mapTo(room, QPoint(0, box.height())).y()))
+    check(f"3n {n} remote: the group is whole at every size of the window, the picture gets smaller for it", all(left >= 0 and high >= 90 for _h, high, left in seen) and seen[1][1] > seen[0][1]
+          and pv.get(f"btn_pause{n}").isVisible(), str(seen))
+    if n < 4:
+        w.close()
+pv.picture().clear()
+w.resize(wide, 100)
+low = w.height()
+w.cfg.update(device="CamA", xcams="[]")
+w.refresh_all()
+pump(0.2)
+w.resize(wide, 100)
+pump(0.1)
+check("3o without remote cameras the window can be lower again", not box.isVisible() and w.height() < low, f"{low} {w.height()}")
 w.close()
 
 print("\n" + ("ALL QT OPTIONS PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
